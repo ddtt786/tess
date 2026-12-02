@@ -50,6 +50,9 @@ const PROPERTY_WORDS = [
   'angle', 'way',
 ];
 
+/** Plain words read as a keyword in one spot only (`send E now`); names elsewhere. */
+const CONTEXT_WORDS = ['now'];
+
 /** Keywords that open a statement; followed by `(` they still do (`if (a):`). */
 const STATEMENT_LEADERS = [
   'if', 'repeat', 'while', 'until', 'forever', 'wait', 'return', 'break', 'continue', 'skip', 'restart',
@@ -338,7 +341,11 @@ module.exports = grammar({
     start_statement: ($) => prec.right(1, seq('start', field('what', choice('draw', 'fill', 'timer')))),
     reset_statement: ($) => prec.right(1, seq('reset', field('what', choice('size', 'timer')))),
     clear_statement: ($) => prec.right(1, seq('clear', field('what', choice('effects', 'bubble', 'draw', 'text')))),
-    signal_statement: ($) => prec.right(1, seq(field('kind', choice('send', 'call')), field('signal', $._expr))),
+    signal_statement: ($) => prec.right(1, seq(
+      field('kind', choice('send', 'call')),
+      field('signal', $._expr),
+      optional(seq($._same_line, field('now', 'now'))),
+    )),
 
     clone_statement: ($) => prec.right(1, seq('clone', optional(seq($._same_line, field('target', $._expr))))),
 
@@ -519,9 +526,9 @@ module.exports = grammar({
     // ------------------------------------------------------------------------
     //  Terminals
     // ------------------------------------------------------------------------
-    identifier: ($) => choice($._word, ...NAME_KEYWORDS, ...PROPERTY_WORDS),
-    _lead_name: ($) => choice($._word, ...LEAD_KEYWORDS, ...PROPERTY_WORDS),
-    _call_name: ($) => choice($._word, ...CALL_KEYWORDS, ...PROPERTY_WORDS),
+    identifier: ($) => choice($._word, ...NAME_KEYWORDS, ...PROPERTY_WORDS, ...CONTEXT_WORDS),
+    _lead_name: ($) => choice($._word, ...LEAD_KEYWORDS, ...PROPERTY_WORDS, ...CONTEXT_WORDS),
+    _call_name: ($) => choice($._word, ...CALL_KEYWORDS, ...PROPERTY_WORDS, ...CONTEXT_WORDS),
 
     boolean: () => choice('true', 'false'),
 

@@ -682,6 +682,12 @@ export function createOps(vm: Vm) {
       vm.queueMessage(id);
     },
 
+    /** `message_cast_wait` read as a value: raises on the spot and yields Entry's scope, stringified. */
+    raiseMessage(id: string): string {
+      vm.fireEvent('when_message_cast', id);
+      return '[object Object]';
+    },
+
     *castMessageWait(id: string) {
       const started = vm.fireEvent('when_message_cast', id);
       while (started.some((thread) => !thread.done)) {

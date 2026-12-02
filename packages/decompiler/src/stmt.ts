@@ -342,6 +342,10 @@ function statementLines(block: any, ctx: DecompileContext): string[] {
     case "wait_second":
       return [`wait ${e(0)}`];
     case "wait_until_true": {
+      // Entry raises the message on the spot and reads the scope as true.
+      if (at(0)?.type === "message_cast_wait") {
+        return [`send ${tessString(ctx.messageName(at(0).params?.[0]))} now`];
+      }
       const trick = slotTrick(at(0));
       if (!trick) return [`wait ${e(0)}`];
       // 반복 밖에는 되감을 스코프가 없어 기다리기가 제 스코프를 그대로 돌려주고,

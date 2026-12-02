@@ -768,6 +768,11 @@ export class TessParser extends CstParser {
         { ALT: () => $.CONSUME(kw.call, { LABEL: 'kind' }) },
       ]);
       $.SUBRULE($.expr, { LABEL: 'signal' });
+      // `now` is a plain name everywhere else.
+      $.OPTION({
+        GATE: () => $.sameLine() && $.LA(1).tokenTypeIdx === Identifier.tokenTypeIdx && $.LA(1).image === 'now',
+        DEF: () => $.CONSUME(Identifier, { LABEL: 'now' }),
+      });
     });
 
     // The argument must sit on the same line, or a bare `clone` would swallow

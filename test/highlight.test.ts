@@ -179,3 +179,9 @@ test('문법 파일이 파서의 키워드 목록과 맞춰져 있다', () => {
   assert.equal(fs.readFileSync(grammarPath, 'utf-8'), before,
     'editors/vscode/build-grammar.ts 를 다시 돌리면 결과가 달라집니다. 문법 파일을 다시 만들어 커밋하세요.');
 });
+
+test('now 는 send "신호" 뒤에서만 키워드다', () => {
+  assert.match(scopeOf('send "카메라 동기화" now', 'now'), /^keyword\.other\.command/);
+  assert.match(scopeOf('send "카메라 동기화" now', 'send'), /^keyword\.other\.command/);
+  assert.match(scopeOf('now = 1', 'now'), /^variable\.other/);
+});

@@ -266,7 +266,7 @@ StopStatement
 
 | 규칙              | 형태                                                           |
 | ----------------- | -------------------------------------------------------------- |
-| `SignalStatement` | `send E`(신호만 보냄) \| `call E`(신호를 보내고 응답을 기다림) |
+| `SignalStatement` | `send E`(신호만 보냄) \| `call E`(신호를 보내고 응답을 기다림) \| `send E now`(그 자리에서 보내고 안 기다림) |
 | `CloneStatement`  | `clone #sameLine E` \| `clone`(자기 자신 복제)                 |
 | `DeleteStatement` | `del clones` \| `del clone` \| `kill`                          |
 | `JumpStatement`   | `jump next` \| `jump back` \| `jump E`(장면 이름)              |
@@ -666,7 +666,7 @@ say "숨었다"
 | `StartStatement_*`                                                                        | `StartDraw` / `StartFill` / `StartTimer`                                 |
 | `ResetStatement_*`                                                                        | `ResetSize` / `ResetTimer`                                               |
 | `ClearStatement_*`                                                                        | `Clear`                                                                  |
-| `SignalStatement_send` / `_call`                                                          | `Send` (`wait: false\|true`)                                             |
+| `SignalStatement_send` / `_call`                                                          | `Send` (`wait: false\|true`, `now?: true`)                               |
 | `CloneStatement_*`                                                                        | `Clone`                                                                  |
 | `DeleteStatement_*`                                                                       | `DeleteClones` / `DeleteClone`                                           |
 | `JumpStatement_*`                                                                         | `Jump`                                                                   |
@@ -756,3 +756,18 @@ parse(source); // { ok, ast, errors, warnings } — 문법 + 의미 검사
 `list 이름 = [...] [visible] [at X Y] [size W H]` — 무대에 뜨는 리스트 상자의 크기(엔트리 `width`·`height`, 최소 100).
 안 적으면 100 × 120. chevrotain(`listDecl` 의 `sizeW`·`sizeH`)과 tree-sitter(`size_w`·`size_h`) 둘 다 받고, AST 는
 `ListDeclNode.size`. 디컴파일러는 100 × 120 이 아닐 때만 쓴다.
+
+## `send E now`
+
+- `now` 는 **예약어가 아니다.** `send E` 뒤 같은 줄에서만 수식어로 읽고, 나머지 자리에서는 이름이다.
+  - Chevrotain: `signalStatement` 끝의 `OPTION` — `sameLine()` 이고 `Identifier` 의 글자가 `now` 일 때만.
+  - tree-sitter: `optional(seq($._same_line, field('now', 'now')))`. `'now'` 는 키워드 추출 대상이
+    되므로 `CONTEXT_WORDS` 로 `identifier`·`_lead_name`·`_call_name` 에 넣어 이름 자리를 지킨다.
+    `KEYWORDS` 목록(tokens.ts 와 맞추는 테스트 대상)에는 넣지 않는다.
+  - VS Code: `#send-now` 규칙이 `send "…" now` 한 줄에서만 `now` 를 명령 키워드로 칠한다.
+- AST: `{ type: 'Send', wait: false, now: true }`. `now` 는 붙었을 때만 생긴다(두 파서의 AST 비교 때문).
+- 컴파일: `wait_until_true([message_cast_wait(id)])`. 엔트리는 값 칸을 읽을 때마다 새 `Scope` 로
+  `message_cast_wait.func` 를 불러 `raiseMessage` 를 즉시 하고 그 스코프 객체를 돌려주며,
+  `getBooleanValue` 가 그것을 참으로 읽어 기다리지 않고 지나간다.
+- `call E now` 는 컴파일 오류다.
+- 디컴파일: `wait_until_true` 칸에 `message_cast_wait` 가 있으면 `send "…" now`.

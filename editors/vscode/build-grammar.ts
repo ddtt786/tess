@@ -48,11 +48,20 @@ const grammar = {
   $schema: 'https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json',
   name: 'Tess',
   scopeName: 'source.tess',
-  patterns: [{ include: '#comment' }, { include: '#string' }, { include: '#color' },
+  patterns: [{ include: '#send-now' }, { include: '#comment' }, { include: '#string' }, { include: '#color' },
     { include: '#number' }, { include: '#declaration' }, { include: '#function-call' },
     { include: '#keyword' }, { include: '#operator' }, { include: '#punctuation' },
     { include: '#identifier' }],
   repository: {
+    // `now` is a keyword only after `send "signal"`.
+    'send-now': {
+      match: `(${word(['send'])})\\s+("(?:[^"\\\\]|\\\\.)*")\\s+(${word(['now'])})`,
+      captures: {
+        1: { name: 'keyword.other.command.tess' },
+        2: { name: 'string.quoted.double.tess' },
+        3: { name: 'keyword.other.command.tess' },
+      },
+    },
     // `#` 은 주석이지만 `#ff0000` 은 색이다 (문법의 comment 규칙과 같은 판단)
     comment: {
       name: 'comment.line.number-sign.tess',

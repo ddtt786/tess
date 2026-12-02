@@ -328,6 +328,29 @@ end`);
   assert.equal(valueOf(vm, 'a'), 1);
 });
 
+test('send now 는 그 자리에서 신호를 보내고 기다리지 않는다', () => {
+  const vm = runVm(`
+var a = 0
+scene "sc":
+  object "sender":
+    when start do
+      send "s" now
+      a += 10
+    end
+  end
+  object "receiver":
+    when signal "s" do
+      a += 1
+      wait 1
+      a += 100
+    end
+  end
+end`);
+  assert.equal(vm.unknownBlocks.size, 0);
+  vm.tick();
+  assert.equal(valueOf(vm, 'a'), 11);
+});
+
 test('복제본은 자기 몫의 오브젝트 지역 변수를 가진다', () => {
   const vm = runVm(`
 scene "s":

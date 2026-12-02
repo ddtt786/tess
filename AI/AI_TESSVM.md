@@ -648,6 +648,23 @@ end
 `raiseMessage` 와 같습니다 — 보낸 뒤 다른 장면으로 넘어갔다면 새 장면이 받습니다.
 실행을 멈추거나 되돌릴 때는 대기열도 함께 비웁니다.
 
+### 값 자리의 `message_cast_wait`
+
+`wait_until_true(message_cast_wait(신호))` 는 "신호를 즉시 보내고 기다리지 않는다" 는 뜻으로
+쓰입니다 (`examples/ent/fnf.ent` 의 `카메라 시스템` 이 매 프레임 `카메라 시스템 · 동기화` 를
+이렇게 보냄).
+
+- `Scope.getParams()` 는 값 블록을 읽을 때마다 **새 `Entry.Scope`** 를 만듭니다. 그래서
+  `script.runningScript` 가 남지 않고, 매번 `raiseMessage` 를 그 자리에서 부른 뒤 스코프 객체를
+  돌려줍니다.
+- 그 객체는 `getBooleanValue` 에서 `Number(obj)` → `NaN` → 참, `getNumberValue` 에서 0,
+  `getStringValue` 에서 `"[object Object]"` 입니다.
+
+| 경로 | 처리 |
+| --- | --- |
+| tessvm 코드 생성 (`codegen.ts` `value()`) | `O.raiseMessage(id)` — `vm.fireEvent` 를 바로 부르고 `'[object Object]'` 를 돌려준다 |
+| 디컴파일러 (`stmt.ts` `wait_until_true`) | `send "신호" now` — 다시 컴파일하면 같은 블록 짜임으로 돌아온다 (`AI_GRAMMAR.md` 의 `send E now`) |
+
 ### 글자 효과 칸은 엔트리 속성 이름 그대로다
 
 `text_change_effect` 의 첫 칸은 `fontBold` · `fontItalic` · `underLine` · `strike` 입니다

@@ -16,6 +16,7 @@ const SNIPPETS = [
   inObject('go a (b)\ngo 1 (2)\ngo random(1, 2) random(3, 4)\ngo a[1] b[2]\ngo a b in 2'),
   inObject('hide chart\na = 1\nshow 표 chart 1\nshow 표 for 3'),
   inObject('play sound "x" and wait\nplay sound "y" from 1 to 2'),
+  inObject('send "s" now\nsend "s"\nnow = 1\nsend "s"\nnow += 1\ncall "s"\nsay now'),
   inObject('if (a == 1):\n  say (1)\nelse:\nend\nname(1)\nmove(1) 2'),
   inObject('x = "\u0000\\"\\n"\ny = #fff\nz = #red # comment'),
   'function f():\nend\nfunction g(a, b?):\n  return a\nend\n',

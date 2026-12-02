@@ -441,7 +441,8 @@ function statement(wrapper: SyntaxNode): Stmt {
       return { type: kinds[word('what')]!, loc: at } as Stmt;
     }
     case 'clear_statement': return { type: 'Clear', target: word('what'), loc: at } as Stmt;
-    case 'signal_statement': return { type: 'Send', signal: e('signal'), wait: word('kind') === 'call', loc: at } as Stmt;
+    case 'signal_statement':
+      return { type: 'Send', signal: e('signal'), wait: word('kind') === 'call', ...(has(node, 'now') ? { now: true } : {}), loc: at } as Stmt;
     case 'clone_statement': return { type: 'Clone', target: opt('target'), loc: at } as Stmt;
     case 'delete_statement': return { type: has(node, 'all') ? 'DeleteClones' : 'DeleteClone', loc: at } as Stmt;
     case 'jump_statement': return { type: 'Jump', target: has(node, 'where') ? word('where') : e('target'), loc: at } as Stmt;

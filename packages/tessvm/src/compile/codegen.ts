@@ -1234,6 +1234,10 @@ export class Codegen {
       case 'get_sound_duration':
         return { code: `O.soundDuration(e, ${this.field(p[1])})`, kind: 'num' };
 
+      // A fresh scope per read, so it never waits; the scope object reads as true.
+      case 'message_cast_wait':
+        return { code: `O.raiseMessage(${this.field(p[0])})`, kind: 'any' };
+
       default: {
         if (block.type.startsWith('func_')) {
           return { code: this.callFunction(block, '', true).code, kind: 'any' };

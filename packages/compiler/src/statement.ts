@@ -266,6 +266,21 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
         ]);
       }
       const id = ctx.messageId(node.signal.value);
+      if (node.now) {
+        if (node.wait) {
+          return blocksOf([
+            ctx.error(node, "now 는 send 에만 붙일 수 있습니다 (call 은 이미 그 자리에서 보냅니다)."),
+          ]);
+        }
+        // Entry reads a value slot through a fresh scope: the message is raised
+        // on the spot and the returned scope reads as true, so nothing waits.
+        return one(
+          ctx.block("wait_until_true", [
+            ctx.block("message_cast_wait", [id, null]),
+            null,
+          ]),
+        );
+      }
       return one(
         ctx.block(node.wait ? "message_cast_wait" : "message_cast", [id, null]),
       );

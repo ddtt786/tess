@@ -1836,6 +1836,30 @@ test('값 자리에 놓인 반복 중단도 이어 하기와 같은 skip 으로 
   assert.deepEqual(again.errors, [], again.errors.map((e) => e.message).join('\n'));
 });
 
+/** 기다리기 칸의 신호 보내고 기다리기는 신호만 보내고 바로 지나간다. */
+test('기다리기 칸에 놓인 신호 보내고 기다리기는 send now 로 옮긴다', () => {
+  const project = minimalProject();
+  (project.messages as RawEntity[]).push({ id: 'm1', name: '동기화' });
+  const object = (project.objects as RawEntity[])[0]!;
+  object.script = JSON.stringify([[
+    { type: 'when_run_button_click', params: [null], statements: [] },
+    {
+      type: 'wait_until_true',
+      params: [{ type: 'message_cast_wait', params: ['m1', null] }, null],
+      statements: [],
+    },
+  ]]);
+
+  const back = decompileProject(project, [], { inline: true });
+  assert.deepEqual(back.warnings, [], back.warnings.join('\n'));
+  assert.match(back.source, /when start do\n\s+send "동기화" now\n\s+end/);
+  const again = compileProject(back.source, { path: 'main.tess' });
+  assert.deepEqual(again.errors, [], again.errors.map((e) => e.message).join('\n'));
+  const [, wait] = JSON.parse(String(again.project!.objects[0]!.script))[0];
+  assert.equal(wait.type, 'wait_until_true');
+  assert.equal(wait.params[0].type, 'message_cast_wait');
+});
+
 /** 반복 밖에 놓인 같은 트릭. `skip` 은 반복 안에서만 쓸 수 있으므로 그 자리가 아니다. */
 test('반복 밖에 놓인 값 자리 흐름 블록은 끝나지 않는 기다리기로 옮긴다', () => {
   const project = minimalProject();

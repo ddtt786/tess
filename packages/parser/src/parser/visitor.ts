@@ -537,6 +537,7 @@ export class TessAstVisitor extends BaseVisitor {
       type: 'Send',
       signal: this.visit(ctx.signal),
       wait: ctx.kind[0].image === 'call',
+      ...(ctx.now ? { now: true } : {}),
       loc: nodeLoc(node),
     };
   }
