@@ -334,6 +334,84 @@ export function divNum(a: number, b: number): number {
 }
 
 /**
+ * `Number(x.toFixed(places))` without the string, for `|x| * 10 ** places` below
+ * `EXACT_LIMIT`: the rounding `readsBack` decides, divided back onto the grid.
+ * Integer over a power of ten is one correctly rounded division, so it lands on
+ * the double the text would parse to.
+ */
+export function onGrid(x: number, places: number): number {
+  const a = Math.abs(x);
+  const ten = TENS[places]!;
+  const scaled = a * ten;
+  if (scaled >= EXACT_LIMIT) {
+    return Number(x.toFixed(places));
+  }
+  const splitA = SPLIT * a;
+  const highA = splitA - (splitA - a);
+  const lowA = a - highA;
+  const splitTen = SPLIT * ten;
+  const highTen = splitTen - (splitTen - ten);
+  const lowTen = ten - highTen;
+  const error = ((highA * highTen - scaled) + highA * lowTen + lowA * highTen) + lowA * lowTen;
+  let rounded = Math.floor(scaled);
+  if (scaled - rounded - 0.5 + error >= 0) {
+    rounded += 1;
+  }
+  // `toFixed` writes -0 as "0", so only a value below zero keeps its sign.
+  return x < 0 ? -(rounded / ten) : rounded / ten;
+}
+
+/** `snap` with `onGrid` in place of the string round trip. */
+function snapOnGrid(result: number, places: number): number {
+  if (places === 0 || places > MAX_DECIMALS || !isFinite(result)) {
+    return result;
+  }
+  if (Math.abs(result) * SPACING >= TENTHS[places]!) {
+    return result;
+  }
+  return onGrid(result, places);
+}
+
+/**
+ * The decimal operators on `onGrid` (fast paths only, see `Vm.load`). Same
+ * results as `addNum`·`subNum`·`mulNum`·`calcPlus`.
+ */
+export const gridArithmetic = {
+  addNum(a: number, b: number): number {
+    const r = a + b;
+    if (Number.isInteger(a) && Number.isInteger(b)) {
+      return r;
+    }
+    return snapOnGrid(r, maxTail(r, a, b));
+  },
+
+  subNum(a: number, b: number): number {
+    const r = a - b;
+    if (Number.isInteger(a) && Number.isInteger(b)) {
+      return r;
+    }
+    return snapOnGrid(r, maxTail(r, a, b));
+  },
+
+  mulNum(a: number, b: number): number {
+    const r = a * b;
+    if (Number.isInteger(a) && Number.isInteger(b)) {
+      return r;
+    }
+    return snapOnGrid(r, sumTail(r, a, b));
+  },
+
+  calcPlus(left: unknown, right: unknown): number | string {
+    const leftValue: unknown = isNumber(left) ? num(left) : left;
+    const rightValue: unknown = isNumber(right) ? num(right) : right;
+    if (typeof leftValue === 'number' && typeof rightValue === 'number') {
+      return gridArithmetic.addNum(leftValue, rightValue);
+    }
+    return (leftValue as string) + (rightValue as string);
+  },
+};
+
+/**
  * `calc_basic` PLUS — concatenates when either side is not a plain number,
  * adds in decimal when both are.
  */
@@ -471,4 +549,24 @@ export function rgbToHex(r: number, g: number, b: number): string {
 export function hexColor(value: unknown): string {
   const { r, g, b } = hexToRgb(value);
   return rgbToHex(r, g, b);
+}
+
+/** Colours `hexColorCached` keeps before it starts over. */
+const COLOR_CACHE_LIMIT = 8192;
+const colorCache = new Map<string, string>();
+
+/** `hexColor` remembered by its text (fast paths: a 3D work sets a colour per face). */
+export function hexColorCached(value: unknown): string {
+  if (typeof value !== 'string') {
+    return hexColor(value);
+  }
+  let known = colorCache.get(value);
+  if (known === undefined) {
+    if (colorCache.size >= COLOR_CACHE_LIMIT) {
+      colorCache.clear();
+    }
+    known = hexColor(value);
+    colorCache.set(value, known);
+  }
+  return known;
 }

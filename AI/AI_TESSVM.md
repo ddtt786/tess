@@ -2498,3 +2498,92 @@ minecraft 는 스스로 속도를 맞춥니다(`paceSecond`). 초당 틱이 55 �
 - `examples/ent` 의 다른 작품 전부를 `fastPaths: true/false` 로 600틱 돌려 상태 해시가 같음.
 - 남은 틱 비용은 리스트 읽기(`listValue`·`variableAt` 약 19%)와 10진 산술(`subNum`·`mulNum`·
   `num`·`snap` 약 21%)입니다. 리스트를 값 그대로 두어도 틱은 같았습니다(위 `Variable.pack`).
+
+### 10진 자릿수 맞추기를 문자열 없이 (`cast.onGrid`, `gridArithmetic`)
+
+`snap` 의 마지막 단계 `Number(result.toFixed(places))` 는 틱마다 수만 번 문자열을 만들고 읽습니다.
+`onGrid(x, places)` 는 같은 반올림을 수로만 합니다.
+
+- `scaled = |x| · 10^places` 를 Dekker 곱으로 나누어 오차 `error` 까지 구하고,
+  `floor(scaled)` 에서 `scaled - floor - 0.5 + error >= 0` 이면 올립니다. 이것이 `toFixed` 가
+  정확한 십진 전개로 판정하는 "절반 이상이면 위로"와 같습니다.
+- 결과는 `rounded / 10^places` 입니다. `rounded < 2^53` 이고 `10^places` 가 정확히 표현되는
+  범위(`places ≤ 22`)에서 이 나눗셈은 한 번 반올림된 값, 곧 `toFixed` 문자열을 `Number` 로 읽은
+  값과 같습니다. `scaled ≥ EXACT_LIMIT` 이면 예전 길로 넘깁니다.
+- 부호: `toFixed` 는 -0 을 `"0"` 으로, 0 으로 반올림되는 음수를 `"-0.00"` 으로 쓰므로, 0보다 작은
+  값만 부호를 남깁니다(`x < 0 ? -(r / ten) : r / ten`). 크기는 `Math.abs(x)` 로 구합니다.
+- `gridArithmetic` 은 `addNum`·`subNum`·`mulNum`·`calcPlus` 를 정수 지름길 + `snapOnGrid` 로
+  다시 둔 것입니다. `divNum` 등 나머지는 원래 함수 그대로입니다.
+- 확인: 자릿수 1–20 × 시드 고정 값(동률·근접 동률·음수·-0·여러 자릿수) 3470만 번 `Object.is` 로
+  `toFixed` 경로와 비교해 다른 값 0개. 테스트는 그 축소판(`tessvm-fast-paths.test.ts`)입니다.
+
+### 색 문자열 캐시 (`cast.hexColorCached`)
+
+minecraft 는 면마다 `fill_color = CT[...]` 로 같은 색 문자열을 다시 넣습니다. `hexColor` 는 매번
+문자열을 해석하므로, 문자열 입력만 `Map` 에 기억합니다(8192개를 넘으면 비움). 문자열이 아닌
+입력은 캐시를 거치지 않습니다.
+
+### `Vm.cast` 바꿔 끼우기 (`FAST_CAST`)
+
+생성된 코드는 팩토리가 돌 때 `C = R.cast` 를 잡습니다. `load` 에서 `compile` 전에
+`this.cast = fastPaths ? FAST_CAST : cast` 로 정하고, `FAST_CAST` 는
+`{ ...cast, ...cast.gridArithmetic, hexColor: cast.hexColorCached }` 입니다. `ops` 의
+`setPenColor`·`setFillColor` 는 `vm.cast.hexColor` 를 부르므로 같이 따라갑니다. 빠른 경로가 아닌
+작품은 모듈의 `cast` 를 그대로 씁니다(테스트: `plain.cast.subNum === cast.subNum`).
+
+확인: `examples/ent` 전부(minecraft·F1 제외)를 시드 고정 200틱, `fastPaths: false/true` 상태 해시
+비교에서 45개 같음. `3D portal.ent`·`gy.ent` 는 첫 비교에서 달랐으나 둘 다 프로젝트 타이머
+(`get_project_timer_value`·`wait_second`)를 읽어 실제 시간에 따라 갈립니다. 다시 돌린 slow·fast
+각 2–3회는 모두 같은 해시였습니다.
+
+### 재는 법 1 — 한 프로세스 짝 벤치
+
+기계 부하(다른 시뮬레이션 등)가 따로 돌린 실행 사이에 10–20% 흔들려서, 비교는 한 프로세스에서
+합니다.
+
+- 같은 작품을 방식마다 VM 하나씩 불러 같은 지점(시드 777, 세계 만들기 클릭, 300틱 후 W+스페이스)
+  에 둡니다. VM 마다 난수 흐름을 따로 두고 블록마다 바꿔 끼웁니다.
+- 50틱씩 번갈아(홀수 블록은 순서 뒤집기) 16블록 돌리고 VM 별 누적 시간을 비교합니다.
+- 작품의 자체 속도 맞추기가 끼어들지 않게 틱마다 `kStep` 을 1로 고정합니다.
+- 방식은 `Vm.prototype.compile`/`load` 를 감싸 `this.cast` 를 바꾸거나, `Codegen.compile` 결과
+  소스를 고쳐 만듭니다.
+
+### 재는 법 2 — 헤드리스 Chrome 에서 같은 장면
+
+- 시야 고정: `autoView=0`, `viewR=viewWant=32` 로 바꾼 작품을 씁니다(작품의 자동 시야는 부하에
+  따라 범위를 바꾸어 면 수가 달라집니다).
+- 페이지의 구동기를 끄고(`vm.advance = () => {}`) 스크립트가 프레임마다
+  `vm.tick()` → `renderer.flush()` → `gl.finish()` 를 부르며 각각 시간을 잽니다.
+- 재현: "새 세계 만들기" 클릭 직전에 난수 시드를 다시 두고(777), `Date` 를 틱마다 1000/60 ms 씩
+  가는 가상 시계로 바꾸며, `kStep` 을 1로 고정합니다. 그러면 두 빌드가 같은 길을 걷고 면 수가
+  틱마다 같습니다.
+- 서서 400프레임 후 W+스페이스(점프하지 않으면 지형에 막혀 청크를 만들지 않습니다)로 걷습니다.
+- CPU 프로파일은 CDP `Profiler` 로 같은 구간에서 받습니다.
+
+### 잰 것 (시야 32 고정, 같은 길)
+
+| | 예전(0.4.13) | `FAST_CAST` |
+| --- | --- | --- |
+| Chrome 틱, 서서 | 11.85 ms | 10.1–10.5 ms |
+| Chrome 틱, 걸으며 | 14.75 ms | 13.6–13.8 ms |
+| Chrome `flush` | 1.5–1.65 ms | ~1.4 ms |
+| 노드 짝 벤치, `onGrid` 만 | — | −5.1% |
+| 노드 짝 벤치, `onGrid` + 색 캐시 | — | −10.0% / −11.2% |
+
+`gl.finish` 는 0.1 ms 아래입니다. `flush` 안에서는 `FillBatch.set` 자기 시간 24%,
+`overlay.flush` 11%, PIXI 장면 모으기 약 20% 이고, 더 줄일 큰 몫은 없습니다.
+
+### 해 보고 쓰지 않은 것
+
+- 호출 자리 정수 지름길(`SUB`/`MUL` 을 소스 앞에 두고 `C.subNum(` 을 바꿈, `n(` 까지 바꾼 것):
+  짝 벤치 약 0%. V8 이 이미 인라인합니다. V8 인라인 한도를 올려도 같았습니다.
+- 정수 리터럴 미리 접기: 차이 없음.
+- 10진 산술을 그냥 double 로: −30% 지만 엔트리와 결과가 달라지므로(0.1+0.2 등) 넣지 않았습니다.
+  작품 단위 선택으로 둘 수는 있습니다.
+- `maxCatchUp: 1`: 위 따라잡기 예산 절 참고.
+
+### 남은 것
+
+- `listValue`·`variableAt`: `W`/`LT` 1100만 칸 읽기, 메모리에 묶여 있습니다.
+- 정수 경로 호출 자체의 비용.
+- 작품 쪽 청크 만들기(`chunkWork` → `genColumn2`·`tProfile`): 걸을 때 느린 틱의 대부분입니다.

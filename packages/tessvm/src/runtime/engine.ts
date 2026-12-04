@@ -140,6 +140,9 @@ export const GUEST = 'guest';
 /** How often a running work writes its shared and real-time variables out. */
 const STORE_FLUSH_MS = 1000;
 
+/** `cast` for fast-path works: decimal operators without the string round trip, cached colours. */
+const FAST_CAST: typeof cast = { ...cast, ...cast.gridArithmetic, hexColor: cast.hexColorCached };
+
 /**
  * Real time a fast-path frame may spend catching up before it drops the rest of the
  * debt, so a slow tick does not turn the next frames into four ticks each.
@@ -232,7 +235,7 @@ export class Vm implements Project {
   translator: Translator | null;
   renderer: Renderer | null;
   audio: AudioEngine | null;
-  readonly cast = cast;
+  cast: typeof cast = cast;
   /** `$TESSVM` and the names beside it — what this runner has and entry has not. */
   readonly extras = new Extras(this);
   /** `store` names the work keeps between runs (`save.ts`). */
@@ -445,6 +448,7 @@ export class Vm implements Project {
     this.renderer?.setFastPaths?.(this.fastPaths);
     // Fast-path works keep list items as bare values: less memory, no record per read.
     Object.assign(this.ops, this.fastPaths ? this.packedOps : this.plainListOps);
+    this.cast = this.fastPaths ? FAST_CAST : cast;
     if (this.fastPaths) {
       for (const variable of this.variables) {
         variable.pack();

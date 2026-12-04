@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { compileProject } from '@tess/compiler';
 import { Vm } from '@tess/vm';
 import { flatPolygon, isFanSafe } from '../packages/tessvm/src/render/fill-geometry.ts';
+import * as cast from '../packages/tessvm/src/runtime/cast.ts';
 
 function projectOf(source: string): never {
   const result = compileProject(source, { path: 'test.tess' });
@@ -177,6 +178,44 @@ test('빠른 경로는 리스트 항목을 값 그대로 두고, 리스트 블�
   fast.stop();
   fast.start();
   assert.deepEqual(list.values, [5]);
+});
+
+test('문자열 없이 맞춘 자릿수는 toFixed 를 거친 값과 비트까지 같다', () => {
+  let seed = 1;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const values = [0, -0, 0.5, -0.5, 1.005, 2.675, 1.45, -1.45, 0.045, 1e-7, -1e-7, 123456.789, -0.0001];
+  for (let i = 0; i < 20000; i += 1) {
+    const places = 1 + (i % 20);
+    // Grid ties, near ties, and plain values across magnitudes.
+    values.push((Math.floor(random() * 1e6) + 0.5) / 10 ** places);
+    values.push(-(Math.floor(random() * 1e9) + 0.5) / 10 ** places);
+    values.push((random() - 0.5) * 10 ** Math.floor(random() * 12 - 4));
+    values.push(Math.round((random() - 0.5) * 1e7) / 1000 + (random() - 0.5) * 1e-9);
+  }
+  for (const value of values) {
+    for (let places = 1; places <= 20; places += 1) {
+      const want = Number(value.toFixed(places));
+      assert.ok(Object.is(cast.onGrid(value, places), want), `${value} · ${places}`);
+    }
+  }
+  const pairs = [[0.1, 0.2], [1.45, 3], [-0.5, 0.25], [2.675, -1.005], [0.3, 0.1], [1e-7, 3]];
+  for (const [a, b] of pairs) {
+    assert.ok(Object.is(cast.gridArithmetic.addNum(a!, b!), cast.addNum(a!, b!)));
+    assert.ok(Object.is(cast.gridArithmetic.subNum(a!, b!), cast.subNum(a!, b!)));
+    assert.ok(Object.is(cast.gridArithmetic.mulNum(a!, b!), cast.mulNum(a!, b!)));
+  }
+  assert.equal(cast.gridArithmetic.calcPlus('0.1', 0.2), 0.3);
+  assert.equal(cast.gridArithmetic.calcPlus('가', 1), '가1');
+});
+
+test('빠른 경로 작품만 문자열 없는 10진 산술을 쓴다', () => {
+  const plain = runVm(wrap('a = 1', 'var a = 0'), 'auto');
+  const tess = runVm(wrap('a = 1', 'var TESSVM as "$TESSVM" = 0\nvar a = 0'), 'auto');
+  assert.equal(plain.cast.subNum, cast.subNum);
+  assert.equal(tess.cast.subNum, cast.gridArithmetic.subNum);
 });
 
 test('빠른 경로는 밀린 프레임을 시간 예산까지만 따라잡는다', (t) => {

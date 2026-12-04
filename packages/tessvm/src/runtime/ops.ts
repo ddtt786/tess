@@ -1030,7 +1030,7 @@ export function createOps(vm: Vm) {
       const brush = ensureBrush(entity, 'brush');
       startStroke(entity, 'brush');
       // `set_color` keeps `Entry.hex2rgb(colour)`, not the text it was given.
-      brush.color = cast.hexColor(colour);
+      brush.color = vm.cast.hexColor(colour);
     },
 
     setRandomPenColor(entity: Entity): void {
@@ -1047,7 +1047,7 @@ export function createOps(vm: Vm) {
     setFillColor(entity: Entity, colour: string): void {
       const paint = ensureBrush(entity, 'paint');
       startStroke(entity, 'paint');
-      paint.color = cast.hexColor(colour);
+      paint.color = vm.cast.hexColor(colour);
     },
 
     changeThickness(entity: Entity, value: number): void {
