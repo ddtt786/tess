@@ -248,7 +248,13 @@ export function isVectorUrl(url: string): boolean {
 export function sizedVector(text: string, width: number, height: number): string {
   const open = /<svg\b[^>]*>/i.exec(text);
   if (!open) return '';
-  const head = open[0]
+  let tag = open[0];
+  // Without a viewBox the drawing stays in its own pixels, so a larger size only widens the canvas around it.
+  if (!/\sviewBox\s*=/i.test(tag) && !/\s(?:width|height)\s*=\s*["']?[\d.]+%/i.test(tag)) {
+    const own = svgSize(tag);
+    if (own) tag = tag.replace(/^<svg\b/i, `<svg viewBox="0 0 ${own.width} ${own.height}"`);
+  }
+  const head = tag
     .replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/\/?>$/, '');
   const sized = `${head} width="${Math.round(width)}" height="${Math.round(height)}">`;

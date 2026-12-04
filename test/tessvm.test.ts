@@ -2613,6 +2613,22 @@ test('벡터는 목표 픽셀 크기를 박은 사본으로 굽는다', () => {
   assert.equal(sizedVector('그림이 아님', 10, 10), '');
 });
 
+/** cube.ent: an svg with width/height but no viewBox must scale with the new size, not sit in a corner. */
+test('viewBox 없는 벡터는 제 크기로 viewBox 를 얻어 함께 커진다', () => {
+  const bare = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100"/></svg>';
+  const markup = decodeURIComponent(sizedVector(bare, 300, 300).split(',').slice(1).join(','));
+  assert.match(markup, /viewBox="0 0 100 100"/);
+  assert.match(markup, /<svg[^>]*\swidth="300"/);
+  assert.match(markup, /<rect width="100" height="100"\/>/, '본문은 그대로');
+
+  const px = decodeURIComponent(sizedVector('<svg width="40px" height="20px"></svg>', 80, 40).split(',').slice(1).join(','));
+  assert.match(px, /viewBox="0 0 40 20"/);
+
+  // Percent sizes say nothing about the drawing's own units, so nothing is added.
+  const pct = decodeURIComponent(sizedVector('<svg width="100%" height="100%"></svg>', 80, 40).split(',').slice(1).join(','));
+  assert.doesNotMatch(pct, /viewBox/);
+});
+
 /**
  * PIXI 필터는 대상을 중간 텍스처에 한 번 그린 뒤 거기에 행렬을 씁니다. 그 텍스처의 배율
  * 기본값이 **1** 이라(`Filter.defaultOptions.resolution`), 캔버스가 3배로 그리고 있어도

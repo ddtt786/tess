@@ -132,10 +132,13 @@ p {
   width: 24px;
   height: 24px;
   border-radius: 7px;
-  background: var(--accent);
+  background: #16d799;
   color: #fff;
-  font-size: 13px;
-  font-weight: 800;
+}
+
+.brand-mark svg {
+  width: 14px;
+  height: 15.5px;
 }
 
 .brand-name {

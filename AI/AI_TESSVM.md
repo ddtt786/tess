@@ -897,6 +897,11 @@ PIXI v8 은 글자 텍스처를 `AbstractText.styleKey` = `` `${text}:${style.st
   (`blob:` 은 PIXI 가 svg 로더를 고르지 못합니다), `data.width`·`data.height` 로 캔버스
   크기를 맞춰 1:1 이 되게 합니다. `viewBox` 는 그대로라 그림은 달라지지 않고, 사본이
   어긋나면 원래 주소로 다시 구워 모양이 사라지지 않게 합니다.
+- **`viewBox` 가 없는 svg 에는 제 크기로 `viewBox` 를 먼저 붙입니다**(`sizedVector`).
+  `width`·`height` 만 있고 `viewBox` 가 없으면 그림은 좌표계가 늘지 않아 원래 픽셀 크기에
+  머물고, 넓어진 캔버스 왼쪽 위 구석에 작게 그려집니다(`cube.ent` 의 네모). 갈아 끼우기
+  전에 원래 `width`·`height` 로 `viewBox="0 0 w h"` 를 넣으므로 크기가 바뀌어도 그림이
+  함께 커집니다. 크기가 `%` 이면 자기 크기를 알 수 없으므로 건드리지 않습니다.
 - **벡터 텍스처에는 밉맵을 만듭니다**(`autoGenerateMipmaps`). 벡터는 이름 크기의 2~4배로
   구워지므로 **언제나 축소되어 그려지는데**, 밉맵이 없으면 축소는 원본 픽셀을 띄엄띄엄
   집는 일이라 가장자리가 어긋나고, 작게 그리거나 회전하는 동안에는 프레임마다 다른 픽셀을
@@ -1904,9 +1909,22 @@ Ctrl+우클릭에서만 열립니다. 해당 변수가 없으면 기존 우클�
 **보는 사람이 방금 한 일을 처리하는 동안에만** 클립보드 쓰기를 허락하므로, 그 밖에서
 쓰기가 거절되면 그때는 다시 창을 띄웁니다(그 창의 단추 클릭 안에서는 써집니다).
 
-이 상자는 `appearance: auto` 등으로 기본 모양을 직접 되살립니다. playentry.org 작품 페이지가
-싣는 `entry-tool.css` 에 `input,select,textarea,button { appearance: none; background: none }`
-전역 초기화가 있어, 그대로 두면 확장에서만 상자의 네모가 그려지지 않습니다.
+이 상자는 기본 모양을 쓰지 않습니다. 진짜 `input` 은 같은 자리에 투명하게 두어 클릭·키보드·
+포커스를 받고, 보이는 것은 바로 뒤의 svg(`.tessvm-permit-box`: 테두리 `.frame`, 칠 `.fill`,
+체크 `.mark`)이며 `input:checked + .tessvm-permit-box` 로 바뀝니다. playentry.org 의
+`entry-tool.css` 에 `input,select,textarea,button { appearance: none; background: none }` 전역
+초기화가 있어도 그려지는 것이 svg 라 확장과 실행 페이지가 같게 보입니다.
+
+창의 겉모습은 확장 팝업과 같은 손그림 결(종이 카드, 형광펜, 연필 밑줄)입니다.
+
+- 머리줄에 요청마다 펜 아이콘(`PERMIT_ICONS`: `copy`·`hide`·`lock`, `Request.icon`)을 둡니다.
+- 거절은 연필 밑줄이 그어진 글자 단추이고 `:active` 에서 기울어 눌린 것이 보입니다.
+  허락은 민트 단추입니다.
+- **닫힐 때는 유령을 씁니다.** `close()` 는 창을 복제해 `.is-closing` 을 붙여 바로 뒤에
+  넣고, 진짜 창은 곧바로 `hidden` 으로 돌린 뒤 답합니다. 유령은 `CLOSE_TIME`(150ms) 동안
+  `steps(3)` 로 내려가며 사라지고 지워집니다. 답과 `hidden` 이 클릭 안에서 바로 일어나야
+  사용자 활성이 살아 있고, 테스트도 `hidden` 을 곧바로 봅니다. `dispose` 는 남은 유령도
+  지웁니다.
 
 붙여넣기는 묻지 않습니다. **보는 사람이 붙여넣은 것 자체가 답**이고, 그 전에는 클립보드를
 읽지 않습니다(최근 값을 그냥 읽는 길은 없습니다). 대신 **읽었다는 사실은 알립니다** —

@@ -16,24 +16,28 @@
 <body>
   <main class="panel">
     <header class="brand">
-      <span class="brand-mark" aria-hidden="true"></span>
-      <span class="brand-name">tessvm</span>
-      <span id="chip" class="chip">켜짐</span>
+      <span class="brand-mark" role="img" aria-label="tessvm">
+        <svg viewBox="0 16 416 92" aria-hidden="true"><rect class="brand-square" x="0" y="18" width="88" height="88"/><g transform="translate(14 0)"><path class="brand-t" d="M26 24 V82 C26 90 30 94 38 94 H52 M8 52 H50"/></g><g class="brand-word"><path transform="translate(91 0)" d="M11 73 H49 C49 60 41 52 30 52 C18 52 11 61 11 73 C11 86 19 94 31 94 C39 94 45 91 48 86"/><path transform="translate(151 0)" d="M47 58 C43 54 37 52 30 52 C20 52 13 56 13 63 C13 70 20 72 30 73 C41 74 48 77 48 84 C48 91 40 94 30 94 C22 94 15 92 11 87"/><path transform="translate(211 0)" d="M47 58 C43 54 37 52 30 52 C20 52 13 56 13 63 C13 70 20 72 30 73 C41 74 48 77 48 84 C48 91 40 94 30 94 C22 94 15 92 11 87"/><path transform="translate(271 0)" d="M9 46 L30 94 L51 46"/><path transform="translate(331 0)" d="M10 100 V46 M10 66 C10 57 16 52 24 52 C33 52 42 57 42 68 V100 M42 66 C42 57 48 52 56 52 C65 52 74 57 74 68 V100"/></g></svg>
+      </span>
     </header>
 
     <button id="enabled" class="power" type="button" role="switch" aria-checked="true"
       aria-label="작품 실행기 바꾸기">
-      <span class="power-wave" aria-hidden="true"></span>
-      <span class="power-face">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 3.2v8.4" />
-          <path d="M18.1 6.4a8.6 8.6 0 1 1-12.2 0" />
-        </svg>
-      </span>
+      <svg class="power-on" viewBox="0 0 120 120" aria-hidden="true">
+        <path class="power-arc" pathLength="100" d="M27 27 C 45 9, 80 7, 98 24 C 115 41, 113 78, 94 96 C 74 114, 39 113, 21 94 C 4 75, 7 42, 25 26 C 30 22, 37 18, 46 16"/>
+        <g class="power-spark"><path pathLength="10" d="M100 16 C 103 13, 105 11, 108 7"/><path pathLength="10" d="M108 29 C 111 28, 115 26, 118 26"/><path pathLength="10" d="M89 8 C 90 5, 90 2, 92 -1"/></g>
+      </svg>
+      <svg class="power-off" viewBox="0 0 120 120" aria-hidden="true">
+        <path d="M61 11 C 89 10, 109 33, 109 61 C 109 88, 87 110, 59 109 C 32 109, 11 87, 11 59 C 11 32, 33 11, 61 11 Z"/>
+      </svg>
+      <svg class="power-face" viewBox="0 0 120 120" aria-hidden="true">
+        <g class="power-boil"><path d="M58 8 C 90 6, 112 30, 110 62 C 108 94, 84 114, 56 112 C 26 110, 6 86, 8 58 C 10 30, 32 10, 66 11"/><path d="M62 9 C 93 9, 111 33, 109 60 C 107 92, 86 112, 58 111 C 28 111, 8 88, 9 60 C 9 31, 30 11, 60 10 C 64 10, 67 11, 69 12"/><path d="M55 10 C 87 7, 110 28, 111 59 C 112 90, 89 112, 59 113 C 29 113, 7 90, 7 61 C 7 32, 28 9, 58 9 C 61 9, 64 9, 67 10"/><path d="M64 8 C 94 10, 113 35, 110 63 C 107 95, 82 113, 55 111 C 25 108, 8 84, 9 57 C 11 29, 34 9, 62 10"/></g>
+        <g class="power-icon"><path d="M60 36 C 60.5 46, 60 54, 60.4 62"/><path d="M45 44 C 36 52, 37 68, 47 76 C 56 83, 70 82, 77 73 C 85 63, 83 50, 74 43"/></g>
+      </svg>
     </button>
 
-    <p id="state" class="state">작품 실행기 바꾸기</p>
-    <p id="note" class="note">작품 페이지의 실행 화면을 tessvm 이 대신합니다.<br>눌러서 끌 수 있습니다.</p>
+    <p class="state"><span id="state" class="state-word">켜짐</span></p>
+    <p id="note" class="note">tessvm 으로 실행 중</p>
 
     <section class="card">
       <label class="row">
@@ -42,7 +46,7 @@
           <span class="row-hint">벡터로 그린 모양을 그림판 사본 대신 원본으로 불러옵니다. 960×540 을 넘는 모양은 사본을 씁니다.</span>
         </span>
         <input id="svg" type="checkbox" checked>
-        <span class="switch" aria-hidden="true"></span>
+        <span class="switch" aria-hidden="true"><svg viewBox="0 0 62 34"><path class="switch-pill" d="M17 4 C 30 2, 44 5, 46 4 C 59 5, 60 28, 46 30 C 32 31, 18 29, 15 30 C 1 28, 2 6, 17 4 Z"/><path class="switch-knob" d="M45 7 C 53 7, 56 14, 55 18 C 54 25, 47 28, 42 26 C 36 24, 34 17, 37 12 C 39 9, 42 7, 47 8"/></svg></span>
       </label>
       <label class="row">
         <span class="row-text">
@@ -50,7 +54,7 @@
           <span class="row-hint">아이디의 첫 두 글자를 제외한 나머지 글자를 가립니다.</span>
         </span>
         <input id="mask" type="checkbox" checked>
-        <span class="switch" aria-hidden="true"></span>
+        <span class="switch" aria-hidden="true"><svg viewBox="0 0 62 34"><path class="switch-pill" d="M17 4 C 30 2, 44 5, 46 4 C 59 5, 60 28, 46 30 C 32 31, 18 29, 15 30 C 1 28, 2 6, 17 4 Z"/><path class="switch-knob" d="M45 7 C 53 7, 56 14, 55 18 C 54 25, 47 28, 42 26 C 36 24, 34 17, 37 12 C 39 9, 42 7, 47 8"/></svg></span>
       </label>
       <label class="row">
         <span class="row-text">
@@ -58,7 +62,7 @@
           <span class="row-hint">이 실행기가 아직 옮기지 못한 블록이 있으면 무대 아래에 알립니다. 꺼 두면 그 블록만 빠진 채로 조용히 실행합니다.</span>
         </span>
         <input id="notice" type="checkbox">
-        <span class="switch" aria-hidden="true"></span>
+        <span class="switch" aria-hidden="true"><svg viewBox="0 0 62 34"><path class="switch-pill" d="M17 4 C 30 2, 44 5, 46 4 C 59 5, 60 28, 46 30 C 32 31, 18 29, 15 30 C 1 28, 2 6, 17 4 Z"/><path class="switch-knob" d="M45 7 C 53 7, 56 14, 55 18 C 54 25, 47 28, 42 26 C 36 24, 34 17, 37 12 C 39 9, 42 7, 47 8"/></svg></span>
       </label>
     </section>
 
@@ -67,11 +71,11 @@
         <span class="saves-title">저장된 데이터</span>
         <button id="clear" class="link" type="button" hidden>전체 삭제</button>
       </header>
-      <p id="saves-empty" class="saves-empty">작품이 저장한 값이 아직 없습니다.</p>
+      <p id="saves-empty" class="saves-empty"><svg viewBox="0 0 38 30" aria-hidden="true"><path d="M5 13 L19 7 L33 13 L33 26 C 24 28.4, 14 28.4, 5 26 Z M5 13 L19 19 L33 13 M19 19 C 19.2 22, 18.9 25, 19 28 M24 4 L26 1.5 M29 6 L32 4.6 M20 3.4 L19.6 0.8"/></svg>작품이 저장한 값이 아직 없습니다.</p>
       <ul id="saves" class="saves-list"></ul>
       <div class="saves-files">
-        <button id="export" class="file-button" type="button">파일로 내보내기</button>
-        <button id="import" class="file-button" type="button">파일에서 가져오기</button>
+        <button id="export" class="file-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15 C 12.1 11, 11.9 7.5, 12 4 M7.6 8.2 C 9.2 6.8, 10.6 5.4, 12 4 C 13.4 5.4, 14.8 6.8, 16.4 8.2 M4.8 13 C 4.8 15.5, 4.9 17.6, 5.3 19.6 C 9.8 20.2, 14.2 20.2, 18.7 19.6 C 19.1 17.6, 19.2 15.5, 19.2 13"/></svg>파일로 내보내기</button>
+        <button id="import" class="file-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 C 12.1 7.5, 11.9 11, 12 15 M7.6 10.8 C 9.2 12.2, 10.6 13.6, 12 15 C 13.4 13.6, 14.8 12.2, 16.4 10.8 M4.8 13 C 4.8 15.5, 4.9 17.6, 5.3 19.6 C 9.8 20.2, 14.2 20.2, 18.7 19.6 C 19.1 17.6, 19.2 15.5, 19.2 13"/></svg>파일에서 가져오기</button>
         <input id="file" type="file" accept="application/json,.json" hidden>
       </div>
       <p id="saves-note" class="saves-note" hidden></p>

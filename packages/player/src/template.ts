@@ -81,6 +81,11 @@ export const RUNTIME_STYLE = 'dist/entry.css';
 export const DEBUG_UI_PATH = '/debug-ui.js';
 export const PREACT_PATH = '/preact/';
 
+/** Tab icon: assets/logo/app-icon.svg. */
+const FAVICON = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#16D799"/><g transform="translate(0 -7)"><path d="M70 90 C 79 104, 84 108, 84 116 C 84 121, 82 124, 77.64 128 L 122.36 128 C 118 124, 116 121, 116 116 C 116 108, 121 104, 130 90 Z" fill="#FFFFFF"/><circle cx="100" cy="148" r="30" fill="#FFFFFF"/><circle cx="100" cy="148" r="11" fill="#16D799"/><rect x="36" y="36" width="128" height="60" rx="22" fill="#FFFFFF"/><rect x="30" y="58" width="18" height="6" rx="3" fill="#16D799"/><rect x="152" y="58" width="18" height="6" rx="3" fill="#16D799"/><rect x="30" y="69" width="18" height="6" rx="3" fill="#16D799"/><rect x="152" y="69" width="18" height="6" rx="3" fill="#16D799"/></g></svg>',
+)}`;
+
 const escapeHtml = (text: unknown) => String(text)
   .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -162,6 +167,7 @@ export function playerPage({
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(name)} — Tess</title>
+<link rel="icon" href="${FAVICON}">
 <link rel="stylesheet" href="${escapeHtml(THIRD_PARTY_STYLE)}">
 <link rel="stylesheet" href="${libBase}/${escapeHtml(RUNTIME_STYLE)}">
 ${fontStyles}

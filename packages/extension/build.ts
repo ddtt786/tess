@@ -322,6 +322,7 @@ function writeIcons(): void {
   fs.mkdirSync(dir, { recursive: true });
   for (const size of ICON_SIZES) {
     fs.writeFileSync(path.join(dir, `icon-${size}.png`), icon(size));
+    fs.writeFileSync(path.join(dir, `icon-off-${size}.png`), icon(size, 'off'));
   }
 }
 

@@ -18,19 +18,64 @@ import { CloudClient } from "./cloud.ts";
 import { toTessProject } from "./tess-project.ts";
 import { signedInUser } from "./signed-in.ts";
 
+/** Pen-drawn control icons in a 24-unit box. */
+const pen = (d: string) =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true" class="pen"><path d="${d}"/></svg>`;
 const ICONS = {
-  stop: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>',
-  pause:
-    '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/>' +
-    '<rect x="9.5" y="3" width="3" height="10" rx="1"/></svg>',
-  play: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.6 3.1 12.9 8l-8.3 4.9Z"/></svg>',
-  enterFull:
-    '<svg viewBox="0 0 16 16" aria-hidden="true" class="stroke"><path d="M2.8 6V2.8H6M13.2 6V2.8H10' +
-    'M2.8 10v3.2H6M13.2 10v3.2H10"/></svg>',
-  exitFull:
-    '<svg viewBox="0 0 16 16" aria-hidden="true" class="stroke"><path d="M6 2.8V6H2.8M10 2.8V6h3.2' +
-    'M6 13.2V10H2.8M10 13.2V10h3.2"/></svg>',
+  stop: pen("M6.6 6.8 C 10.5 6.3, 14 6.5, 17.4 6.6 C 17.7 10.5, 17.5 14, 17.4 17.4 C 13.5 17.8, 10 17.6, 6.7 17.4 C 6.4 13.5, 6.5 10, 6.6 6.8 Z"),
+  pause: pen("M9 5.6 C 9.2 10, 8.8 14, 9 18.4 M15.2 5.4 C 15 10, 15.3 14, 15 18.6"),
+  play: pen("M7.5 5.5 C 7.6 10, 7.4 14, 7.6 18.6 C 11 16.6, 15 14.4, 18.6 12.1 C 15 9.8, 11 7.6, 7.5 5.5 Z"),
+  prev: pen("M6.5 5.5 C 6.6 10, 6.4 14, 6.5 18.5 M18 6 C 15 8, 12 10, 9.6 12 C 12 14, 15 16, 18 18"),
+  next: pen("M17.5 5.5 C 17.4 10, 17.6 14, 17.5 18.5 M6 6 C 9 8, 12 10, 14.4 12 C 12 14, 9 16, 6 18"),
+  enterFull: pen(
+    "M4.3 9.2 C 4.2 7.5, 4.3 6, 4.5 4.6 C 6 4.3, 7.5 4.3, 9.2 4.4 M14.8 4.4 C 16.5 4.3, 18 4.3, 19.5 4.6 " +
+      "C 19.7 6, 19.7 7.5, 19.6 9.2 M19.6 14.8 C 19.7 16.5, 19.7 18, 19.4 19.5 C 18 19.7, 16.5 19.7, 14.8 19.6 " +
+      "M9.2 19.6 C 7.5 19.7, 6 19.7, 4.6 19.4 C 4.3 18, 4.3 16.5, 4.4 14.8",
+  ),
+  exitFull: pen(
+    "M9.2 4.4 C 9.3 6, 9.3 7.6, 9.1 9.1 C 7.6 9.3, 6 9.3, 4.4 9.2 M19.6 9.2 C 18 9.3, 16.4 9.3, 14.9 9.1 " +
+      "C 14.7 7.6, 14.7 6, 14.8 4.4 M14.8 19.6 C 14.7 18, 14.7 16.4, 14.9 14.9 C 16.4 14.7, 18 14.7, 19.6 14.8 " +
+      "M4.4 14.8 C 6 14.7, 7.6 14.7, 9.1 14.9 C 9.3 16.4, 9.3 18, 9.2 19.6",
+  ),
 };
+
+/** The start button: a paper disc, a boiling pen ring and a hand-drawn play mark. */
+const START_ICON =
+  '<svg viewBox="0 0 120 120" aria-hidden="true">' +
+  '<path class="tessvm-start-disc" d="M60 9 C 89 9, 110 31, 110 60 C 110 89, 89 111, 60 111 C 31 111, 10 89, 10 60 C 10 31, 31 9, 60 9 Z"/>' +
+  '<g class="tessvm-boil">' +
+  '<path d="M58 8 C 90 6, 112 30, 110 62 C 108 94, 84 114, 56 112 C 26 110, 6 86, 8 58 C 10 30, 32 10, 66 11"/>' +
+  '<path d="M62 9 C 93 9, 111 33, 109 60 C 107 92, 86 112, 58 111 C 28 111, 8 88, 9 60 C 9 31, 30 11, 60 10 C 64 10, 67 11, 69 12"/>' +
+  '<path d="M55 10 C 87 7, 110 28, 111 59 C 112 90, 89 112, 59 113 C 29 113, 7 90, 7 61 C 7 32, 28 9, 58 9 C 61 9, 64 9, 67 10"/>' +
+  '<path d="M64 8 C 94 10, 113 35, 110 63 C 107 95, 82 113, 55 111 C 25 108, 8 84, 9 57 C 11 29, 34 9, 62 10"/>' +
+  '</g>' +
+  '<path class="tessvm-start-hl" transform="translate(3 3)" d="M50 40 C 50 52, 49.5 68, 50 82 C 61 76, 74 68, 86 61 C 74 54, 61 46, 50 40 Z"/>' +
+  '<path class="tessvm-start-play" d="M48 38 C 48 50, 47.5 68, 48 82 C 59 76, 72 68, 85 60 C 72 53, 59 45, 48 38 Z"/>' +
+  '</svg>';
+
+/** The loading line: pencil under, highlighter over, and a marker riding its tip. */
+const LINE_PATH = "M4 8 C 50 3, 90 12, 130 7 S 210 3, 256 8";
+const LOADING_LINE =
+  `<svg viewBox="0 0 260 16" aria-hidden="true"><path class="tessvm-line-pencil" d="${LINE_PATH}"/>` +
+  `<path class="tessvm-line-ink" pathLength="100" d="${LINE_PATH}"/>` +
+  '<g class="tessvm-marker"><g class="tessvm-marker-wiggle">' +
+  '<path class="body" d="M2.5 -6 L13 -24 C14 -25.5 16 -26 17.5 -25 C19 -24 19.2 -22.3 18.5 -21 L6.5 -4.5 Z"/>' +
+  '<path class="nib" d="M0 0 L2.5 -6 L6.5 -4.5 Z"/><path class="band" d="M5.2 -10.4 L10 -7.6"/>' +
+  '</g></g></svg>';
+
+/** Lines shown in turn under the loading line. */
+const TIPS = [
+  "무대를 오른쪽 클릭하면 장면을 앞뒤로 넘길 수 있어요",
+  "툴바의 t 네모를 눌러 언제든 엔트리 기본 실행기로 돌아갈 수 있어요",
+  "작품이 저장한 값은 팝업에서 파일로 내보낼 수 있어요",
+];
+
+/** The boost switch, drawn like the popup's. */
+const SWITCH_ICON =
+  '<svg viewBox="0 0 62 34" aria-hidden="true">' +
+  '<path class="tessvm-switch-pill" d="M17 4 C 30 2, 44 5, 46 4 C 59 5, 60 28, 46 30 C 32 31, 18 29, 15 30 C 1 28, 2 6, 17 4 Z"/>' +
+  '<path class="tessvm-switch-knob" d="M45 7 C 53 7, 56 14, 55 18 C 54 25, 47 28, 42 26 C 36 24, 34 17, 37 12 C 39 9, 42 7, 47 8"/>' +
+  '</svg>';
 
 const STAGE_STYLE_ID = "tessvm-stage-style";
 
@@ -101,6 +146,7 @@ function iconButton(
 /** One line of the right-click menu. A `null` is a divider. */
 interface MenuItem {
   label: string;
+  icon?: keyof typeof ICONS;
   run(): void;
   disabled?: boolean;
 }
@@ -135,7 +181,8 @@ function mountMenu(
       }
       const item = el("button", "", menu);
       item.type = "button";
-      item.textContent = line.label;
+      item.innerHTML = line.icon ? ICONS[line.icon] : "";
+      el("span", "", item).textContent = line.label;
       item.disabled = Boolean(line.disabled);
       item.onclick = () => {
         close();
@@ -219,9 +266,42 @@ export function mountPlayer(
   startButton.hidden = true;
   startButton.title = "시작하기";
   startButton.setAttribute("aria-label", "시작하기");
-  startButton.innerHTML = ICONS.play;
-  const status = el("div", "tessvm-status", cover);
-  status.textContent = "작품을 불러오는 중…";
+  startButton.innerHTML = START_ICON;
+  const loader = el("div", "tessvm-loader", cover);
+  const status = el("div", "tessvm-status", loader);
+  status.setAttribute("role", "status");
+  const statusText = el("span", "tessvm-status-text", status);
+  const dots = el("span", "tessvm-dots", status);
+  dots.setAttribute("aria-hidden", "true");
+  dots.innerHTML = "<span>.</span><span>.</span><span>.</span>";
+  const statusPct = el("span", "tessvm-status-pct", status);
+  const line = el("div", "tessvm-line", loader);
+  line.innerHTML = LOADING_LINE;
+  const lineInk = line.querySelector<SVGPathElement>(".tessvm-line-ink")!;
+  const marker = line.querySelector<SVGGElement>(".tessvm-marker")!;
+  const tips = el("div", "tessvm-tips", loader);
+  for (const tip of TIPS) {
+    const row = el("span", "", tips);
+    el("b", "", row).textContent = "팁";
+    row.append(tip);
+  }
+  /**
+   * The loading line. With a fraction the highlighter covers that much and the
+   * marker sits at its tip; without one a short stroke runs along the line.
+   * An empty text takes the whole loading layer away.
+   */
+  const setStatus = (text: string, fraction: number | null = null) => {
+    loader.hidden = text === "";
+    statusText.textContent = text;
+    statusPct.textContent = fraction === null ? "" : `${Math.floor(fraction * 100)}%`;
+    loader.classList.toggle("is-sweep", fraction === null);
+    lineInk.style.strokeDashoffset = fraction === null ? "" : String(100 - fraction * 100);
+    if (fraction !== null && typeof lineInk.getTotalLength === "function") {
+      const at = lineInk.getPointAtLength(lineInk.getTotalLength() * fraction);
+      marker.setAttribute("transform", `translate(${at.x.toFixed(1)} ${at.y.toFixed(1)})`);
+    }
+  };
+  setStatus("작품을 불러오는 중", 0);
 
   const bar = el("div", "tessvm-bar", root);
   const left = el("div", "tessvm-bar-side", bar);
@@ -236,7 +316,7 @@ export function mountPlayer(
   boostInput.type = "checkbox";
   boostInput.checked = false;
   boostLabel.appendChild(boostInput);
-  el("span", "tessvm-switch", boostLabel);
+  el("span", "tessvm-switch", boostLabel).innerHTML = SWITCH_ICON;
   const fullButton = iconButton(
     right,
     "tessvm-full",
@@ -253,9 +333,15 @@ export function mountPlayer(
   let onTick: (() => void) | null = null;
   let menu: { close(): void; dispose(): void } | null = null;
 
+  /** The row's text sits in a span so the highlighter follows its lines. */
+  const writeRow = (text: string) => {
+    const mark = document.createElement("span");
+    mark.textContent = text;
+    errorBox.replaceChildren(mark);
+  };
   const showError = (text: string) => {
     errorBox.classList.remove("is-notice");
-    errorBox.textContent = text;
+    writeRow(text);
     errorBox.hidden = false;
   };
   /**
@@ -271,7 +357,7 @@ export function mountPlayer(
       return;
     }
     errorBox.classList.add("is-notice");
-    errorBox.textContent = notice;
+    writeRow(notice);
     errorBox.hidden = false;
   };
   const setNotice = (text: string) => {
@@ -346,7 +432,7 @@ export function mountPlayer(
 
   void load().catch((error) => {
     if (disposed) return;
-    status.textContent = "";
+    setStatus("");
     showError(error instanceof Error ? error.message : String(error));
     cloudStore?.dispose();
     cloudStore = null;
@@ -357,7 +443,7 @@ export function mountPlayer(
     try {
       work = await fetchWork(projectId, groupId);
     } catch (error) {
-      status.textContent = "";
+      setStatus("");
       showError(error instanceof Error ? error.message : String(error));
       return;
     }
@@ -371,13 +457,13 @@ export function mountPlayer(
 
     // Building the work is one long stretch of work on this thread, so the
     // line above it is given a frame to appear in first.
-    status.textContent = "작품을 Tess 로 옮기는 중…";
+    setStatus("작품을 Tess 로 옮기는 중");
     await nextFrame();
     let built;
     try {
       built = toTessProject(work);
     } catch (error) {
-      status.textContent = "";
+      setStatus("");
       showError(error instanceof Error ? error.message : String(error));
       return;
     }
@@ -385,7 +471,7 @@ export function mountPlayer(
       return;
     }
     reportDropped(built.dropped);
-    status.textContent = "실행기를 준비하는 중…";
+    setStatus("실행기를 준비하는 중");
 
     const entryVarsByKey = new Map<string, any>();
     for (const v of work.variables ?? []) {
@@ -472,14 +558,12 @@ export function mountPlayer(
         maskUserId,
         // Nothing may be pressed until the work's files are all in.
         onProgress: (done, all) => {
-          status.textContent = all
-            ? `불러오는 중… ${Math.floor((done / all) * 100)}%`
-            : "불러오는 중…";
+          setStatus("작품을 불러오는 중", all ? done / all : null);
         },
       });
       handle.vm.readStore();
     } catch (error) {
-      status.textContent = "";
+      setStatus("");
       showError(error instanceof Error ? error.message : String(error));
       cloudStore?.dispose();
       cloudStore = null;
@@ -492,7 +576,7 @@ export function mountPlayer(
       cloudStore = null;
       return;
     }
-    status.textContent = "";
+    setStatus("");
     startButton.hidden = false;
     reportUnsupported(handle);
     ready(handle);
@@ -609,15 +693,16 @@ export function mountPlayer(
       const still = state === "stop";
       return [
         still || state === "pause"
-          ? { label: still ? "시작하기" : "이어서 하기", run: still ? start : live.start }
-          : { label: "일시정지", run: () => live.pause() },
-        { label: "정지", run: stop, disabled: still },
+          ? { label: still ? "시작하기" : "이어서 하기", icon: "play", run: still ? start : live.start }
+          : { label: "일시정지", icon: "pause", run: () => live.pause() },
+        { label: "정지", icon: "stop", run: stop, disabled: still },
         null,
-        { label: "이전 장면", run: () => sceneStep("prev"), disabled: still || !sceneAt(-1) },
-        { label: "다음 장면", run: () => sceneStep("next"), disabled: still || !sceneAt(1) },
+        { label: "이전 장면", icon: "prev", run: () => sceneStep("prev"), disabled: still || !sceneAt(-1) },
+        { label: "다음 장면", icon: "next", run: () => sceneStep("next"), disabled: still || !sceneAt(1) },
         null,
         {
           label: document.fullscreenElement === root ? "전체화면 끄기" : "전체화면",
+          icon: document.fullscreenElement === root ? "exitFull" : "enterFull",
           run: () => fullButton.click(),
         },
       ];

@@ -78,17 +78,23 @@
 
 /* ------------------------------------------------------- the start screen */
 /* Sits over the canvas: the stage is written into this box after the cover is,
-   so without a layer of its own the first frame would paint on top. */
+   so without a layer of its own the first frame would paint on top.
+   Hand-drawn look: cream paper, pen strokes, highlighter for progress. */
 .tessvm-cover {
   position: absolute;
   inset: 0;
   z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
+  display: grid;
+  place-items: center;
   background: #eef0f3 center / cover no-repeat;
+}
+
+/* A thin cream wash so the start button reads over any thumbnail. */
+.tessvm-cover::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(243, 241, 232, 0.45);
 }
 
 .tessvm-player:not(.is-idle) .tessvm-cover {
@@ -96,41 +102,287 @@
 }
 
 .tessvm-start {
-  width: 76px;
-  height: 76px;
+  position: relative;
+  width: 96px;
+  height: 96px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-  color: #16d799;
+  background: none;
   cursor: pointer;
-  display: grid;
-  place-items: center;
-  transition: transform 0.12s ease-out;
+  transition: transform 0.1s;
 }
 
-.tessvm-start:hover {
-  transform: scale(1.06);
+.tessvm-start:active {
+  transform: scale(0.94) rotate(-2deg);
+}
+
+.tessvm-start:focus-visible {
+  outline: 2px solid #3e6b57;
+  outline-offset: 2px;
+  border-radius: 50%;
 }
 
 .tessvm-start svg {
-  width: 34px;
-  height: 34px;
-  margin-left: 4px;
-  fill: currentColor;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.tessvm-start-disc {
+  fill: #fbfaf4;
+}
+
+.tessvm-boil {
+  fill: none;
+  stroke: #1e2b24;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+}
+
+/* The ring boils: four near-circles shown in turn. */
+.tessvm-boil path {
+  opacity: 0;
+  animation: tessvm-boil 0.8s steps(1, end) infinite;
+}
+
+.tessvm-boil path:nth-child(2) {
+  animation-delay: -0.2s;
+}
+
+.tessvm-boil path:nth-child(3) {
+  animation-delay: -0.4s;
+}
+
+.tessvm-boil path:nth-child(4) {
+  animation-delay: -0.6s;
+}
+
+@keyframes tessvm-boil {
+  0% {
+    opacity: 1;
+  }
+
+  25%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.tessvm-start-hl {
+  fill: #16d799;
+  opacity: 0.75;
+}
+
+.tessvm-start-play {
+  fill: none;
+  stroke: #1e2b24;
+  stroke-width: 3.4;
+  stroke-linejoin: round;
+}
+
+/* While the work is on its way: plain paper with a line and a few words. */
+.tessvm-loader {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  background: #f3f1e8;
+  color: #1e2b24;
+  text-align: center;
 }
 
 .tessvm-status {
-  padding: 4px 12px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
-  font-size: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
-.tessvm-status:empty {
+.tessvm-dots span {
+  animation: tessvm-dot 1.2s steps(1, end) infinite;
+}
+
+.tessvm-dots span:nth-child(2) {
+  animation-delay: 0.3s;
+}
+
+.tessvm-dots span:nth-child(3) {
+  animation-delay: 0.6s;
+}
+
+@keyframes tessvm-dot {
+  0% {
+    opacity: 0;
+  }
+
+  25%,
+  100% {
+    opacity: 1;
+  }
+}
+
+.tessvm-status-pct {
+  margin-left: 6px;
+  color: #3e6b57;
+  font: 700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.tessvm-status-pct:empty {
   display: none;
+}
+
+.tessvm-line {
+  width: min(240px, 70%);
+  line-height: 0;
+}
+
+.tessvm-line svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.tessvm-line-pencil {
+  fill: none;
+  stroke: #c9ccbe;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.tessvm-line-ink {
+  fill: none;
+  stroke: #16d799;
+  stroke-width: 10;
+  stroke-linecap: round;
+  opacity: 0.7;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  transition: stroke-dashoffset 0.4s steps(4, end);
+}
+
+/* No fraction to show: a short stroke runs along the line instead. */
+.tessvm-loader.is-sweep .tessvm-line-ink {
+  transition: none;
+  animation: tessvm-sweep 1.3s steps(10, end) infinite;
+}
+
+@keyframes tessvm-sweep {
+  from {
+    stroke-dasharray: 26 100;
+    stroke-dashoffset: 126;
+  }
+
+  to {
+    stroke-dasharray: 26 100;
+    stroke-dashoffset: 0;
+  }
+}
+
+.tessvm-marker .body {
+  fill: #16d799;
+  stroke: #1e2b24;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.tessvm-marker .nib {
+  fill: #1e2b24;
+  stroke: #1e2b24;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.tessvm-marker .band {
+  stroke: #1e2b24;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.tessvm-loader.is-sweep .tessvm-marker {
+  display: none;
+}
+
+/* The marker fidgets on its tip as if drawing. */
+.tessvm-marker-wiggle {
+  transform-box: fill-box;
+  transform-origin: 0% 100%;
+  animation: tessvm-wiggle 1.5s steps(1, end) infinite;
+}
+
+@keyframes tessvm-wiggle {
+  0% {
+    transform: none;
+  }
+
+  25% {
+    transform: rotate(-7deg) translateY(-1px);
+  }
+
+  50% {
+    transform: rotate(2deg);
+  }
+
+  75% {
+    transform: rotate(-4deg) translateY(-2px);
+  }
+}
+
+.tessvm-tips {
+  position: relative;
+  width: 100%;
+  height: 22px;
+  margin-top: 10px;
+  color: #5e6b62;
+  font-size: 13px;
+}
+
+.tessvm-tips span {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0;
+  animation: tessvm-tip 9s infinite;
+}
+
+.tessvm-tips span:nth-child(2) {
+  animation-delay: 3s;
+}
+
+.tessvm-tips span:nth-child(3) {
+  animation-delay: 6s;
+}
+
+.tessvm-tips b {
+  margin-right: 4px;
+  padding: 0 3px;
+  color: #3e6b57;
+  background: linear-gradient(transparent 50%, rgba(62, 107, 87, 0.16) 50%, rgba(62, 107, 87, 0.16) 92%, transparent 92%);
+}
+
+@keyframes tessvm-tip {
+  0% {
+    opacity: 0;
+    transform: translateY(5px) rotate(-1deg);
+  }
+
+  4%,
+  30% {
+    opacity: 1;
+    transform: none;
+  }
+
+  34%,
+  100% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
 
 /* --------------------------------------------------------- the control bar */
@@ -140,50 +392,51 @@
   gap: 8px;
   flex: none;
   height: 47px;
-  padding: 0 14px;
-  background: #fff;
-  border-top: 1px solid #f2f2f2;
+  padding: 0 10px;
+  background: #fbfaf4;
+  border-top: 0;
+  color: #1e2b24;
 }
 
 .tessvm-bar-side {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   flex: none;
 }
 
 .tessvm-bar-right {
-  gap: 10px;
+  gap: 8px;
 }
 
 .tessvm-btn {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 10px 8px 11px 9px;
   background: none;
-  color: #62666a;
+  color: #1e2b24;
   cursor: pointer;
+  transition: transform 0.1s;
 }
 
 .tessvm-btn:hover {
-  background: #f2f4f6;
-  color: #16191d;
+  background: linear-gradient(transparent 20%, rgba(22, 215, 153, 0.35) 20%, rgba(22, 215, 153, 0.35) 84%, transparent 84%);
 }
 
-.tessvm-btn svg {
-  width: 16px;
-  height: 16px;
-  fill: currentColor;
+.tessvm-btn:active {
+  transform: scale(0.92) rotate(-3deg);
 }
 
-.tessvm-btn svg.stroke {
+.tessvm-player svg.pen {
+  width: 20px;
+  height: 20px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.6;
+  stroke-width: 2.2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -198,10 +451,9 @@
   flex: 1;
   min-width: 0;
   text-align: center;
-  color: #8a8f95;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  color: #5e6b62;
+  font: 500 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -209,15 +461,16 @@
 .tessvm-boost {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   cursor: pointer;
   user-select: none;
 }
 
 .tessvm-boost-text {
-  color: #62666a;
-  font-size: 12px;
+  color: #1e2b24;
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .tessvm-boost input {
@@ -229,60 +482,76 @@
 }
 
 .tessvm-switch {
-  position: relative;
   display: block;
-  width: 34px;
-  height: 18px;
-  border-radius: 9px;
-  background: #d3d7db;
-  transition: background 0.15s ease-out;
+  width: 40px;
+  height: 22px;
 }
 
-.tessvm-switch::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform 0.15s ease-out;
+.tessvm-switch svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
-.tessvm-boost input:checked + .tessvm-switch {
-  background: #16d799;
+.tessvm-switch-pill {
+  fill: #e6e3d6;
+  stroke: #1e2b24;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  transition: fill 0.25s;
 }
 
-.tessvm-boost input:checked + .tessvm-switch::after {
-  transform: translateX(16px);
+.tessvm-switch-knob {
+  fill: #fbfaf4;
+  stroke: #1e2b24;
+  stroke-width: 2;
+  stroke-linecap: round;
+  transform: translateX(-29px);
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.tessvm-boost input:checked + .tessvm-switch .tessvm-switch-pill {
+  fill: #16d799;
+}
+
+.tessvm-boost input:checked + .tessvm-switch .tessvm-switch-knob {
+  transform: none;
 }
 
 .tessvm-boost input:focus-visible + .tessvm-switch {
-  outline: 2px solid #16d799;
-  outline-offset: 2px;
+  outline: 2px solid #3e6b57;
+  outline-offset: 3px;
+  border-radius: 12px;
 }
 
 /* ------------------------------------------------------------------ errors */
+/* One line under the bar; the words carry a highlighter, red for a failure. */
 .tessvm-error {
   flex: none;
-  padding: 4px 14px;
-  border-top: 1px solid #f2f2f2;
-  background: #fff6f6;
-  color: #c0392b;
-  font-size: 11px;
-  line-height: 1.5;
+  padding: 7px 14px 8px;
+  background: #fbfaf4;
+  color: #1e2b24;
+  font-size: 12px;
+  line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 4.5em;
+  max-height: 5em;
   overflow: auto;
 }
 
+.tessvm-error > span {
+  padding: 0 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  background: linear-gradient(transparent 45%, rgba(240, 128, 90, 0.35) 45%, rgba(240, 128, 90, 0.35) 92%, transparent 92%);
+  color: #a63d1f;
+}
+
 /* A block this runner does not have yet: the work runs, that block does not. */
-.tessvm-error.is-notice {
-  background: #fffaf0;
-  color: #8a6116;
+.tessvm-error.is-notice > span {
+  background-image: linear-gradient(transparent 45%, rgba(255, 205, 80, 0.6) 45%, rgba(255, 205, 80, 0.6) 92%, transparent 92%);
+  color: #1e2b24;
 }
 
 /* -------------------------------------------------------------- fullscreen */
@@ -314,15 +583,7 @@
   bottom: 0;
   left: 0;
   z-index: 3;
-  border-top: 0;
-  background: rgba(38, 8, 5, 0.82);
-  color: #ff9f92;
-}
-
-.tessvm-player:fullscreen .tessvm-error.is-notice,
-.tessvm-player.is-full .tessvm-error.is-notice {
-  background: rgba(40, 30, 4, 0.82);
-  color: #ffd479;
+  background: rgba(251, 250, 244, 0.92);
 }
 
 /* ------------------------------------------------ the right-click menu */
@@ -332,48 +593,104 @@
 .tessvm-menu {
   position: absolute;
   z-index: 6;
-  min-width: 168px;
+  min-width: 176px;
   padding: 6px;
   box-sizing: border-box;
-  background: #fff;
-  border-radius: 10px;
-  box-shadow: 0 8px 28px rgba(16, 19, 26, 0.22);
-  font-family: 'Nanum Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  font-size: 13px;
+  background: #fbfaf4;
+  border-radius: 16px 12px 18px 14px;
+  box-shadow: 0 10px 30px rgba(30, 43, 36, 0.2), 0 1px 0 rgba(30, 43, 36, 0.06);
+  font-family: 'Noto Sans KR', 'Nanum Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 14px;
   line-height: 1.5;
-  color: #2c313d;
+  color: #1e2b24;
+  animation: tessvm-menu-in 0.18s steps(3, end);
+}
+
+@keyframes tessvm-menu-in {
+  from {
+    opacity: 0;
+    transform: rotate(-2deg) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .tessvm-menu[hidden] {
   display: none !important;
 }
 
+/* The chosen line gets a highlighter stroke instead of a grey block. */
 .tessvm-menu button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
   margin: 0;
-  padding: 8px 10px;
+  padding: 7px 10px;
   box-sizing: border-box;
   background: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: 9px 7px 10px 8px;
   font: inherit;
+  font-weight: 500;
   color: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.tessvm-menu button:hover:not(:disabled) {
-  background: #f2f4f6;
+.tessvm-menu button svg.pen {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.tessvm-menu button:hover:not(:disabled),
+.tessvm-menu button:focus-visible {
+  outline: none;
+  background: linear-gradient(transparent 14%, rgba(22, 215, 153, 0.42) 14%, rgba(22, 215, 153, 0.42) 88%, transparent 88%);
 }
 
 .tessvm-menu button:disabled {
-  color: #b6bac1;
+  color: #a4aba4;
   cursor: default;
 }
 
+/* Dividers are a pencil line. */
 .tessvm-menu hr {
-  margin: 5px 6px;
+  height: 6px;
+  margin: 4px 8px;
   border: 0;
-  border-top: 1px solid #e4e6eb;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 6' preserveAspectRatio='none'%3E%3Cpath d='M0 3 C 40 1, 80 5, 120 3 S 200 1, 240 3 S 290 5, 300 3' stroke='%23b9bfae' stroke-width='1.5' fill='none' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") center / 100% 6px no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tessvm-boil path,
+  .tessvm-dots span,
+  .tessvm-marker-wiggle,
+  .tessvm-loader.is-sweep .tessvm-line-ink,
+  .tessvm-menu {
+    animation: none;
+  }
+
+  .tessvm-boil path:first-child,
+  .tessvm-dots span {
+    opacity: 1;
+  }
+
+  .tessvm-tips span {
+    animation: none;
+  }
+
+  .tessvm-tips span:first-child {
+    opacity: 1;
+  }
+
+  .tessvm-switch-pill,
+  .tessvm-switch-knob,
+  .tessvm-line-ink {
+    transition: none;
+  }
 }

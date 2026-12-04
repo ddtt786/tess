@@ -23,8 +23,14 @@ export interface ExtensionApi {
       ): void;
     };
   };
+  /** Toolbar button; absent where the browser has no action api. */
+  action?: {
+    setIcon(details: { path: Record<string, string> }): Promise<void>;
+  };
   runtime: {
     getURL(path: string): string;
+    onStartup?: { addListener(listener: () => void): void };
+    onInstalled?: { addListener(listener: () => void): void };
     /** Chrome MV3 and Firefox both answer with a promise. */
     sendMessage?(message: unknown): Promise<unknown>;
     onMessage?: {

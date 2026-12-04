@@ -28,7 +28,12 @@ function setup(saved = new Map<string, Values>()) {
   let receive: (message: unknown, sender: unknown, reply: (response: unknown) => void) => boolean;
   let unavailable = false;
   const worker = {
-    api: { runtime: { onMessage: { addListener(listener: typeof receive) { receive = listener; } } } },
+    api: {
+      runtime: { onMessage: { addListener(listener: typeof receive) { receive = listener; } } },
+      storage: { onChanged: { addListener() {} } },
+    },
+    readSettings: async () => ({ enabled: true, svg: true, mask: true, notice: false }),
+    ENABLED_KEY: 'enabled',
     async readWork(work: string) {
       if (unavailable) throw new Error('Storage unavailable');
       return copy(saved.get(work) ?? {});

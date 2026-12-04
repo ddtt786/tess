@@ -20,7 +20,7 @@ pnpm build:extension        # dist 폴더와 tessvm-extension.zip 을 만든다
 | --------------------------- | ------------------------------------------------------- |
 | `manifest.json`             | MV3 매니페스트 (크롬·파이어폭스 공용)                   |
 | `build.ts`                  | 타입만 지워 `dist` 를 만드는 빌드                       |
-| `icons.ts`                  | 툴바 아이콘 PNG 생성기                                  |
+| `icons.ts`                  | 툴바 아이콘 PNG 생성기 (t 네모, 켜짐/꺼짐 두 벌)           |
 | `pack.ts`                   | zip 작성기와 CRC-32 (아이콘도 같은 CRC 를 쓴다)          |
 | `src/browser.ts`            | `browser`/`chrome` 두 이름을 하나로 맞춘 얇은 어댑터    |
 | `src/content.ts`            | 격리 세계 — 엔트리 iframe 을 비우고 자리를 만든다       |
@@ -250,7 +250,7 @@ VM은 브라우저와 같은 `kernel: () => null` 설정으로 실행합니다. 
 ┌───────────────────────────────┐
 │  무대 (16:9, 시작 전에는 썸네일)  │
 ├───────────────────────────────┤
-│ ◼ ❚❚      X: 0  Y: 0    부스트모드 ⬤  ⛶ │  47px, 흰 바탕
+│ ◼ ❚❚      X: 0  Y: 0    부스트모드 ⬤  ⛶ │  47px, 종이 바탕
 ├───────────────────────────────┤
 │ 오류로 멈췄습니다 — …             │  오류가 났을 때만
 └───────────────────────────────┘
@@ -287,6 +287,30 @@ VM은 브라우저와 같은 `kernel: () => null` 설정으로 실행합니다. 
 스위치는 `chrome.storage` 에 남고, 내용 스크립트가 마운트 지점의 `data-tessvm-svg` 로
 넘겨 `boot({ svg })` 까지 갑니다. 이 값은 실행기를 만들 때 읽으므로, 스위치를 바꾸면
 내용 스크립트가 마운트 지점을 지우고 다시 만듭니다.
+
+`viewBox` 없이 `width`·`height` 만 가진 벡터는 렌더러가 굽기 전에 제 크기로 `viewBox` 를
+붙입니다(AI_TESSVM.md `sizedVector`). 이것이 없으면 '벡터 모양 그대로 쓰기'를 켰을 때
+`cube.ent` 의 네모처럼 모양이 원래 픽셀 크기로 구석에 작게 그려집니다.
+
+### 손그림 화면 (`page/player.ts`, `player.css`)
+
+팝업과 같은 결(종이 `#fbfaf4`, 크림 `#f3f1e8`, 잉크 `#1e2b24`, 민트 `#16d799`)입니다.
+
+- **아이콘**은 `pen()` 이 만드는 viewBox 24 의 선 그림(`ICONS`: stop·pause·play·prev·next·
+  enterFull·exitFull, 클래스 `pen`)입니다. 시작 단추(`START_ICON`)는 원판 위에 4장의
+  테두리가 번갈아 보이는 `.tessvm-boil` 과 형광펜, 재생 삼각형입니다.
+- **로딩**은 덮개 안 `.tessvm-loader` 에 문구(`.tessvm-status`: 글·점·퍼센트), 연필 선
+  (`.tessvm-line`, `LOADING_LINE`), 팁(`.tessvm-tips`, `TIPS` 3개가 돌아감)입니다.
+  `setStatus(text, fraction = null)` 이 유일한 입구입니다 — 빈 글이면 숨기고, `fraction`
+  이 없으면 `.is-sweep` 으로 선이 오가며, 있으면 잉크 선의 `stroke-dashoffset`
+  (`pathLength` 100)을 줄이고 형광펜 마커를 `getPointAtLength` 로 선 위에 둡니다.
+  단계는 "작품을 불러오는 중"(비율) → "작품을 Tess 로 옮기는 중" → "실행기를 준비하는 중"
+  입니다. 로딩에는 로고를 넣지 않습니다.
+- **오류 줄**은 글을 `span` 으로 싸서(`writeRow`) 형광펜이 줄마다 이어집니다 — 실패는 붉은
+  형광펜, `.is-notice` 는 노란 형광펜입니다.
+- **우클릭 메뉴**는 종이 카드에 항목마다 아이콘(`MenuItem.icon`)과 글 `span`, 형광펜
+  hover, 연필 `hr` 입니다. 부스트 스위치는 `SWITCH_ICON` 의 손그림 토글입니다.
+- 모든 움직임은 `prefers-reduced-motion` 에서 멈춥니다.
 
 ### 아이디·닉네임 — 현재 계정 상태
 
@@ -387,8 +411,11 @@ border-radius: 0; background: none }` 같은 전역 초기화가 있어서, 우�
 ### 설정 창은 단추 하나와 그 아래 설정이다
 
 툴바 단추 뒤의 창(`src/popup`)에서 **실행기 자체는 가운데 둥근 단추 하나**입니다 — 누르면
-켜지고 다시 누르면 꺼지며(`role="switch"` · `aria-checked`), 그 상태가 머리줄의 점·칩과
-아래 문구에 함께 나타납니다. 벡터·아이디 가리기·모르는 블록 알림은 그 실행기의 설정이라
+켜지고 다시 누르면 꺼지며(`role="switch"` · `aria-checked`), 그 상태가 머리줄 로고의 t 네모와
+아래 상태 낱말(`#state`, 형광펜)·문구(`#note`)에 함께 나타납니다. 단추를 직접 누른 뒤에만
+`body.is-live` 가 붙어 호·불꽃 그리기 같은 움직임이 돕니다 — 창을 열 때는 움직이지 않습니다.
+스위치·빈 상태·내보내기/가져오기 아이콘은 모두 인라인 svg 손그림이고, 지우기 확인
+(`.is-sure`)은 붉은 형광펜입니다. 벡터·아이디 가리기·모르는 블록 알림은 그 실행기의 설정이라
 카드 하나에 묶여 있고, 실행기가 꺼져 있으면 흐려집니다(누를 수는 있습니다).
 
 값은 예전과 같은 키(`enabled`·`svg`·`mask`·`notice`)로 곧바로 저장소에 씁니다. 창을 여는
@@ -502,3 +529,28 @@ API 만 흉내 낸 채 — 작품 페이지와 같은 모양의 문서에 걸어
 자동화된 클릭에는 사용자 제스처가 없어 `requestFullscreen` 이 거부되므로, 전체화면만
 손으로 확인해야 합니다(`document.fullscreenEnabled` 는 참). 파이어폭스는 이 환경에
 설치되어 있지 않아 직접 띄워 보지 못했습니다.
+
+## 로고
+
+원본은 `assets/logo/` (`app-icon.svg` 초록 바탕 + 흰 마크, `mark-green.svg`, `mark-white.svg`). viewBox 200, 마크는 `translate(0 -7)` 후 x 36–164, y 29–171.
+
+| 쓰이는 곳 | 형태 |
+| --- | --- |
+| 확장 툴바 아이콘 (`icons.ts`) | t 네모. 각진 정사각형 안에 워드마크의 소문자 t. 글리프 좌표(t 는 x 8–52, y 24–100, 획 12, 열린 끝 butt, 꺾임 round)에서 네모는 x −14–74, y 18–106. 타일 여백 1/16. t 중심선은 선분(발 베지어 16분할)으로 두고 거리 ≤ 6 이면 t. 켜짐 `icon-N.png` (네모 `#16d799`, t `#10231c`), 꺼짐 `icon-off-N.png` (네모 `#cbd0c4`, t `#5e6b62`, t 가 줄기 발 (26,100) 을 축으로 −12° 기움 — 표본점을 역회전해 판정). 원형으로 잘리는 경우는 고려하지 않음. |
+| 툴바 아이콘 상태 (`background.ts`) | `action.setIcon` 으로 `enabled` 를 따른다. `storage.onChanged`(local), `runtime.onStartup`/`onInstalled`, 작업자 로드 때 맞춘다. setIcon 은 브라우저 세션을 넘기지 못하므로 시작 때 다시 설정. |
+| 확장 팝업 `.brand-mark` | 인라인 SVG 로 `t 네모 + essvm` (viewBox `0 16 416 92`, 글자 칸 60, m 칸 84). 켜짐: 네모 `--accent`. 꺼짐(`body.is-off`): 네모 `--off`, 글자 `--muted`, t 는 `rotate(-12deg)` (`transform-box: fill-box`, 원점 40.91% 108.57% = (26,100)). |
+| tessblock 상단바 | `LogoMark` (`ui/icons.tsx`), 초록 타일 `#16d799` 위 흰 마크. 파비콘은 `public/favicon.svg` |
+| player 내보내기 HTML | `template.ts` 의 `FAVICON` data URI |
+| VS Code 확장 | `icons/icon.png` (256px, `app-icon.svg` 래스터, 고정 파일), 언어 파일 아이콘 `icons/tess-file.svg` |
+
+### 크롬 웹스토어 이미지 (`packages/extension/store/`)
+
+| 파일 | 용도 |
+| --- | --- |
+| `icon-128.png` | 스토어 아이콘 (`dist/icons/icon-128.png` 복사본) |
+| `screenshot-1-1280x800.png` | 스크린샷 1: 로고 + tessvm + 설명 |
+| `screenshot-2-1280x800.png` | 스크린샷 2: 실행 화면 |
+| `promo-small-440x280.png` | 작은 프로모션 타일 (스크린샷과 별도 칸) |
+| `promo-marquee-1400x560.png` | 마키 프로모션 타일 (스크린샷과 별도 칸) |
+
+타일·스크린샷은 스토어 요구대로 알파 채널 없는 24비트 PNG. 배경은 `#16d799` 그라데이션, 글꼴은 Pretendard ExtraBold. 빌드 산출물(zip/crx)에는 들어가지 않는다.

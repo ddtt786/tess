@@ -13,7 +13,7 @@ import { loadEntFile } from '../model/ent-import.ts';
 import { buildEnt } from '../runtime/ent.ts';
 import { currentSource } from './source.ts';
 import { SlideReorder, beginDrag, dragGhost, type DragGhost } from './drag.ts';
-import { CodeIcon, CopyIcon, FilePlusIcon, FolderIcon, PlusIcon, UploadIcon } from './icons.tsx';
+import { CodeIcon, CopyIcon, FilePlusIcon, FolderIcon, LogoMark, PlusIcon, UploadIcon } from './icons.tsx';
 import { InlineName } from './InlineName.tsx';
 import { busy, codeOpen, notify } from './state.ts';
 
@@ -161,7 +161,7 @@ export function Topbar() {
   return (
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark">T</span>
+        <span class="brand-mark"><LogoMark /></span>
         <span class="brand-name">tessblock</span>
       </div>
       <span class="vr" />

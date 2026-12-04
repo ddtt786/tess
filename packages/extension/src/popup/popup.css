@@ -1,25 +1,41 @@
 /* The toggle panel behind the toolbar button. One press turns the runner on,
-   the next takes it off again; the rows under it are the runner's own settings. */
+   the next takes it off again; the rows under it are the runner's own settings.
+   Hand-drawn look: pen strokes for outlines, highlighter bands for emphasis. */
 :root {
   color-scheme: light dark;
-  --ink: #16191d;
-  --muted: #6b7076;
-  --line: #e6e8eb;
-  --paper: #fff;
-  --sunken: #f4f6f8;
+  --ink: #1e2b24;
+  --muted: #5e6b62;
+  --line: #b9bfae;
+  --paper: #fbfaf4;
+  --sunken: #f3f1e8;
   --accent: #16d799;
-  --accent-deep: #06a877;
-  --off: #aeb4bb;
+  --on-accent: #10231c;
+  --off: #cbd0c4;
+  --ring-off: #8e978f;
+  --pill-off: #e6e3d6;
+  --hl: rgb(22 215 153 / 50%);
+  --hl-off: rgb(150 158 150 / 30%);
+  --red: #a63d1f;
+  --red-hl: rgb(240 128 90 / 35%);
+  --ok: #3e6b57;
+  --wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 6' preserveAspectRatio='none'%3E%3Cpath d='M0 3 C 40 1, 80 5, 120 3 S 200 1, 240 3 S 290 5, 300 3' stroke='%23b9bfae' stroke-width='1.5' fill='none' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #e8eaed;
-    --muted: #9aa0a6;
-    --line: #2f343a;
-    --paper: #16181c;
-    --sunken: #1e2126;
-    --off: #555c64;
+    --ink: #e6ece5;
+    --muted: #9aa79e;
+    --line: #3d4c44;
+    --paper: #1b2520;
+    --sunken: #24322b;
+    --off: #4a5850;
+    --ring-off: #6b776f;
+    --pill-off: #3a4740;
+    --hl-off: rgb(150 158 150 / 22%);
+    --red: #ffb59a;
+    --red-hl: rgb(240 128 90 / 30%);
+    --ok: #7fe3bf;
+    --wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 6' preserveAspectRatio='none'%3E%3Cpath d='M0 3 C 40 1, 80 5, 120 3 S 200 1, 240 3 S 290 5, 300 3' stroke='%233d4c44' stroke-width='1.5' fill='none' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
   }
 }
 
@@ -43,12 +59,15 @@ body {
     sans-serif;
 }
 
-/* Mobile & Android: fill width with no blank horizontal margins */
-html.is-mobile body,
+/* Mobile: fill the width with no side margins. */
+html.is-mobile body {
+  width: 100%;
+  margin: 0;
+}
+
 @media (pointer: coarse) {
   body {
     width: 100%;
-    max-width: 100%;
     margin: 0;
   }
 }
@@ -56,7 +75,7 @@ html.is-mobile body,
 .panel {
   width: 100%;
   box-sizing: border-box;
-  padding: 14px 16px 16px;
+  padding: 16px 18px 18px;
   text-align: center;
 }
 
@@ -68,150 +87,291 @@ html.is-mobile body,
   text-align: left;
 }
 
+/* t square + essvm; the square colour and the t's lean show whether the runner is on. */
 .brand-mark {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px rgb(22 215 153 / 18%);
-  transition:
-    background 0.2s ease-out,
-    box-shadow 0.2s ease-out;
-}
-
-.brand-name {
   flex: 1;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.2px;
+  display: flex;
 }
 
-.chip {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgb(22 215 153 / 14%);
-  color: var(--accent-deep);
-  font-size: 11px;
-  font-weight: 700;
+.brand-mark svg {
+  width: 77px;
+  height: 17px;
+  fill: none;
+  stroke-width: 12;
+  stroke-linejoin: round;
+}
+
+.brand-square {
+  fill: var(--accent);
+  stroke: none;
+  transition: fill 0.2s ease-out;
+}
+
+/* Pivot at the stem's foot (26,100) within the t's 8..52 x 24..94 box. */
+.brand-t {
+  stroke: var(--on-accent);
+  transform-box: fill-box;
+  transform-origin: 40.91% 108.57%;
   transition:
-    background 0.2s ease-out,
-    color 0.2s ease-out;
+    stroke 0.2s ease-out,
+    transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.brand-word {
+  stroke: var(--ink);
+  transition: stroke 0.2s ease-out;
+}
+
+body.is-off .brand-square {
+  fill: var(--off);
+}
+
+body.is-off .brand-t {
+  stroke: var(--ink);
+  transform: rotate(-12deg);
+}
+
+body.is-off .brand-word {
+  stroke: var(--muted);
 }
 
 /* --- 켜고 끄는 단추 ------------------------------------------------------ */
+/* A pen-drawn ring that boils while idle; on, a highlighter circle is drawn round it. */
 .power {
   position: relative;
-  display: grid;
-  place-items: center;
+  display: block;
   width: 124px;
   height: 124px;
-  margin: 18px auto 0;
+  margin: 16px auto 0;
   padding: 0;
   border: 0;
-  border-radius: 50%;
   background: none;
+  color: var(--ink);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-}
-
-/* 켜져 있는 동안 밖으로 퍼지는 테. */
-.power-wave {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 2px solid var(--accent);
-  opacity: 0;
-}
-
-.power[aria-checked="true"] .power-wave {
-  animation: wave 2.4s ease-out infinite;
-}
-
-@keyframes wave {
-  0% {
-    transform: scale(0.82);
-    opacity: 0.55;
-  }
-
-  70% {
-    transform: scale(1.12);
-    opacity: 0;
-  }
-
-  100% {
-    opacity: 0;
-  }
-}
-
-.power-face {
-  display: grid;
-  place-items: center;
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
-  background: var(--sunken);
-  color: var(--muted);
-  box-shadow:
-    inset 0 0 0 1px var(--line),
-    0 6px 16px rgb(0 0 0 / 8%);
   transition:
-    background 0.22s ease-out,
-    color 0.22s ease-out,
-    box-shadow 0.22s ease-out,
-    transform 0.12s ease-out;
+    color 0.3s,
+    transform 0.1s;
 }
 
-.power[aria-checked="true"] .power-face {
-  background: linear-gradient(160deg, var(--accent), var(--accent-deep));
-  color: #fff;
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 24%),
-    0 10px 24px rgb(22 215 153 / 38%);
+.power[aria-checked="false"] {
+  color: var(--ring-off);
 }
 
-.power:hover .power-face {
-  transform: translateY(-1px);
-}
-
-.power:active .power-face {
-  transform: scale(0.96);
+.power:active {
+  transform: scale(0.94) rotate(-2deg);
 }
 
 .power:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
+  border-radius: 50%;
 }
 
-.power-face svg {
-  width: 38px;
-  height: 38px;
+.power svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
   fill: none;
-  stroke: currentColor;
-  stroke-width: 2.2;
   stroke-linecap: round;
+}
+
+.power-arc {
+  stroke: var(--accent);
+  stroke-width: 11;
+  opacity: 0.55;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+}
+
+.power[aria-checked="true"] .power-arc {
+  stroke-dashoffset: 0;
+}
+
+.power-spark {
+  stroke: var(--ink);
+  stroke-width: 2.4;
+}
+
+.power-spark path {
+  stroke-dasharray: 10;
+  stroke-dashoffset: 10;
+}
+
+.power-off path {
+  stroke: var(--accent);
+  stroke-width: 11;
+  opacity: 0;
+}
+
+.power-boil {
+  stroke: currentColor;
+  stroke-width: 2.6;
+}
+
+.power-boil path {
+  opacity: 0;
+  animation: boil 0.8s steps(1, end) infinite;
+}
+
+.power-boil path:nth-child(2) {
+  animation-delay: -0.2s;
+}
+
+.power-boil path:nth-child(3) {
+  animation-delay: -0.4s;
+}
+
+.power-boil path:nth-child(4) {
+  animation-delay: -0.6s;
+}
+
+@keyframes boil {
+  0% {
+    opacity: 1;
+  }
+
+  25%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.power-icon {
+  stroke: currentColor;
+  stroke-width: 3.6;
+}
+
+/* Turned on by hand: the highlighter circle draws in, sparks flick out and back. */
+body.is-live .power[aria-checked="true"] .power-arc {
+  animation: arc-draw 0.56s steps(8, end);
+}
+
+@keyframes arc-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+body.is-live .power[aria-checked="true"] .power-spark path {
+  animation: spark 1.2s forwards;
+}
+
+body.is-live .power[aria-checked="true"] .power-spark path:nth-child(1) {
+  animation-delay: 0.45s;
+}
+
+body.is-live .power[aria-checked="true"] .power-spark path:nth-child(2) {
+  animation-delay: 0.58s;
+}
+
+body.is-live .power[aria-checked="true"] .power-spark path:nth-child(3) {
+  animation-delay: 0.7s;
+}
+
+@keyframes spark {
+  0% {
+    stroke-dashoffset: 10;
+    animation-timing-function: steps(2, end);
+  }
+
+  20% {
+    stroke-dashoffset: 0;
+    animation-timing-function: steps(1, end);
+  }
+
+  66% {
+    stroke-dashoffset: 0;
+    animation-timing-function: steps(3, end);
+  }
+
+  100% {
+    stroke-dashoffset: 10;
+  }
+}
+
+body.is-live .power[aria-checked="false"] .power-off path {
+  animation: ring-fade 0.3s steps(3, end);
+}
+
+@keyframes ring-fade {
+  from {
+    opacity: 0.55;
+  }
+
+  to {
+    opacity: 0;
+  }
 }
 
 /* --- 상태 줄 ------------------------------------------------------------ */
 .state {
-  margin: 16px 0 0;
-  font-size: 14px;
-  font-weight: 700;
+  margin: 12px 0 0;
+}
+
+.state-word {
+  display: inline-block;
+  padding: 0 6px;
+  font-size: 20px;
+  font-weight: 800;
+  background: linear-gradient(transparent 50%, var(--hl) 50%, var(--hl) 92%, transparent 92%);
+  transform: rotate(-1.5deg);
+}
+
+body.is-off .state-word {
+  color: var(--muted);
+  background-image: linear-gradient(transparent 50%, var(--hl-off) 50%, var(--hl-off) 92%, transparent 92%);
+}
+
+/* Two names for the same frames, so the word pops again on every switch. */
+body.is-live .state-word {
+  animation: pop-on 0.27s steps(3, end);
+}
+
+body.is-live.is-off .state-word {
+  animation-name: pop-off;
+}
+
+@keyframes pop-off {
+  from {
+    opacity: 0;
+    transform: rotate(-5deg) scale(0.9);
+  }
+
+  to {
+    opacity: 1;
+    transform: rotate(-1.5deg);
+  }
+}
+
+@keyframes pop-on {
+  from {
+    opacity: 0;
+    transform: rotate(-5deg) scale(0.9);
+  }
+
+  to {
+    opacity: 1;
+    transform: rotate(-1.5deg);
+  }
 }
 
 .note {
-  margin: 5px 0 0;
-  min-height: 2.8em;
+  margin: 4px 0 0;
   padding: 0 4px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 
 /* --- 실행기 설정 -------------------------------------------------------- */
 .card {
-  margin-top: 6px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--sunken);
+  margin-top: 10px;
   text-align: left;
   transition: opacity 0.22s ease-out;
 }
@@ -220,26 +380,13 @@ body.is-off .card {
   opacity: 0.55;
 }
 
-body.is-off .brand-mark {
-  background: var(--off);
-  box-shadow: none;
-}
-
-body.is-off .chip {
-  background: rgb(128 136 144 / 16%);
-  color: var(--muted);
-}
-
 .row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 12px;
+  padding: 11px 2px 10px;
+  background: var(--wave) top / 100% 6px no-repeat;
   cursor: pointer;
-}
-
-.row + .row {
-  border-top: 1px solid var(--line);
 }
 
 .row-text {
@@ -249,6 +396,7 @@ body.is-off .chip {
 
 .row-title {
   display: block;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
@@ -268,71 +416,79 @@ body.is-off .chip {
   pointer-events: none;
 }
 
+/* Hand-drawn pill; the knob rolls across with a little overshoot. */
 .switch {
-  position: relative;
   display: block;
   flex: none;
-  width: 38px;
-  height: 22px;
-  border-radius: 11px;
-  background: var(--off);
-  transition: background 0.15s ease-out;
+  width: 44px;
+  height: 25px;
 }
 
-.switch::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 28%);
-  transition: transform 0.15s ease-out;
+.switch svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
-.row input:checked + .switch {
-  background: var(--accent);
+.switch-pill {
+  fill: var(--pill-off);
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  transition: fill 0.25s;
 }
 
-.row input:checked + .switch::after {
-  transform: translateX(16px);
+.switch-knob {
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  transform: translateX(-29px);
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.row input:checked + .switch .switch-pill {
+  fill: var(--accent);
+}
+
+.row input:checked + .switch .switch-knob {
+  transform: none;
 }
 
 .row input:focus-visible + .switch {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: 3px;
+  border-radius: 14px;
 }
 
 /* --- 저장된 데이터 ------------------------------------------------------- */
 .saves {
-  margin-top: 16px;
+  margin-top: 18px;
   text-align: left;
 }
 
 .saves-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  padding: 0 2px 6px;
+  padding: 0 2px 8px;
 }
 
 .saves-title {
   flex: 1;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--muted);
+  font-size: 14px;
+  font-weight: 800;
 }
 
 .link {
-  padding: 0;
+  padding: 2px 4px;
   border: 0;
   background: none;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
-  text-decoration: underline;
+  font-size: 12.5px;
+  font-weight: 700;
   cursor: pointer;
 }
 
@@ -340,18 +496,38 @@ body.is-off .chip {
   color: var(--ink);
 }
 
+.link.is-sure {
+  color: var(--red);
+  background: linear-gradient(transparent 50%, var(--red-hl) 50%, var(--red-hl) 92%, transparent 92%);
+}
+
 .link[hidden] {
   display: none;
 }
 
 .saves-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
   margin: 0;
-  padding: 12px;
-  border: 1px dashed var(--line);
-  border-radius: 12px;
+  padding: 16px 12px 14px;
+  border-radius: 16px 12px 18px 13px;
+  background: var(--sunken);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12.5px;
   text-align: center;
+}
+
+.saves-empty svg {
+  width: 38px;
+  height: 30px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .saves-empty[hidden] {
@@ -362,10 +538,6 @@ body.is-off .chip {
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--sunken);
-  overflow: hidden;
 }
 
 .saves-list:empty {
@@ -375,12 +547,12 @@ body.is-off .chip {
 .save {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 9px 2px;
 }
 
 .save + .save {
-  border-top: 1px solid var(--line);
+  background: var(--wave) top / 100% 6px no-repeat;
 }
 
 .save-text {
@@ -390,7 +562,8 @@ body.is-off .chip {
 
 .save-title {
   display: block;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -398,65 +571,73 @@ body.is-off .chip {
 
 .save-meta {
   display: block;
-  margin-top: 2px;
+  margin-top: 1px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .save-drop {
   flex: none;
-  padding: 4px 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--paper);
+  padding: 4px 6px;
+  border: 0;
+  background: none;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
-  transition:
-    background 0.12s ease-out,
-    color 0.12s ease-out,
-    border-color 0.12s ease-out;
 }
 
 .save-drop:hover {
-  border-color: #e0574f;
-  background: #e0574f;
-  color: #fff;
+  color: var(--ink);
 }
 
-/* 한 번 더 누르면 지웁니다 — 눌린 사이에는 그 자리가 빨갛게 섭니다. */
+/* 한 번 더 누르면 지웁니다 — 눌린 사이에는 붉은 형광펜이 그어집니다. */
 .save-drop.is-sure {
-  border-color: #e0574f;
-  background: #e0574f;
-  color: #fff;
+  color: var(--red);
+  background: linear-gradient(transparent 50%, var(--red-hl) 50%, var(--red-hl) 92%, transparent 92%);
 }
 
 .saves-files {
   display: flex;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 12px;
 }
 
 .file-button {
   flex: 1;
-  padding: 8px 6px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--paper);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 14px 10px 15px 11px;
+  background: var(--sunken);
   color: var(--ink);
   font: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
-  transition:
-    border-color 0.12s ease-out,
-    background 0.12s ease-out;
+  transition: transform 0.1s;
 }
 
-.file-button:hover {
-  border-color: var(--accent);
-  background: var(--sunken);
+.file-button svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.file-button:active:not(:disabled) {
+  transform: scale(0.95) rotate(-2deg);
 }
 
 .file-button:disabled {
@@ -465,9 +646,9 @@ body.is-off .chip {
 }
 
 .saves-note {
-  margin: 8px 0 0;
-  color: var(--muted);
-  font-size: 11px;
+  margin: 10px 0 0;
+  color: var(--ok);
+  font-size: 12px;
   text-align: center;
 }
 
@@ -476,5 +657,26 @@ body.is-off .chip {
 }
 
 .saves-note.is-bad {
-  color: #e0574f;
+  color: var(--red);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .power-boil path,
+  body.is-live .state-word,
+  body.is-live .power[aria-checked="true"] .power-arc,
+  body.is-live .power[aria-checked="true"] .power-spark path,
+  body.is-live .power[aria-checked="false"] .power-off path {
+    animation: none;
+  }
+
+  .power-boil path:first-child {
+    opacity: 1;
+  }
+
+  .brand-t,
+  .switch-pill,
+  .switch-knob,
+  .power {
+    transition: none;
+  }
 }

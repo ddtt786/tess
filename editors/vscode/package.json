@@ -2,10 +2,11 @@
   "name": "tess-lang",
   "displayName": "Tess",
   "description": "Tess 언어 문법 강조 (엔트리 작품으로 컴파일되는 텍스트 언어)",
-  "version": "0.3.66",
+  "version": "0.3.71",
   "type": "module",
   "publisher": "tess",
   "license": "MIT",
+  "icon": "icons/icon.png",
   "engines": {
     "vscode": "^1.60.0"
   },
@@ -23,7 +24,11 @@
         "extensions": [
           ".tess"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/tess-file.svg",
+          "dark": "./icons/tess-file.svg"
+        }
       }
     ],
     "grammars": [
