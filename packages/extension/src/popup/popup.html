@@ -43,23 +43,23 @@
       <label class="row">
         <span class="row-text">
           <span class="row-title">벡터 모양 그대로 쓰기</span>
-          <span class="row-hint">벡터로 그린 모양을 그림판 사본 대신 원본으로 불러옵니다. 960×540 을 넘는 모양은 사본을 씁니다.</span>
+          <span class="row-hint">벡터 모양을 원본 그대로 선명하게 그려요.</span>
         </span>
         <input id="svg" type="checkbox" checked>
         <span class="switch" aria-hidden="true"><svg viewBox="0 0 62 34"><path class="switch-pill" d="M17 4 C 30 2, 44 5, 46 4 C 59 5, 60 28, 46 30 C 32 31, 18 29, 15 30 C 1 28, 2 6, 17 4 Z"/><path class="switch-knob" d="M45 7 C 53 7, 56 14, 55 18 C 54 25, 47 28, 42 26 C 36 24, 34 17, 37 12 C 39 9, 42 7, 47 8"/></svg></span>
       </label>
       <label class="row">
         <span class="row-text">
-          <span class="row-title">아이디 가리기</span>
-          <span class="row-hint">아이디의 첫 두 글자를 제외한 나머지 글자를 가립니다.</span>
+          <span class="row-title">아이디 보이기</span>
+          <span class="row-hint">작품이 내 아이디 전체를 읽을 수 있어요.</span>
         </span>
-        <input id="mask" type="checkbox" checked>
+        <input id="reveal" type="checkbox">
         <span class="switch" aria-hidden="true"><svg viewBox="0 0 62 34"><path class="switch-pill" d="M17 4 C 30 2, 44 5, 46 4 C 59 5, 60 28, 46 30 C 32 31, 18 29, 15 30 C 1 28, 2 6, 17 4 Z"/><path class="switch-knob" d="M45 7 C 53 7, 56 14, 55 18 C 54 25, 47 28, 42 26 C 36 24, 34 17, 37 12 C 39 9, 42 7, 47 8"/></svg></span>
       </label>
       <label class="row">
         <span class="row-text">
           <span class="row-title">모르는 블록 알리기</span>
-          <span class="row-hint">이 실행기가 아직 옮기지 못한 블록이 있으면 무대 아래에 알립니다. 꺼 두면 그 블록만 빠진 채로 조용히 실행합니다.</span>
+          <span class="row-hint">아직 지원하지 않는 블록이 있으면 무대 아래에 알려줘요.</span>
         </span>
         <input id="notice" type="checkbox">
         <span class="switch" aria-hidden="true"><svg viewBox="0 0 62 34"><path class="switch-pill" d="M17 4 C 30 2, 44 5, 46 4 C 59 5, 60 28, 46 30 C 32 31, 18 29, 15 30 C 1 28, 2 6, 17 4 Z"/><path class="switch-knob" d="M45 7 C 53 7, 56 14, 55 18 C 54 25, 47 28, 42 26 C 36 24, 34 17, 37 12 C 39 9, 42 7, 47 8"/></svg></span>
@@ -71,7 +71,7 @@
         <span class="saves-title">저장된 데이터</span>
         <button id="clear" class="link" type="button" hidden>전체 삭제</button>
       </header>
-      <p id="saves-empty" class="saves-empty"><svg viewBox="0 0 38 30" aria-hidden="true"><path d="M5 13 L19 7 L33 13 L33 26 C 24 28.4, 14 28.4, 5 26 Z M5 13 L19 19 L33 13 M19 19 C 19.2 22, 18.9 25, 19 28 M24 4 L26 1.5 M29 6 L32 4.6 M20 3.4 L19.6 0.8"/></svg>작품이 저장한 값이 아직 없습니다.</p>
+      <p id="saves-empty" class="saves-empty"><svg viewBox="0 0 38 30" aria-hidden="true"><path d="M5 13 L19 7 L33 13 L33 26 C 24 28.4, 14 28.4, 5 26 Z M5 13 L19 19 L33 13 M19 19 C 19.2 22, 18.9 25, 19 28 M24 4 L26 1.5 M29 6 L32 4.6 M20 3.4 L19.6 0.8"/></svg>아직 저장된 데이터가 없어요.</p>
       <ul id="saves" class="saves-list"></ul>
       <div class="saves-files">
         <button id="export" class="file-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15 C 12.1 11, 11.9 7.5, 12 4 M7.6 8.2 C 9.2 6.8, 10.6 5.4, 12 4 C 13.4 5.4, 14.8 6.8, 16.4 8.2 M4.8 13 C 4.8 15.5, 4.9 17.6, 5.3 19.6 C 9.8 20.2, 14.2 20.2, 18.7 19.6 C 19.1 17.6, 19.2 15.5, 19.2 13"/></svg>파일로 내보내기</button>

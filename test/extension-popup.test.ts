@@ -148,11 +148,11 @@ test('꺼진 채로 열면 꺼진 모습으로 시작한다', async (t) => {
 test('나머지 스위치는 저장된 값을 보여 주고, 바꾸면 그대로 쓴다', async (t) => {
   const popup = await mountPopup(t, { svg: true, mask: false, notice: false });
   assert.equal((popup.find('svg') as HTMLInputElement).checked, true);
-  assert.equal((popup.find('mask') as HTMLInputElement).checked, false);
+  assert.equal((popup.find('reveal') as HTMLInputElement).checked, true, '가리지 않으면 아이디 보이기가 켜져 있습니다');
   assert.equal((popup.find('notice') as HTMLInputElement).checked, false);
 
   popup.toggle('svg');
-  popup.toggle('mask');
+  popup.toggle('reveal');
   popup.toggle('notice');
   assert.deepEqual(popup.written, [
     ['svg', false],

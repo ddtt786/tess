@@ -65,9 +65,9 @@ const LOADING_LINE =
 
 /** Lines shown in turn under the loading line. */
 const TIPS = [
-  "무대를 오른쪽 클릭하면 장면을 앞뒤로 넘길 수 있어요",
-  "툴바의 t 네모를 눌러 언제든 엔트리 기본 실행기로 돌아갈 수 있어요",
-  "작품이 저장한 값은 팝업에서 파일로 내보낼 수 있어요",
+  "무대에서 우클릭하면 이전·다음 장면으로 갈 수 있어요",
+  "언제든 설정 창에서 tessvm 을 켜고 끌 수 있어요",
+  "작품에 저장된 기록은 설정 창에서 파일로 내보낼 수 있어요",
 ];
 
 /** The boost switch, drawn like the popup's. */
