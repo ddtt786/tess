@@ -251,3 +251,20 @@ test('마우스 잠금도 다시 묻지 않기를 켜면 다음 실행부터 바
   assert.equal(page.dialogOpen(), false, '다시 묻지 않습니다');
   assert.equal(page.locks.length, 2);
 });
+
+test('허용 창을 누른 것은 무대 클릭으로 작품에 가지 않는다', (t) => {
+  const page = mountExtras(t);
+  const view = page.dialog().closest('#view')!;
+  const reached: string[] = [];
+  for (const type of ['pointerdown', 'mousedown', 'click']) {
+    view.addEventListener(type, () => reached.push(type));
+  }
+  page.host().lock(true);
+  const allow = page.dialog().querySelector('.tessvm-permit-allow')!;
+  const win = page.dialog().ownerDocument.defaultView!;
+  allow.dispatchEvent(new win.Event('pointerdown', { bubbles: true }));
+  allow.dispatchEvent(new win.Event('mousedown', { bubbles: true }));
+  page.answer(true);
+  assert.deepEqual(reached, [], '창 위의 누름은 무대가 받지 않습니다');
+  assert.equal(page.locks.length, 1, '허용한 그 클릭에서 바로 잠급니다');
+});

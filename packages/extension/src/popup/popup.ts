@@ -50,6 +50,9 @@ function paint(on: boolean): void {
   note.replaceChildren(...lines(text.note));
 }
 
+// Focus rings show only once the keyboard is in use.
+document.addEventListener('keydown', () => document.body.classList.add('is-keyed'), { once: true });
+
 power.addEventListener('click', () => {
   // The press animations play only after the viewer has touched the switch, not on open.
   document.body.classList.add('is-live');

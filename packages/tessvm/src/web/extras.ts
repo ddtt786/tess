@@ -495,6 +495,10 @@ function makeDialog(parent: HTMLElement): Dialog {
   buttons.append(keep, deny, allow);
   root.appendChild(card);
   parent.appendChild(root);
+  // Presses on the dialog are not stage clicks; releases still pass so a held press can end.
+  for (const type of ['pointerdown', 'mousedown', 'pointermove', 'click', 'wheel']) {
+    root.addEventListener(type, (event) => event.stopPropagation());
+  }
 
   let pending: Request | null = null;
 

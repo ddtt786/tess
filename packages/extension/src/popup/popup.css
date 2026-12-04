@@ -162,7 +162,8 @@ body.is-off .brand-word {
   transform: scale(0.94) rotate(-2deg);
 }
 
-.power:focus-visible {
+/* The popup focuses this button on open, so the ring waits for keyboard use. */
+body.is-keyed .power:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
   border-radius: 50%;
@@ -182,7 +183,8 @@ body.is-off .brand-word {
   stroke: var(--accent);
   stroke-width: 11;
   opacity: 0.55;
-  stroke-dasharray: 100;
+  /* Gap longer than the path, so the hidden arc leaves no round-cap dot. */
+  stroke-dasharray: 100 102;
   stroke-dashoffset: 100;
 }
 
@@ -196,7 +198,7 @@ body.is-off .brand-word {
 }
 
 .power-spark path {
-  stroke-dasharray: 10;
+  stroke-dasharray: 10 12;
   stroke-dashoffset: 10;
 }
 
@@ -456,7 +458,7 @@ body.is-off .card {
   transform: none;
 }
 
-.row input:focus-visible + .switch {
+body.is-keyed .row input:focus-visible + .switch {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
   border-radius: 14px;
