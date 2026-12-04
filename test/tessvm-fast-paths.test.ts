@@ -142,6 +142,60 @@ test('빠른 경로도 예전 경로와 같은 값과 같은 프레임 흐름을
   assert.equal(value(fast, 'f'), 1);
 });
 
+test('빠른 경로는 리스트 항목을 값 그대로 두고, 리스트 블록은 같은 결과를 낸다', () => {
+  const body = [
+    'in L add 1',
+    'in L add "가"',
+    'in L add 2.5',
+    'in L insert 9 at 2',
+    'in L insert 8 at 99',
+    'L[3] = 7',
+    'L[99] = 6',
+    'remove L[1]',
+    'remove L[length(L)]',
+    'remove L[0]',
+    'a = L[1]',
+    'b = L[last]',
+    'c = L[50]',
+    'd = length(L)',
+    'if contains(L, "7"):',
+    '  e = 1',
+    'end',
+    'in M add L[2]',
+  ].join('\n');
+  const source = wrap(body, 'var a = 0\nvar b = 0\nvar c = 0\nvar d = 0\nvar e = 0\nlist L = [5]\nlist M = []');
+  const slow = runVm(source, false);
+  const fast = runVm(source, true);
+  slow.tick();
+  fast.tick();
+  assert.equal(snapshot(fast), snapshot(slow));
+  const list = fast.variables.find((variable) => variable.name === 'L')!;
+  const plain = slow.variables.find((variable) => variable.name === 'L')!;
+  assert.deepEqual(list.values, plain.array.map((item) => item.data));
+  assert.equal(plain.values, null);
+  // A start over puts back what the work was saved with, still packed.
+  fast.stop();
+  fast.start();
+  assert.deepEqual(list.values, [5]);
+});
+
+test('빠른 경로는 밀린 프레임을 시간 예산까지만 따라잡는다', (t) => {
+  const source = (tess: string) => wrap('forever:\n  n += 1\nend', `${tess}var n = 0`);
+  // Each clock read moves 20 ms, so one tick already spends the budget.
+  let clock = 0;
+  t.mock.method(performance, 'now', () => (clock += 20));
+  const frames = (vm: Vm) => {
+    vm.advance(1000);
+    vm.advance(1000 + 1000);
+    return Number(vm.variables.find((variable) => variable.name === 'n')!.getValue());
+  };
+  const plain = runVm(source(''), 'auto');
+  const fast = runVm(source('var TESSVM as "$TESSVM" = 0\n'), 'auto');
+  // The first advance only starts the scripts; the second is a second of debt.
+  assert.equal(frames(plain), 4, '빠른 경로가 아닌 작품은 예전처럼 네 번까지 따라잡습니다');
+  assert.equal(frames(fast), 1);
+});
+
 test('빠른 경로에서도 커널이 붙고 같은 값을 낸다', () => {
   const source = FUNCTIONS + wrap(
     'forever:\n  a = 더하기(a, 1.5)\nend',

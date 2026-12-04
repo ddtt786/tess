@@ -31,7 +31,7 @@ import {
   type Sound,
 } from './model.ts';
 import { Table } from './table.ts';
-import { ThreadStop, createOps, type Ops } from './ops.ts';
+import { LIST_OPS, ThreadStop, createOps, packedListOps, type ListOps, type Ops } from './ops.ts';
 import { SaveStore } from './save.ts';
 import { Extras } from './extras.ts';
 
@@ -140,6 +140,12 @@ export const GUEST = 'guest';
 /** How often a running work writes its shared and real-time variables out. */
 const STORE_FLUSH_MS = 1000;
 
+/**
+ * Real time a fast-path frame may spend catching up before it drops the rest of the
+ * debt, so a slow tick does not turn the next frames into four ticks each.
+ */
+const CATCH_UP_BUDGET_MS = 12;
+
 /** Characters of an id left in the clear. */
 const KEPT = 2;
 
@@ -234,6 +240,9 @@ export class Vm implements Project {
   readonly masks: MaskStore;
   readonly collision: CollisionSystem;
   ops!: Ops;
+  /** The record-based list operations, put back when a plain work loads. */
+  private plainListOps!: ListOps;
+  private packedOps!: ListOps;
 
   /** `Entry.FPS` — drives the tick step and every `초` → 프레임 conversion. */
   frameRate: number;
@@ -336,6 +345,8 @@ export class Vm implements Project {
       this.renderer?.textInkAt?.(entity, x, y) ?? null,
     );
     this.ops = createOps(this);
+    this.plainListOps = Object.fromEntries(LIST_OPS.map((name) => [name, this.ops[name]])) as ListOps;
+    this.packedOps = packedListOps(this, this.plainListOps);
   }
 
   get stopped(): boolean {
@@ -432,6 +443,13 @@ export class Vm implements Project {
 
     this.fastPaths = this.wantsFastPaths();
     this.renderer?.setFastPaths?.(this.fastPaths);
+    // Fast-path works keep list items as bare values: less memory, no record per read.
+    Object.assign(this.ops, this.fastPaths ? this.packedOps : this.plainListOps);
+    if (this.fastPaths) {
+      for (const variable of this.variables) {
+        variable.pack();
+      }
+    }
     this.compile(project);
     this.extras.bind();
     this.save.bind(project.functions ?? []);
@@ -949,6 +967,7 @@ export class Vm implements Project {
     this.accumulator += Math.min(timestamp - this.lastTime, step * this.maxCatchUp);
     this.lastTime = timestamp;
     let ticks = 0;
+    const began = this.fastPaths ? performance.now() : 0;
     // A throw from outside a script — the renderer, the collision store, a lost
     // webgl context — used to leave the frame driver. The driver queues the next
     // frame before this one runs, so nothing stopped: the work froze on its last
@@ -959,6 +978,10 @@ export class Vm implements Project {
         this.tick(step);
         ticks += 1;
         if (this.state !== 'run') {
+          break;
+        }
+        if (this.fastPaths && performance.now() - began > CATCH_UP_BUDGET_MS) {
+          this.accumulator = Math.min(this.accumulator, step);
           break;
         }
       }
@@ -1389,6 +1412,9 @@ function cloneVariable(source: Variable): Variable {
   copy.isRealTime = source.isRealTime;
   copy.value = source.value;
   copy.array = source.array.map((item) => ({ data: item.data }));
+  if (source.values) {
+    copy.pack();
+  }
   copy.visible = source.visible;
   copy.x = source.x;
   copy.y = source.y;

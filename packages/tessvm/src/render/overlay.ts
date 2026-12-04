@@ -728,12 +728,12 @@ export class Overlay {
   ): void {
     const width = variable.width || 100;
     const height = variable.height || 120;
-    const rows = variable.array;
+    const rows = variable.size;
     view.root.position.set(at.x, at.y);
 
     const visible = Math.floor((height - 15) / LIST_ROW_HEIGHT);
-    const overflow = visible < rows.length;
-    const first = Math.max(0, Math.min(this.scrollOf(variable), rows.length - visible));
+    const overflow = visible < rows;
+    const first = Math.max(0, Math.min(this.scrollOf(variable), rows - visible));
     const stripWidth = width - 2 * MONITOR_INSET - (overflow ? 30 : 20) - 6 + 14;
     const run = this.barRun(variable);
 
@@ -770,9 +770,9 @@ export class Overlay {
       view.items = new Container();
       view.root.addChild(view.items);
     }
-    const seats = Math.max(0, Math.min(visible, rows.length - first));
+    const seats = Math.max(0, Math.min(visible, rows - first));
     for (let seat = 0; seat < seats; seat += 1) {
-      this.drawRow(view, seat, first + seat, String(rows[first + seat]!.data ?? ''), stripWidth);
+      this.drawRow(view, seat, first + seat, String(variable.item(first + seat) ?? ''), stripWidth);
     }
     // Rows the list outgrew stay built and go out of sight; a list that grows
     // again wants them back.
@@ -835,7 +835,7 @@ export class Overlay {
 
   scrollTo(variable: Variable, row: number): void {
     const visible = Math.floor(((variable.height || 120) - 15) / LIST_ROW_HEIGHT);
-    const last = Math.max(0, variable.array.length - visible);
+    const last = Math.max(0, variable.size - visible);
     this.scrolled.set(variable, Math.max(0, Math.min(last, Math.round(row))));
   }
 
@@ -949,7 +949,7 @@ export class Overlay {
   private barRun(variable: Variable): { top: number; span: number; room: number } | null {
     const height = variable.height || 120;
     const visible = Math.floor((height - 15) / LIST_ROW_HEIGHT);
-    const room = variable.array.length - visible;
+    const room = variable.size - visible;
     if (room <= 0) {
       return null;
     }

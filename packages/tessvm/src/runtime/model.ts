@@ -640,6 +640,11 @@ export class Variable {
   value: string | number = 0;
   array: Array<{ data: string | number }> = [];
   /**
+   * Items as bare values, set by `pack` on fast-path works. `array` then reads
+   * as a copy and writes as a replacement.
+   */
+  values: Array<string | number> | null = null;
+  /**
    * Counts writes, not changes. The wasm kernel keeps its own copy of the
    * numbers it works on and only reads this one back when the count moved, so
    * every place that writes a variable has to say so — `setValue` does it
@@ -701,6 +706,32 @@ export class Variable {
 
   getArray(): Array<{ data: string | number }> {
     return this.array;
+  }
+
+  /** Stores the list's items as bare values in `values` (fast paths only). */
+  pack(): void {
+    if (!this.isList || this.values) {
+      return;
+    }
+    this.values = this.array.map((item) => item.data);
+    Object.defineProperty(this, 'array', {
+      configurable: true,
+      enumerable: true,
+      get: () => this.values!.map((data) => ({ data })),
+      set: (items: Array<{ data: string | number }>) => {
+        this.values = items.map((item) => item.data);
+      },
+    });
+  }
+
+  /** Item count, however the items are stored. */
+  get size(): number {
+    return this.values ? this.values.length : this.array.length;
+  }
+
+  /** The item at a 0-based position, however the items are stored. */
+  item(at: number): string | number | undefined {
+    return this.values ? this.values[at] : this.array[at]?.data;
   }
 
   /** Whether the value is stored outside the run rather than reset with it. */

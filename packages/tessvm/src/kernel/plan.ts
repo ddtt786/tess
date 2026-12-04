@@ -369,8 +369,8 @@ export function planKernel(
       // of judgements is the other shape a work fills one with; what it holds
       // right now is checked again on the way in, since a work that has not run
       // yet still carries the `"FALSE"` its file was saved with.
-      return variable.array.every((item) => canonical(item.data)) ||
-        variable.array.every((item) => judged(item.data));
+      const items = variable.values ?? variable.array.map((item) => item.data);
+      return items.every((item) => canonical(item)) || items.every((item) => judged(item));
     }
     // A variable keeps its own text: the places it was written with cross over
     // with the value and `toFixed` writes the same thing again.
@@ -594,7 +594,7 @@ export function planKernel(
         }
         reads.add(index);
         return {
-          code: double(slotOf(index)?.length ?? variables[index]!.array.length),
+          code: double(slotOf(index)?.length ?? variables[index]!.size),
           kind: 'num',
           tail: 0,
           clean: true,
@@ -956,7 +956,7 @@ export function planKernel(
   let next = FIRST_SLOT;
   for (const index of [...touched].sort((a, b) => a - b)) {
     const variable = variables[index]!;
-    const length = variable.isList ? variable.array.length : 1;
+    const length = variable.isList ? variable.size : 1;
     const tabled = variable.isList && reads.has(index) && !writes.has(index) &&
       !judgements.has(index);
     const slot: KernelSlot = {

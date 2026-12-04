@@ -1597,6 +1597,121 @@ export function createOps(vm: Vm) {
   return ops;
 }
 
+/** The list operations, replaced on fast-path works by `packedListOps`. */
+export const LIST_OPS = [
+  'listValue',
+  'listLength',
+  'listIncludes',
+  'listAppend',
+  'listRemove',
+  'listInsert',
+  'listReplace',
+] as const;
+
+export type ListOps = Pick<Ops, (typeof LIST_OPS)[number]>;
+
+/**
+ * List operations over `Variable.values` (bare items, see `Variable.pack`).
+ * Same results as the record-based ones; a list that is not packed goes to those.
+ */
+export function packedListOps(vm: Vm, plain: ListOps): ListOps {
+  /** `Entry.getListRealIndex` over a packed list. */
+  function at(raw: unknown, values: Array<string | number>): number {
+    if (typeof raw === 'string') {
+      if (raw === 'FIRST') {
+        return 1;
+      }
+      if (raw === 'LAST') {
+        return values.length;
+      }
+      if (raw === 'RANDOM') {
+        return Math.floor(Math.random() * values.length) + 1;
+      }
+    }
+    return Number(raw);
+  }
+
+  return {
+    listValue(entity: Entity, index: number, raw: unknown): string | number {
+      const values = vm.variableAt(index, entity)?.values;
+      if (!values) {
+        return plain.listValue(entity, index, raw);
+      }
+      return values[at(raw, values) - 1] ?? 0;
+    },
+
+    listLength(entity: Entity, index: number): number {
+      const list = vm.variableAt(index, entity);
+      return list ? list.size : 0;
+    },
+
+    listIncludes(entity: Entity, index: number, data: string): boolean {
+      const values = vm.variableAt(index, entity)?.values;
+      if (!values) {
+        return plain.listIncludes(entity, index, data);
+      }
+      for (const item of values) {
+        if (String(item) === data) {
+          return true;
+        }
+      }
+      return false;
+    },
+
+    listAppend(entity: Entity, index: number, value: unknown): void {
+      const list = vm.variableAt(index, entity);
+      if (!list?.values) {
+        plain.listAppend(entity, index, value);
+        return;
+      }
+      list.values.push(value as string | number);
+      list.touch();
+    },
+
+    listRemove(entity: Entity, index: number, raw: unknown): void {
+      const list = vm.variableAt(index, entity);
+      const values = list?.values;
+      if (!values) {
+        plain.listRemove(entity, index, raw);
+        return;
+      }
+      const spot = at(raw, values);
+      if (spot >= 1 && spot <= values.length) {
+        values.splice(spot - 1, 1);
+        list.touch();
+      }
+    },
+
+    listInsert(entity: Entity, index: number, raw: unknown, value: unknown): void {
+      const list = vm.variableAt(index, entity);
+      const values = list?.values;
+      if (!values) {
+        plain.listInsert(entity, index, raw, value);
+        return;
+      }
+      const spot = at(raw, values);
+      if (spot >= 1 && spot <= values.length + 1) {
+        values.splice(spot - 1, 0, value as string | number);
+        list.touch();
+      }
+    },
+
+    listReplace(entity: Entity, index: number, raw: unknown, value: unknown): void {
+      const list = vm.variableAt(index, entity);
+      const values = list?.values;
+      if (!values) {
+        plain.listReplace(entity, index, raw, value);
+        return;
+      }
+      const spot = at(raw, values);
+      if (spot >= 1 && spot <= values.length) {
+        values[spot - 1] = value as string | number;
+        list.touch();
+      }
+    },
+  };
+}
+
 function dialogText(message: unknown): string {
   let text: unknown = message;
   if (text === '') {

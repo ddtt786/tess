@@ -65,6 +65,14 @@ function variableView(variable: Variable, redraw: () => void) {
       getArray: () => variable.array,
       // Entry's list API counts from 1.
       replaceValue(index: number, data: string | number) {
+        if (variable.values) {
+          if (index >= 1 && index <= variable.values.length) {
+            variable.values[index - 1] = data;
+            variable.touch();
+          }
+          redraw();
+          return;
+        }
         const item = variable.array[index - 1];
         if (item) {
           item.data = data;
@@ -73,12 +81,20 @@ function variableView(variable: Variable, redraw: () => void) {
         redraw();
       },
       appendValue(data: string | number) {
-        variable.array.push({ data });
+        if (variable.values) {
+          variable.values.push(data);
+        } else {
+          variable.array.push({ data });
+        }
         variable.touch();
         redraw();
       },
       deleteValue(index: number) {
-        variable.array.splice(index - 1, 1);
+        if (variable.values) {
+          variable.values.splice(index - 1, 1);
+        } else {
+          variable.array.splice(index - 1, 1);
+        }
         variable.touch();
         redraw();
       },

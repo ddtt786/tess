@@ -167,13 +167,15 @@ function marshal(
     }
     stats.copied += slot.length;
     if (slot.list) {
-      const array = variable.array;
-      if (array.length !== slot.length) {
+      // A packed list (fast paths) holds bare values; `array` would be a copy.
+      const values = variable.values;
+      const array = values ? null : variable.array;
+      if ((values ?? array!).length !== slot.length) {
         return 'stop';
       }
       if (slot.judgement) {
         for (let at = 0; at < slot.length; at += 1) {
-          const item = array[at]!.data;
+          const item = values ? values[at]! : array![at]!.data;
           if (!judged(item)) {
             // A work that has not filled the list yet still carries whatever it
             // was saved with; javascript writes the words, and the kernel takes
@@ -186,7 +188,7 @@ function marshal(
         return 'ok';
       }
       for (let at = 0; at < slot.length; at += 1) {
-        const item = array[at]!.data;
+        const item = values ? values[at]! : array![at]!.data;
         if (!canonical(item)) {
           return 'stop';
         }
@@ -221,7 +223,14 @@ function marshal(
 
   function copyOut(slot: KernelSlot, cells: Float64Array): void {
     const variable = variables[slot.variable]!;
-    if (slot.list) {
+    if (slot.list && variable.values) {
+      const values = variable.values;
+      for (let at = 0; at < slot.length; at += 1) {
+        const cell = cells[slot.base + at]!;
+        values[at] = slot.judgement ? (cell !== 0 ? 'TRUE' : 'FALSE') : cell;
+      }
+      variable.touch();
+    } else if (slot.list) {
       const array = variable.array;
       if (slot.judgement) {
         for (let at = 0; at < slot.length; at += 1) {
