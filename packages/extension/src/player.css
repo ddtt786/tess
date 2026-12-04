@@ -569,9 +569,10 @@
   background: #000;
 }
 
+/* !important: other extensions force `.tessvm-bar` visible with their own. */
 .tessvm-player:fullscreen .tessvm-bar,
 .tessvm-player.is-full .tessvm-bar {
-  display: none;
+  display: none !important;
 }
 
 /* A message still has to reach the viewer, but it may not take a strip of the
