@@ -32,7 +32,7 @@ function setup(saved = new Map<string, Values>()) {
       runtime: { onMessage: { addListener(listener: typeof receive) { receive = listener; } } },
       storage: { onChanged: { addListener() {} } },
     },
-    readSettings: async () => ({ enabled: true, svg: true, mask: true, notice: false }),
+    readSettings: async () => ({ enabled: true, svg: true, mask: true, notice: false, skipLikes: true }),
     ENABLED_KEY: 'enabled',
     async readWork(work: string) {
       if (unavailable) throw new Error('Storage unavailable');
@@ -58,8 +58,8 @@ function setup(saved = new Map<string, Values>()) {
   };
   Object.assign(page, {
     api,
-    readSettings: async () => ({ enabled: true, svg: true, mask: true, notice: false }),
-    ENABLED_KEY: 'enabled', SVG_KEY: 'svg', MASK_KEY: 'mask', NOTICE_KEY: 'notice',
+    readSettings: async () => ({ enabled: true, svg: true, mask: true, notice: false, skipLikes: true }),
+    ENABLED_KEY: 'enabled', SVG_KEY: 'svg', MASK_KEY: 'mask', NOTICE_KEY: 'notice', LIKES_KEY: 'skipLikes',
   });
   let posts = 0;
   let pending = 0;
@@ -256,7 +256,7 @@ test('실행 버튼은 저장소를 다시 기다리지 않고 즉시 시작하�
     fetchWork: async () => ({ id: sample.id, name: '작품', variables: [] }),
     thumbUrl: () => null,
     toTessProject: () => ({ project: { variables: [] }, dropped: [] }),
-    pairStoredVariables: () => [],
+    pairStoredVariables: () => [], skipLikePrompts: () => ({ gates: 0, timed: 0, redirects: [] }),
     signedInUser: () => null,
     bridgeSaveStore: () => ({}),
     CloudClient: class {

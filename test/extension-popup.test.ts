@@ -32,7 +32,7 @@ async function mountPopup(t: any, stored: Record<string, boolean>, saved: unknow
   const source = stripTypeScriptTypes(fs.readFileSync(path.join(POPUP, 'popup.ts'), 'utf-8'), {
     mode: 'strip',
   });
-  const settings = { enabled: true, svg: true, mask: true, notice: false, ...stored };
+  const settings = { enabled: true, svg: true, mask: true, notice: false, skipLikes: true, ...stored };
   const sandbox: Record<string, unknown> = {
     document: dom.window.document,
     readSettings: () => Promise.resolve(settings),
@@ -43,7 +43,7 @@ async function mountPopup(t: any, stored: Record<string, boolean>, saved: unknow
     ENABLED_KEY: 'enabled',
     SVG_KEY: 'svg',
     MASK_KEY: 'mask',
-    NOTICE_KEY: 'notice',
+    NOTICE_KEY: 'notice', LIKES_KEY: 'skipLikes',
     Intl: globalThis.Intl,
     // 저장된 데이터는 확장 자신의 IndexedDB 에 있다 (`src/store-db.ts`).
     listWorks: () => Promise.resolve(rows.slice()),

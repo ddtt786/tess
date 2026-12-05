@@ -16,6 +16,7 @@ import { bridgeSaveStore } from "./save-bridge.ts";
 import { CloudClient } from "./cloud.ts";
 
 import { pairStoredVariables, toTessProject } from "./tess-project.ts";
+import { skipLikePrompts } from "./like-prompt.ts";
 import { signedInUser } from "./signed-in.ts";
 
 /** Pen-drawn control icons in a 24-unit box. */
@@ -51,6 +52,20 @@ const START_ICON =
   '</g>' +
   '<path class="tessvm-start-hl" transform="translate(3 3)" d="M50 40 C 50 52, 49.5 68, 50 82 C 61 76, 74 68, 86 61 C 74 54, 61 46, 50 40 Z"/>' +
   '<path class="tessvm-start-play" d="M48 38 C 48 50, 47.5 68, 48 82 C 59 76, 72 68, 85 60 C 72 53, 59 45, 48 38 Z"/>' +
+  '</svg>';
+
+/** The start button for a work whose timed like prompt was skipped: the same pieces on a heart. */
+const HEART_START_ICON =
+  '<svg viewBox="0 0 120 120" aria-hidden="true">' +
+  '<path class="tessvm-start-disc" d="M60 106 C 44 93, 9 70, 9 41 C 9 23, 22 11, 38 11 C 49 11, 56 17, 60 26 C 64 17, 71 11, 82 11 C 98 11, 111 23, 111 41 C 111 70, 76 93, 60 106 Z"/>' +
+  '<g class="tessvm-boil">' +
+  '<path d="M60 104 C 42 92, 8 71, 10 40 C 11 22, 24 10, 39 12 C 50 13, 56 18, 60 27 C 65 16, 72 10, 83 12 C 99 13, 112 25, 110 42 C 109 71, 77 92, 58 106"/>' +
+  '<path d="M61 107 C 45 94, 10 69, 8 42 C 7 24, 21 12, 37 10 C 48 9, 57 16, 61 25 C 63 18, 70 10, 81 10 C 97 10, 110 22, 112 40 C 113 69, 78 94, 62 105 C 61 106, 60 107, 59 107"/>' +
+  '<path d="M59 106 C 43 92, 10 70, 9 43 C 8 23, 23 11, 40 11 C 50 11, 55 17, 59 25 C 64 16, 71 12, 82 10 C 99 11, 110 24, 110 39 C 111 70, 75 93, 61 104"/>' +
+  '<path d="M62 105 C 44 94, 9 72, 10 41 C 10 21, 22 12, 38 10 C 49 10, 57 18, 60 26 C 64 18, 72 11, 84 11 C 98 12, 112 23, 111 43 C 110 72, 74 93, 57 107"/>' +
+  '</g>' +
+  '<path class="tessvm-start-hl" transform="translate(4 -3)" d="M50 40 C 50 52, 49.5 68, 50 82 C 61 76, 74 68, 86 61 C 74 54, 61 46, 50 40 Z"/>' +
+  '<path class="tessvm-start-play" transform="translate(1 -6)" d="M48 38 C 48 50, 47.5 68, 48 82 C 59 76, 72 68, 85 60 C 72 53, 59 45, 48 38 Z"/>' +
   '</svg>';
 
 /** The loading line: pencil under, highlighter over, and a marker riding its tip. */
@@ -249,6 +264,7 @@ export function mountPlayer(
   svg = true,
   maskUserId = true,
   showNotice = false,
+  skipLikes = true,
 ): MountedPlayer {
   ensureStageStyle();
   // Idle from the start so the cover shows while the work is still on its way.
@@ -459,6 +475,12 @@ export function mountPlayer(
     // line above it is given a frame to appear in first.
     setStatus("작품을 Tess 로 옮기는 중");
     await nextFrame();
+    // A skipped wait shows as a heart; a skipped gate leaves the button as it was.
+    const skipped = skipLikes ? skipLikePrompts(work) : null;
+    if (skipped && skipped.timed > 0) {
+      startButton.innerHTML = HEART_START_ICON;
+      startButton.classList.add("is-heart");
+    }
     let built;
     try {
       built = toTessProject(work);
@@ -471,6 +493,16 @@ export function mountPlayer(
       return;
     }
     reportDropped(built.dropped);
+    // The build keeps scene order, so the skipped scenes are never entered at all.
+    const builtScenes = (built.project.scenes ?? []) as Array<{ id: string }>;
+    const sceneRedirects: Record<string, string> = {};
+    if (skipped && builtScenes.length === (work.scenes ?? []).length) {
+      for (const [from, to] of skipped.redirects) {
+        const source = builtScenes[from];
+        const target = builtScenes[to];
+        if (source && target) sceneRedirects[source.id] = target.id;
+      }
+    }
     setStatus("실행기를 준비하는 중");
 
     const tessIdToEntryId = new Map<string, string>();
@@ -519,6 +551,7 @@ export function mountPlayer(
         // can show it and throw it away (`src/store-db.ts`).
         saveStore: bridgeSaveStore(projectId, String(work.name ?? projectId)),
         container: view,
+        sceneRedirects,
         autoStart: false,
         keyTarget: root,
         boost: false,

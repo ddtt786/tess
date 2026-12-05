@@ -2805,6 +2805,43 @@ test('tessvm - 시작 장면을 정하면 그 장면에서 실행을 시작한�
   assert.equal(vm.currentSceneId, project.scenes[0]!.id);
 });
 
+test('tessvm - 건너뛰는 장면은 들어가지 않고 바로 이어지는 장면으로 간다', () => {
+  const scene = (name: string, body: string, hat = 'scene start') =>
+    `scene "${name}":\n  object "${name}o":\n    when ${hat} do\n      ${body}\n    end\n  end\nend\n`;
+  const source = 'var a = 0\nvar b = 0\nvar c = 0\n' +
+    scene('가', 'a = (a + 1)\n      jump next', 'start') + scene('나', 'b = (b + 1)') + scene('다', 'c = (c + 1)');
+  const result = compileProject(source, { path: 'test.tess' });
+  assert.ok(result.project, result.errors[0]?.message ?? '컴파일 실패');
+  const project = result.project as unknown as EntryProject;
+  const [first, second, third] = project.scenes.map((s) => s.id);
+
+  // 장면이 바뀌는 자리에서만 돌려 보낸다.
+  const vm = new Vm({ renderer: null, audio: null });
+  vm.load(project as unknown as never);
+  vm.setSceneRedirects({ [second!]: third! });
+  vm.start();
+  for (let i = 0; i < 5; i += 1) vm.tick();
+  assert.equal(vm.currentSceneId, third);
+  assert.deepEqual(['a', 'b', 'c'].map((name) => valueOf(vm, name)), [1, 0, 1]);
+
+  // 첫 장면도 돌려 보낼 수 있다.
+  const skipFirst = new Vm({ renderer: null, audio: null });
+  skipFirst.load(project as unknown as never);
+  skipFirst.setSceneRedirects({ [first!]: third! });
+  assert.equal(skipFirst.currentSceneId, third);
+  skipFirst.start();
+  skipFirst.tick();
+  assert.deepEqual(['a', 'b', 'c'].map((name) => valueOf(skipFirst, name)), [0, 0, 1]);
+
+  // 서로를 가리켜도 멈춘다.
+  const loop = new Vm({ renderer: null, audio: null });
+  loop.load(project as unknown as never);
+  loop.setSceneRedirects({ [first!]: second!, [second!]: first! });
+  loop.start();
+  loop.tick();
+  assert.ok(project.scenes.some((s) => s.id === loop.currentSceneId));
+});
+
 test('tessvm - is_type(type() == ...) 블록이 한글·숫자·영어를 정확히 판별한다', () => {
   const vm = runVm(
     wrap(`

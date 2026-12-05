@@ -2370,6 +2370,7 @@ zip 이 훨씬 작은 것은 deflate 때문입니다. 단일 html 은 모듈·�
   부르지 않음). tessblock 이 실행 중 장면을 따라가는 데 쓴다.
 - `Vm.start()` 가 처음 장면이 아닌 곳에서 시작하면(에디터의 `setStartScene`) `start` 뒤에 `when_scene_start` 도 보낸다.
   플레이어는 늘 첫 장면에서 시작하므로 그대로다.
+- `Vm.setSceneRedirects({ from: to })`(`boot` 의 `sceneRedirects`): `selectScene` 과 첫 장면을 고를 때 `from` 대신 `to` 로 바로 들어간다. 장면이 바뀔 때만 맵 한 번 찾아보므로 실행 비용은 없고, 서로 가리키면 한 바퀴에서 멈춘다. 기본은 비어 있다.
 
 ## 23. 빠른 경로 — `$TESSVM` 을 선언한 작품만
 

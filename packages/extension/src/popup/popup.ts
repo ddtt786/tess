@@ -5,7 +5,7 @@
  * The runner itself is one button — pressing it turns it on, pressing it again
  * takes it off — and the rows under it are that runner's own settings.
  */
-import { readSettings, write, ENABLED_KEY, SVG_KEY, MASK_KEY, NOTICE_KEY } from '../browser.ts';
+import { readSettings, write, ENABLED_KEY, SVG_KEY, MASK_KEY, NOTICE_KEY, LIKES_KEY } from '../browser.ts';
 import {
   clearWorks, exportAll, exportName, importAll, listWorks, removeWork, type SavedSummary,
 } from '../store-db.ts';
@@ -19,6 +19,7 @@ const svg = document.getElementById('svg') as HTMLInputElement;
 // Shown as "show my id": on means the stored mask is off.
 const reveal = document.getElementById('reveal') as HTMLInputElement;
 const notice = document.getElementById('notice') as HTMLInputElement;
+const likes = document.getElementById('likes') as HTMLInputElement;
 const saves = document.getElementById('saves') as HTMLElement;
 const savesEmpty = document.getElementById('saves-empty') as HTMLElement;
 const clearAll = document.getElementById('clear') as HTMLButtonElement;
@@ -74,10 +75,15 @@ notice.addEventListener('change', () => {
   void write(NOTICE_KEY, notice.checked);
 });
 
+likes.addEventListener('change', () => {
+  void write(LIKES_KEY, likes.checked);
+});
+
 void readSettings().then((settings) => {
   svg.checked = settings.svg;
   reveal.checked = !settings.mask;
   notice.checked = settings.notice;
+  likes.checked = settings.skipLikes;
   paint(settings.enabled);
 });
 

@@ -138,7 +138,7 @@ test('열린 실행기는 로그인 변경을 반영하고 갱신 주기 전 실
     ASK_FIELD_STYLE: '', CHART_WINDOW_STYLE: '', EXTRAS_DIALOG_STYLE: '',
     fetchWork: async () => ({ name: '작품', variables: [] }), thumbUrl: () => null,
     toTessProject: () => ({ project: { variables: [] }, dropped: [] }),
-    pairStoredVariables: () => [],
+    pairStoredVariables: () => [], skipLikePrompts: () => ({ gates: 0, timed: 0, redirects: [] }),
     bridgeSaveStore: () => ({}),
     CloudClient: class { setChangeListener() {} setBeforeChangeListener() {} async connect() {} dispose() {} },
     requestAnimationFrame: (callback: () => void) => { callback(); return 0; },

@@ -54,6 +54,11 @@ interface Dialect {
   module(bodies: string[], roots: string[]): string;
 }
 
+// Function id as comment text: word characters only.
+function commentId(id: string): string {
+  return String(id).replace(/[^\w.-]+/g, '_');
+}
+
 const MOONBIT: Dialect = {
   pick: (cond, left, right) => `(if ${cond} { ${left} } else { ${right} })`,
   not: (value) => `(not(${value}))`,
@@ -63,13 +68,13 @@ const MOONBIT: Dialect = {
   let: (name, value) => `let ${name} = ${value}`,
   local: (name, value) => `let mut ${name} : Double = ${value}`,
   discard: (call) => `${call} |> ignore`,
-  open: (name, arity, id) => `///| ${id}\nfn ${name}(${
+  open: (name, arity, id) => `///| ${commentId(id)}\nfn ${name}(${
     Array.from({ length: arity }, (_, at) => `a${at} : Double`).join(', ')
   }) -> Double {`,
   close: '}',
   entry: (name, arity, inner, id) => {
     const args = Array.from({ length: arity }, (_, at) => `a${at}`);
-    return `///| Entry point for ${id}.\npub fn ${name}(${
+    return `///| Entry point for ${commentId(id)}.\npub fn ${name}(${
       args.map((arg) => `${arg} : Double`).join(', ')
     }) -> Double {\n  st(${BAIL_SLOT}, 0.0)\n  ${inner}(${args.join(', ')})\n}\n`;
   },
@@ -85,13 +90,13 @@ const JAVASCRIPT: Dialect = {
   let: (name, value) => `const ${name} = ${value};`,
   local: (name, value) => `let ${name} = ${value};`,
   discard: (call) => `${call};`,
-  open: (name, arity, id) => `// ${id}\nfunction ${name}(${
+  open: (name, arity, id) => `// ${commentId(id)}\nfunction ${name}(${
     Array.from({ length: arity }, (_, at) => `a${at}`).join(', ')
   }) {`,
   close: '}',
   entry: (name, arity, inner, id) => {
     const args = Array.from({ length: arity }, (_, at) => `a${at}`);
-    return `// Entry point for ${id}.\nfunction ${name}(${args.join(', ')}) {\n` +
+    return `// Entry point for ${commentId(id)}.\nfunction ${name}(${args.join(', ')}) {\n` +
       `  st(${BAIL_SLOT}, 0);\n  return ${inner}(${args.join(', ')});\n}\n`;
   },
   module: (bodies, roots) =>

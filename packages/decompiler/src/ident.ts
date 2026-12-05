@@ -47,6 +47,11 @@ export function safeIdentifier(raw: unknown, usedNames: Set<string>, fallback = 
   return candidate;
 }
 
+/** A value written as a bare name: non-name characters become `_`. */
+export function tessToken(value: unknown): string {
+  return String(value ?? '').replace(/[^\p{L}0-9_]/gu, '_') || '_';
+}
+
 /**
  * The characters that end a line for the lexer. A string literal may hold none
  * of them and a `#` comment stops at the first one, so both escape all four —

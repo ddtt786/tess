@@ -56,27 +56,32 @@ export const SVG_KEY = 'svg';
 export const MASK_KEY = 'mask';
 /** Whether the runner says which blocks it does not have yet. Off by default. */
 export const NOTICE_KEY = 'notice';
+/** Whether a work's like prompt is skipped. On by default. */
+export const LIKES_KEY = 'skipLikes';
 
 export interface Settings {
   enabled: boolean;
   svg: boolean;
   mask: boolean;
   notice: boolean;
+  skipLikes: boolean;
 }
 
-/** The first three are on unless turned off; the notice is off unless asked for. */
+/** On unless turned off, except the notice, which is off unless asked for. */
 export async function readSettings(): Promise<Settings> {
   const stored = await api.storage.local.get({
     [ENABLED_KEY]: true,
     [SVG_KEY]: true,
     [MASK_KEY]: true,
     [NOTICE_KEY]: false,
+    [LIKES_KEY]: true,
   });
   return {
     enabled: stored[ENABLED_KEY] !== false,
     svg: stored[SVG_KEY] !== false,
     mask: stored[MASK_KEY] !== false,
     notice: stored[NOTICE_KEY] === true,
+    skipLikes: stored[LIKES_KEY] !== false,
   };
 }
 

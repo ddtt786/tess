@@ -11,7 +11,7 @@
  * element instead would both collapse that box and take a node out from under
  * the page's own view code.
  */
-import { api, readSettings, ENABLED_KEY, SVG_KEY, MASK_KEY, NOTICE_KEY } from './browser.ts';
+import { api, readSettings, ENABLED_KEY, SVG_KEY, MASK_KEY, NOTICE_KEY, LIKES_KEY } from './browser.ts';
 
 const IFRAME_MARK = '/iframe/';
 /** `data-tessvm-held` — set on a frame this has already taken over. */
@@ -34,6 +34,7 @@ let enabled: boolean | null = null;
 let svg = true;
 let mask = true;
 let notice = false;
+let skipLikes = true;
 let injected = false;
 const held: Held[] = [];
 const byFrame = new WeakMap<HTMLIFrameElement, Held>();
@@ -112,7 +113,7 @@ function mount(item: Held): void {
 }
 
 function updateHost(host: HTMLElement): void {
-  for (const [key, value] of Object.entries({ tessvmSvg: svg, tessvmMask: mask, tessvmNotice: notice })) {
+  for (const [key, value] of Object.entries({ tessvmSvg: svg, tessvmMask: mask, tessvmNotice: notice, tessvmLikes: skipLikes })) {
     const text = value ? '1' : '0';
     if (host.dataset[key] !== text) host.dataset[key] = text;
   }
@@ -261,6 +262,9 @@ api.storage.onChanged.addListener((changes, area) => {
   if (NOTICE_KEY in changes) {
     notice = changes[NOTICE_KEY]?.newValue === true;
   }
+  if (LIKES_KEY in changes) {
+    skipLikes = changes[LIKES_KEY]?.newValue !== false;
+  }
   if (SVG_KEY in changes) {
     svg = changes[SVG_KEY]?.newValue !== false;
     // The runner reads this when it starts, so the players have to be built again.
@@ -279,6 +283,7 @@ void readSettings().then((settings) => {
   svg = settings.svg;
   mask = settings.mask;
   notice = settings.notice;
+  skipLikes = settings.skipLikes;
   applyAll();
 }).catch(() => {
   enabled = true;

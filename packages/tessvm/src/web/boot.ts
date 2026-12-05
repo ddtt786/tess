@@ -29,6 +29,8 @@ export interface BootOptions {
    * first scene; an editor passes the scene being worked on.
    */
   scene?: string;
+  /** Scenes entered as another scene instead, by id (`Vm.setSceneRedirects`). */
+  sceneRedirects?: Record<string, string>;
   quality?: number;
   /** Overrides the project's own `speed`; leave unset to follow it. */
   fps?: number;
@@ -314,6 +316,7 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
 
   vm.load(project);
   if (options.scene) vm.setStartScene(options.scene);
+  if (options.sceneRedirects) vm.setSceneRedirects(options.sceneRedirects);
   // `store` names are put back before the work is started, the way the save
   // manager puts them back each time a work is played (`runtime/save.ts`).
   vm.save.host = options.saveStore === null ? null : (options.saveStore ?? dexieSaveStore(storeKey(project)));

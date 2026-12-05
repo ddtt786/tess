@@ -7,6 +7,7 @@ interface Mounted {
   svg: boolean;
   mask: boolean;
   notice: boolean;
+  likes: boolean;
   player: MountedPlayer;
 }
 const players = new Map<HTMLElement, Mounted>();
@@ -14,7 +15,8 @@ const players = new Map<HTMLElement, Mounted>();
 function scan(): void {
   for (const [host, mounted] of players) {
     const id = host.dataset.tessProject || host.dataset.tessvmProject;
-    if (!host.isConnected || mounted.id !== id || mounted.svg !== (host.dataset.tessvmSvg !== '0')) {
+    if (!host.isConnected || mounted.id !== id || mounted.svg !== (host.dataset.tessvmSvg !== '0')
+      || mounted.likes !== (host.dataset.tessvmLikes !== '0')) {
       mounted.player.dispose();
       players.delete(host);
     }
@@ -25,6 +27,7 @@ function scan(): void {
     const svg = host.dataset.tessvmSvg !== '0';
     const mask = host.dataset.tessvmMask !== '0';
     const notice = host.dataset.tessvmNotice === '1';
+    const likes = host.dataset.tessvmLikes !== '0';
     const mounted = players.get(host);
     if (mounted) {
       if (mounted.mask !== mask) mounted.player.setMaskUserId(mask);
@@ -34,8 +37,8 @@ function scan(): void {
       continue;
     }
     players.set(host, {
-      id, svg, mask, notice,
-      player: mountPlayer(host, id, host.dataset.tessvmGroup ?? null, svg, mask, notice),
+      id, svg, mask, notice, likes,
+      player: mountPlayer(host, id, host.dataset.tessvmGroup ?? null, svg, mask, notice, likes),
     });
   }
 }
@@ -50,6 +53,6 @@ observer.observe(document.documentElement, {
   childList: true,
   subtree: true,
   attributes: true,
-  attributeFilter: ['data-tess-project', 'data-tessvm-project', 'data-tessvm-svg', 'data-tessvm-mask', 'data-tessvm-notice'],
+  attributeFilter: ['data-tess-project', 'data-tessvm-project', 'data-tessvm-svg', 'data-tessvm-mask', 'data-tessvm-notice', 'data-tessvm-likes'],
 });
 scan();

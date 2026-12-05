@@ -2,7 +2,7 @@
  * 엔트리 작품(.ent) 파일을 Tess 소스 코드로 디컴파일합니다.
  * 블록 트리를 분석하여 해당되는 텍스트 코드를 생성합니다.
  */
-import { append, safeIdentifier, tessString, tessNumber, tessLiteral, tessComment, displayNamePart } from './ident.ts';
+import { append, safeIdentifier, tessString, tessNumber, tessLiteral, tessComment, tessToken, displayNamePart } from './ident.ts';
 import { autoParamName } from '@tess/core';
 import { blocksToLines, commentLines, indent, functionDeclarationLines, colorExpr } from './stmt.ts';
 import {
@@ -450,7 +450,7 @@ function buildContext(
       const info = ctx.varsById.get(id);
       if (info) return info.identifier;
       ctx.warnings.add(`변수/리스트 id '${id}' 를 찾지 못했습니다.`);
-      return `_missing_var_${id}`;
+      return `_missing_var_${tessToken(id)}`;
     },
     // Entry reads a function local out of `executor.localVariables`, a copy of
     // the **running** function's own list — an id no line of this function
@@ -492,7 +492,7 @@ function buildContext(
       return ctx.messagesById.get(id) ?? String(id);
     },
     tableName(id: string) {
-      return ctx.tablesById.get(id)?.identifier ?? String(id);
+      return ctx.tablesById.get(id)?.identifier ?? tessToken(id);
     },
     funcLocalsById: new Map(),
   };
@@ -893,7 +893,8 @@ function objectFragmentLines(object: RawEntity, ctx: DecompileContext, isText: b
 
   append(lines, objectPropertyLines(object, isText, 0));
 
-  if (object.rotateMethod && object.rotateMethod !== 'free') {
+  // Entry's rotation values only.
+  if (object.rotateMethod === 'vertical' || object.rotateMethod === 'none') {
     lines.push(`rotation ${object.rotateMethod}`);
   }
   if (object.lock) lines.push('lock true');

@@ -1214,14 +1214,37 @@ export class Vm implements Project {
   }
 
   private firstSceneId(): string {
-    return this.sceneById.has(this.startSceneId) ? this.startSceneId : this.scenes[0]?.id ?? '';
+    return this.redirectScene(this.sceneById.has(this.startSceneId) ? this.startSceneId : this.scenes[0]?.id ?? '');
+  }
+
+  private sceneRedirects = new Map<string, string>();
+
+  /** Scenes that are entered as another scene instead, by id. Empty by default. */
+  setSceneRedirects(redirects: Record<string, string>): void {
+    this.sceneRedirects = new Map(
+      Object.entries(redirects).filter(([from, to]) => from !== to && this.sceneById.has(from) && this.sceneById.has(to)),
+    );
+    if (this.state === 'stop') {
+      this.currentSceneId = this.firstSceneId();
+      this.renderer?.setScene?.(this.currentSceneId);
+    }
+  }
+
+  /** Follows redirects; a cycle stops after one pass over them. */
+  private redirectScene(id: string): string {
+    for (let hops = 0; hops < this.sceneRedirects.size; hops += 1) {
+      const next = this.sceneRedirects.get(id);
+      if (next === undefined) break;
+      id = next;
+    }
+    return id;
   }
 
   /** Called with the new scene's id whenever the running work moves to another scene. */
   onSceneChange: ((id: string) => void) | null = null;
 
   selectScene(id: string): void {
-    const scene = this.sceneById.get(id);
+    const scene = this.sceneById.get(this.redirectScene(id));
     if (!scene || scene.id === this.currentSceneId) {
       if (scene) {
         this.resetSceneDuringRun(scene.id);

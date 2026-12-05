@@ -24,8 +24,8 @@ async function setup() {
       runtime: { getURL: (path: string) => `https://extension.invalid/${path}` },
       storage: { onChanged: { addListener(fn: typeof change) { change = fn; } } },
     },
-    readSettings: async () => ({ enabled: true, svg: true, mask: true, notice: false }),
-    ENABLED_KEY: 'enabled', SVG_KEY: 'svg', MASK_KEY: 'mask', NOTICE_KEY: 'notice',
+    readSettings: async () => ({ enabled: true, svg: true, mask: true, notice: false, skipLikes: true }),
+    ENABLED_KEY: 'enabled', SVG_KEY: 'svg', MASK_KEY: 'mask', NOTICE_KEY: 'notice', LIKES_KEY: 'skipLikes',
     mountPlayer(host: HTMLElement, id: string) {
       mounted.push(id);
       const root = page.document.createElement('section');

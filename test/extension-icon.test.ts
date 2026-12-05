@@ -15,7 +15,7 @@ function background(enabled: boolean) {
       runtime: {},
       storage: { onChanged: { addListener(listener: typeof changed) { changed = listener; } } },
     },
-    readSettings: async () => ({ enabled, svg: true, mask: true, notice: false }),
+    readSettings: async () => ({ enabled, svg: true, mask: true, notice: false, skipLikes: true }),
     readWork: async () => ({}),
     writeWork: async () => {},
     ENABLED_KEY: 'enabled',

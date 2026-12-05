@@ -59,44 +59,31 @@ function safeName(value: unknown): string {
   return /^[A-Za-z0-9]+$/.test(name) ? name : '';
 }
 
-/**
- * Whether a url the work carries points back at playentry. `fileurl` is part of
- * the work's own data, so any author can aim it anywhere; a foreign one would
- * have the reader's browser call out to that host, and a same-origin one is
- * sent with the reader's cookies. Only entry's own asset paths are kept.
- */
-function sameOrigin(url: unknown): boolean {
-  if (typeof url !== 'string' || !url) {
-    return false;
+/** Entry's static file folders. */
+const ASSET_PATH = /^\/(?:uploads|lib|bower_components)\/[A-Za-z0-9_./-]+$/;
+
+/** Same-origin url under a static file folder, without query or hash; null otherwise. */
+export function siteAssetUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !value) {
+    return null;
   }
+  const origin = globalThis.location?.origin ?? 'https://playentry.org';
   try {
-    return new URL(url, location.origin).origin === location.origin;
+    const url = new URL(value, origin);
+    return url.origin === origin && ASSET_PATH.test(url.pathname) ? `${url.origin}${url.pathname}` : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-/** The url to load from: the work's own only while it stays on playentry. */
+/** The carried url when it is a site file path, else the built one. */
 function assetUrl(carried: unknown, built: string): string {
-  return sameOrigin(carried) ? String(carried) : built;
+  return siteAssetUrl(carried) ?? built;
 }
 
-/**
- * The work's thumbnail as a url to draw, or null where it has none to trust.
- * `thumb` is the work's own data like every other path in it, so one pointing
- * off playentry is dropped; what is left is returned parsed, which leaves no
- * quote or bracket in it to end the `url("...")` it is written into.
- */
+/** The work's thumbnail url, or null. */
 export function thumbUrl(thumb: unknown): string | null {
-  if (typeof thumb !== 'string' || !thumb) {
-    return null;
-  }
-  try {
-    const url = new URL(thumb, location.origin);
-    return url.origin === location.origin ? url.href : null;
-  } catch {
-    return null;
-  }
+  return siteAssetUrl(thumb);
 }
 
 /** `Entry.EntryObject.getImagePath` — two-level hash folders, then `image/`. */

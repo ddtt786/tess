@@ -13,6 +13,7 @@ import {
   isExactNumber,
   tessLiteral,
   displayNamePart,
+  tessToken,
 } from "./ident.ts";
 import type {
   DecompileContext,
@@ -506,9 +507,9 @@ function statementLines(block: any, ctx: DecompileContext): string[] {
     case "stretch_scale_size":
       return [`${at(0) === "WIDTH" ? "scale_x" : "scale_y"} += ${e(1)}`];
     case "change_effect_amount":
-      return [`${REVERSE_EFFECT[at(0)] ?? at(0)} = ${e(1)}`];
+      return [`${REVERSE_EFFECT[at(0)] ?? tessToken(at(0))} = ${e(1)}`];
     case "add_effect_amount":
-      return [`${REVERSE_EFFECT[at(0)] ?? at(0)} += ${e(1)}`];
+      return [`${REVERSE_EFFECT[at(0)] ?? tessToken(at(0))} += ${e(1)}`];
     case "erase_all_effects":
       return ["clear effects"];
 
@@ -533,10 +534,10 @@ function statementLines(block: any, ctx: DecompileContext): string[] {
     case "set_entity_effect": {
       const name = at(0) === "opacity" ? "transparency" : at(0);
       const value = at(0) === "opacity" ? `100 - ${e(1)}` : e(1);
-      return [`${REVERSE_EFFECT[name] ?? name} = ${value}`];
+      return [`${REVERSE_EFFECT[name] ?? tessToken(name)} = ${value}`];
     }
     case "set_effect_amount":
-      return [`${REVERSE_EFFECT[at(0)] ?? at(0)} += ${e(1)}`];
+      return [`${REVERSE_EFFECT[at(0)] ?? tessToken(at(0))} += ${e(1)}`];
     case "reset_project_timer":
       return ["reset timer"];
     case "remove_dialog":

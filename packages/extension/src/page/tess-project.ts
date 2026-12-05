@@ -13,7 +13,7 @@
 import { decompileProject, restoreTableRows } from '../../../decompiler/src/index.ts';
 import { compileProject } from '../../../compiler/src/index.ts';
 import type { EntryProjectLike } from '../../../tessvm/src/runtime/engine.ts';
-import type { EntryWork } from './entry-project.ts';
+import { siteAssetUrl, type EntryWork } from './entry-project.ts';
 
 export interface TessBuild {
   project: EntryProjectLike;
@@ -72,6 +72,25 @@ export function pairStoredVariables<E extends StoredVariable, T extends StoredVa
   return pairs;
 }
 
+/** Placeholder url that makes no request. */
+const NO_FILE = 'data:,';
+
+interface BuiltFiles {
+  objects?: Array<{ sprite?: { pictures?: Array<{ fileurl: string; pngurl?: string }>; sounds?: Array<{ fileurl: string }> } }>;
+}
+
+/** Replaces file urls outside site file paths with `NO_FILE`. */
+function keepSiteFiles(project: BuiltFiles): void {
+  const keep = (url: string) => (siteAssetUrl(url) ? url : NO_FILE);
+  for (const object of project.objects ?? []) {
+    for (const picture of object.sprite?.pictures ?? []) {
+      picture.fileurl = keep(picture.fileurl);
+      if (picture.pngurl !== undefined) picture.pngurl = keep(picture.pngurl);
+    }
+    for (const sound of object.sprite?.sounds ?? []) sound.fileurl = keep(sound.fileurl);
+  }
+}
+
 export function toTessProject(work: EntryWork): TessBuild {
   const decompiled = decompileProject(work as never, [], {
     // Nowhere to write fragment files, and the sizes have to be in the source
@@ -101,6 +120,7 @@ export function toTessProject(work: EntryWork): TessBuild {
     );
   }
   restoreTableRows(compiled.project as never, decompiled.tableRows);
+  keepSiteFiles(compiled.project as BuiltFiles);
   // The work's own id names it in storage, so shared variables stay with it.
   const project = { ...compiled.project, id: work.id } as unknown as EntryProjectLike;
   return { project, source: decompiled.source, dropped: droppedBlocks(decompiled.warnings) };
