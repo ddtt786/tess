@@ -167,6 +167,54 @@ graphql 응답 ──@tess/decompiler──▶ Tess 소스 ──@tess/compiler�
 지금은 엔트리가 그 소켓에 붙지 못했을 때와 같은 자리에 있습니다 — `connect_error`
 분기에서 엔트리도 작품이 들고 온 값으로 그 자리에서 돕니다.
 
+### 실시간 변수 짝짓기 (`pairStoredVariables`)
+
+작품은 decompile → compile 을 거치므로 tessvm 변수의 id 는 엔트리 id 와 다릅니다. 서버의
+`welcome`·`action` 은 엔트리 id 로 오므로 `CloudClient` 에 엔트리 id ↔ tessvm id 표를 넘깁니다.
+
+- 이 표는 **이름이 아니라 선언 순서**로 만듭니다. `(목록/변수, 이름)` 이 같은 공유·실시간 변수끼리
+  엔트리 `variables` 순서와 빌드된 `variables` 순서대로 하나씩 짝짓습니다. decompile 은 전역
+  선언을 엔트리 순서대로 쓰고 compile 은 선언 순서대로 만들므로 순서가 보존됩니다.
+- 이름으로만 짝지으면 같은 이름이 여럿일 때 무너집니다. 「뉴온파: 비공식 모드」는 보이지 않는
+  문자 이름(`\u200b\u200c\u200d\u200e\u200f\u202e`)의 실시간 변수가 22개였고, 엔트리 id 22개가
+  tessvm 변수 하나로 몰렸습니다. 나머지 21개는 서버 값을 못 받아 경기 중 입장 시 관전이 열리지
+  않았고, 반대로 쓰기는 모두 서버의 한 변수로 갔습니다.
+- 확인: `test/extension-cloud.test.ts` 의 같은 이름 짝짓기 테스트, 그리고 실제 작품에서 엔트리
+  69개 ↔ tessvm 69개가 1:1, 같은 이름 묶음의 저장값 순서가 그대로 맞는 것(페이지에서 읽기만 함).
+
+### 실시간 변수 통신 (`CloudClient`, `VariableStore.change`)
+
+엔트리(`entry.min.js` 의 `dmetList`·`dmetVariable`·`cloudVariable`)와 같은 규약을 따릅니다.
+
+| 블록 | 보내는 `action` (`_id`·`id`·`variableType` 외) |
+| --- | --- |
+| 값 정하기·바꾸기 | `type:'set', value` |
+| 리스트 추가 | `type:'append', data` |
+| 리스트 넣기 | `type:'insert', index`(0부터)`, data, beforeKey`(그 자리에 있던 항목의 키, 끝이면 없음) |
+| 리스트 지우기 | `key`(그 항목), `type:'delete', index` |
+| 리스트 바꾸기 | `key`(그 항목), `type:'replace', data` — 새 키는 서버가 정함 |
+
+- **블록 하나가 `action` 하나이고, 그 자리에서 나갑니다.** `ops` 의 `setVariable`·`changeVariable`·
+  `list*`(일반·packed)가 저장 변수에 쓰면 `Variable.onStoreChange` 를 부르고, 엔진은 저장소가
+  `change` 를 가질 때만 이 훅을 겁니다. 로컬 실행기의 저장소나 저장 변수가 아닌 변수는 `null` 이라
+  다른 작품은 그대로입니다. 1초 박자의 `flushStore` 는 훅이 없는 경로를 위한 비교로 남습니다.
+- **받은 변경은 그 변수 하나만 VM 에 읽습니다**(`readStore(key)`). 예전에는 `action` 하나마다
+  저장 변수 전체를 덮어써서, 1초 박자로 나가기 전의 쓰기가 사라졌습니다. 「뉴온파」는 초당 약
+  140개의 `set` 이 들어와 채팅 넣기가 늘 덮였고, 그때마다 2800칸 리스트를 복사해 페이지가 멈췄습니다.
+  받기 전에 그 변수의 안 나간 쓰기를 먼저 보냅니다(`setBeforeChangeListener` → `flushStore(key)`).
+- **순서는 서버의 `seq` 가 정합니다.** `welcome` 의 `seq` 이하는 버립니다. 변수는 변수마다 가장 큰
+  `seq` 만 남기므로, 늦게 도착한 옛 `set` 이 새 값을 덮지 않고 내 쓰기의 응답(`43<id>[true, op]`)도
+  같은 규칙으로 들어갑니다. 리스트는 적용한 `seq` 를 기억해 같은 연산을 두 번 넣지 않습니다. 방송이
+  응답보다 먼저 와서 이미 들어갔으면, 응답 때 내가 먼저 넣어 둔 항목을 뺍니다.
+- 키로 이름 붙은 항목은 키로만 찾습니다(`dmetList.exec`). 못 찾으면 아무것도 하지 않습니다.
+- 넣기는 `anchor`(`''` 면 끝, 키면 그 앞)를 따릅니다.
+- 내 쓰기는 바로 사본에 반영하고, 서버가 거절하면(`false`) 되돌립니다. 엔트리처럼 연결이 없을 때의
+  쓰기는 그 자리에만 남고 나중에 보내지 않습니다.
+- 확인: `test/extension-cloud.test.ts` — 실제 VM 과 가짜 소켓으로 넣기가 엔트리 형식으로 바로
+  나가는지, `set` 60개가 쏟아진 뒤에도 남는지, 응답·방송 순서와 상관없이 한 번만 들어가는지,
+  늦은 `set` 이 이기지 않는지, 거절 시 되돌리는지. 실제 서버에는 쓰지 않고, 페이지에서는 들어오는
+  `action` 의 모양만 읽었습니다.
+
 ### 저장(`store`)은 확장이 맡아 두고, 설정 창에서 관리한다
 
 `@` 로 시작하는 이름을 쓰는 작품은 Entry Save Manager 확장에 저장을 맡깁니다. 그 확장은

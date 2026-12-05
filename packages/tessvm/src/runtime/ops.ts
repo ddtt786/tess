@@ -722,7 +722,12 @@ export function createOps(vm: Vm) {
     },
 
     setVariable(entity: Entity, index: number, value: unknown): void {
-      variable(entity, index)?.setValue(value as string | number);
+      const target = variable(entity, index);
+      if (!target) {
+        return;
+      }
+      target.setValue(value as string | number);
+      target.onStoreChange?.({ type: 'set', value: target.value });
     },
 
     /** Adds when both sides read as numbers, joins as text otherwise. */
@@ -736,9 +741,10 @@ export function createOps(vm: Vm) {
         // Entry stores the result of `toFixed`, so a counter holds "1", not 1.
         const places = maxFloatPoint([value as string | number, current]);
         target.setValue(cast.addNum(Number(value), Number(current)).toFixed(places));
-        return;
+      } else {
+        target.setValue(`${current}${value}`);
       }
-      target.setValue(`${current}${value}`);
+      target.onStoreChange?.({ type: 'set', value: target.value });
     },
 
     showVariable(entity: Entity, index: number, visible: boolean): void {
@@ -776,8 +782,12 @@ export function createOps(vm: Vm) {
 
     listAppend(entity: Entity, index: number, value: unknown): void {
       const list = variable(entity, index);
-      list?.array.push({ data: value as string | number });
-      list?.touch();
+      if (!list) {
+        return;
+      }
+      list.array.push({ data: value as string | number });
+      list.touch();
+      list.onStoreChange?.({ type: 'append', data: value as string | number });
     },
 
     listRemove(entity: Entity, index: number, raw: unknown): void {
@@ -789,6 +799,7 @@ export function createOps(vm: Vm) {
       if (at >= 1 && at <= list.array.length) {
         list.array.splice(at - 1, 1);
         list.touch();
+        list.onStoreChange?.({ type: 'delete', index: at - 1 });
       }
     },
 
@@ -801,6 +812,7 @@ export function createOps(vm: Vm) {
       if (at >= 1 && at <= list.array.length + 1) {
         list.array.splice(at - 1, 0, { data: value as string | number });
         list.touch();
+        list.onStoreChange?.({ type: 'insert', index: at - 1, data: value as string | number });
       }
     },
 
@@ -813,6 +825,7 @@ export function createOps(vm: Vm) {
       if (at >= 1 && at <= list.array.length) {
         list.array[at - 1] = { data: value as string | number };
         list.touch();
+        list.onStoreChange?.({ type: 'replace', index: at - 1, data: value as string | number });
       }
     },
 
@@ -1666,6 +1679,7 @@ export function packedListOps(vm: Vm, plain: ListOps): ListOps {
       }
       list.values.push(value as string | number);
       list.touch();
+      list.onStoreChange?.({ type: 'append', data: value as string | number });
     },
 
     listRemove(entity: Entity, index: number, raw: unknown): void {
@@ -1679,6 +1693,7 @@ export function packedListOps(vm: Vm, plain: ListOps): ListOps {
       if (spot >= 1 && spot <= values.length) {
         values.splice(spot - 1, 1);
         list.touch();
+        list.onStoreChange?.({ type: 'delete', index: spot - 1 });
       }
     },
 
@@ -1693,6 +1708,7 @@ export function packedListOps(vm: Vm, plain: ListOps): ListOps {
       if (spot >= 1 && spot <= values.length + 1) {
         values.splice(spot - 1, 0, value as string | number);
         list.touch();
+        list.onStoreChange?.({ type: 'insert', index: spot - 1, data: value as string | number });
       }
     },
 
@@ -1707,6 +1723,7 @@ export function packedListOps(vm: Vm, plain: ListOps): ListOps {
       if (spot >= 1 && spot <= values.length) {
         values[spot - 1] = value as string | number;
         list.touch();
+        list.onStoreChange?.({ type: 'replace', index: spot - 1, data: value as string | number });
       }
     },
   };

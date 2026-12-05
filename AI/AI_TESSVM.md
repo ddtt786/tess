@@ -1558,10 +1558,18 @@ pixi 는 무시하는 대신 **던집니다.** 프레임 한가운데서 던지�
 생깁니다.
 
 `isRealTime` 은 다릅니다. 엔트리는 읽기도 쓰기도 전부 `cloudVariable` 을 거쳐
-소켓(`socket.io`, `path: '/cv'`)으로 서버에 묻습니다. 그 서버 주소와 접속 토큰은
-entryjs 가 아니라 playentry 쪽이 `setServerInfo` 로 넘겨 주는 값이라 이 저장소에는
-없습니다. 지금 확장은 엔트리가 그 소켓에 붙지 못했을 때와 같은 자리(`connect_error`
-분기 — 작품이 들고 온 값으로 그 자리에서 돕니다)에 있습니다.
+소켓(`socket.io`, `path: '/cv'`)으로 서버에 묻습니다. 확장은 `GET_CLOUD_SERVER_INFO` 로 주소와
+토큰을 받아 같은 소켓에 붙습니다(`CloudClient`, AI_EXTENSION.md 「실시간 변수 통신」).
+
+### 저장소에 낱개 변경 넘기기 (`VariableStore.change`, `Variable.onStoreChange`)
+
+`VariableStore` 는 선택으로 `change(key, StoreChange)` 를 가질 수 있습니다. 있으면 `load` 가 저장 변수
+(`isCloud`·`isRealTime`)마다 `onStoreChange` 를 걸고, `ops` 의 `setVariable`·`changeVariable`·
+`listAppend`·`listRemove`·`listInsert`·`listReplace`(packed 포함)가 쓴 직후 그 변경을 넘깁니다
+(`index` 는 0부터). 없으면 훅은 `null` 이고 1초 박자의 `flushStore` 비교만 돕니다.
+
+`readStore(key)`·`flushStore(key)` 는 변수 하나만 다룹니다. `readStore` 는 값도 `touch()` 해서 커널이
+바뀐 것을 알게 하고, `written` 에는 `flushStore` 가 비교하는 모양(키 없는 `{data}`)을 남깁니다.
 
 ### `store` — 확장 없이도 저장 매니저와 같게 돈다
 

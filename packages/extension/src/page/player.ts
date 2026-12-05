@@ -15,7 +15,7 @@ import { fetchWork, thumbUrl } from "./entry-project.ts";
 import { bridgeSaveStore } from "./save-bridge.ts";
 import { CloudClient } from "./cloud.ts";
 
-import { toTessProject } from "./tess-project.ts";
+import { pairStoredVariables, toTessProject } from "./tess-project.ts";
 import { signedInUser } from "./signed-in.ts";
 
 /** Pen-drawn control icons in a 24-unit box. */
@@ -473,51 +473,15 @@ export function mountPlayer(
     reportDropped(built.dropped);
     setStatus("실행기를 준비하는 중");
 
-    const entryVarsByKey = new Map<string, any>();
-    for (const v of work.variables ?? []) {
-      const type = v.variableType === "list" ? "list" : "variable";
-      entryVarsByKey.set(`${type}:${v.name}`, v);
-      entryVarsByKey.set(String(v.name), v);
-    }
-
     const tessIdToEntryId = new Map<string, string>();
     const entryIdToTessId = new Map<string, string>();
     const variableMongoIds = new Map<string, string>();
-
-    for (const v of built.project.variables) {
-      if (v.isCloud || v.isRealTime) {
-        const isList = v.variableType === "list" || Boolean((v as any).isList);
-        const type = isList ? "list" : "variable";
-        const entryVar =
-          entryVarsByKey.get(`${type}:${v.name}`) ?? entryVarsByKey.get(String(v.name));
-        if (entryVar) {
-          tessIdToEntryId.set(String(v.id), String(entryVar.id));
-          entryIdToTessId.set(String(entryVar.id), String(v.id));
-          if (entryVar._id) {
-            variableMongoIds.set(String(v.id), String(entryVar._id));
-            entryIdToTessId.set(String(entryVar._id), String(v.id));
-          }
-        }
-      }
-    }
-
-    // Bidirectional fallback mapping for all real-time/cloud variables in work
-    for (const entryVar of work.variables ?? []) {
-      if (entryVar.isCloud || entryVar.isRealTime) {
-        const entryType = entryVar.variableType === "list" ? "list" : "variable";
-        const matched = built.project.variables.find((v) => {
-          const vType =
-            v.variableType === "list" || Boolean((v as any).isList) ? "list" : "variable";
-          return vType === entryType && v.name === entryVar.name;
-        });
-        if (matched) {
-          tessIdToEntryId.set(String(matched.id), String(entryVar.id));
-          entryIdToTessId.set(String(entryVar.id), String(matched.id));
-          if (entryVar._id) {
-            variableMongoIds.set(String(matched.id), String(entryVar._id));
-            entryIdToTessId.set(String(entryVar._id), String(matched.id));
-          }
-        }
+    for (const [entryVar, v] of pairStoredVariables<any, any>(work.variables ?? [], built.project.variables)) {
+      tessIdToEntryId.set(String(v.id), String(entryVar.id));
+      entryIdToTessId.set(String(entryVar.id), String(v.id));
+      if (entryVar._id) {
+        variableMongoIds.set(String(v.id), String(entryVar._id));
+        entryIdToTessId.set(String(entryVar._id), String(v.id));
       }
     }
 
@@ -536,8 +500,13 @@ export function mountPlayer(
       variableMongoIds,
     );
     cloudStore = cloud;
-    cloud.setChangeListener(() => {
-      handle?.vm.readStore();
+    // Only the variable that moved is read back, after anything the work has
+    // not sent for it yet has gone out.
+    cloud.setBeforeChangeListener((key) => {
+      handle?.vm.flushStore(key);
+    });
+    cloud.setChangeListener((key) => {
+      handle?.vm.readStore(key);
     });
     await cloud.connect();
     if (disposed) return;

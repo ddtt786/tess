@@ -623,6 +623,17 @@ export class Target {
 
 export type VariableKind = 'variable' | 'list' | 'slide' | 'timer' | 'answer';
 
+/**
+ * One write a block made to a shared or real-time variable, as entry sends it:
+ * `index` counts from 0.
+ */
+export type StoreChange =
+  | { type: 'set'; value: string | number }
+  | { type: 'append'; data: string | number }
+  | { type: 'insert'; index: number; data: string | number }
+  | { type: 'delete'; index: number }
+  | { type: 'replace'; index: number; data: string | number };
+
 export class Variable {
   readonly id: string;
   readonly name: string;
@@ -664,6 +675,8 @@ export class Variable {
    * text to `$CLIPBOARD` twice means to copy it twice.
    */
   onWrite: (() => void) | null = null;
+  /** Set on stored variables when the store takes single changes (`VariableStore.change`). */
+  onStoreChange: ((change: StoreChange) => void) | null = null;
   /** Snapshot taken when the project starts, restored on stop. */
   private snapshotValue: string | number = 0;
   private snapshotArray: Array<{ data: string | number }> = [];

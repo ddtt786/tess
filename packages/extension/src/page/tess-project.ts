@@ -35,6 +35,43 @@ function droppedBlocks(warnings: string[]): string[] {
   return [...names];
 }
 
+interface StoredVariable {
+  name?: unknown;
+  variableType?: unknown;
+  isCloud?: unknown;
+  isRealTime?: unknown;
+}
+
+const isStored = (variable: StoredVariable) => Boolean(variable.isCloud || variable.isRealTime);
+const pairKey = (variable: StoredVariable) =>
+  `${variable.variableType === 'list' ? 'list' : 'variable'}:${String(variable.name)}`;
+
+/**
+ * Pairs the work's shared and real-time variables with the ones the build made.
+ * Names may repeat, so same-named variables pair in declaration order, which the
+ * decompile and compile both keep.
+ */
+export function pairStoredVariables<E extends StoredVariable, T extends StoredVariable>(
+  entryVariables: readonly E[],
+  builtVariables: readonly T[],
+): Array<[E, T]> {
+  const waiting = new Map<string, T[]>();
+  for (const variable of builtVariables) {
+    if (!isStored(variable)) continue;
+    const key = pairKey(variable);
+    const queue = waiting.get(key);
+    if (queue) queue.push(variable);
+    else waiting.set(key, [variable]);
+  }
+  const pairs: Array<[E, T]> = [];
+  for (const variable of entryVariables) {
+    if (!isStored(variable)) continue;
+    const built = waiting.get(pairKey(variable))?.shift();
+    if (built) pairs.push([variable, built]);
+  }
+  return pairs;
+}
+
 export function toTessProject(work: EntryWork): TessBuild {
   const decompiled = decompileProject(work as never, [], {
     // Nowhere to write fragment files, and the sizes have to be in the source

@@ -1,24 +1,50 @@
-import type { VariableStore } from '../../../tessvm/src/runtime/engine.ts';
+import type { StoreChange, VariableStore } from '../../../tessvm/src/runtime/engine.ts';
 
-interface OutgoingAction {
-  tessId: string;
-  variableType: string;
-  actionData: any;
+interface Item {
+  data: any;
+  key: string;
 }
 
+/** A change sent and not yet answered. */
+interface Pending {
+  tessId: string;
+  type: StoreChange['type'];
+  /** The list item it made or rewrote, which takes the key the server gives it. */
+  item?: Item;
+  /** Takes the change back out of the copy here; true when it did. */
+  undo(): boolean;
+}
+
+/** How many applied list sequence numbers are kept to catch repeats. */
+const SEQ_MEMORY = 4096;
+
+/**
+ * Entry's real-time variables over its `/cv` socket.
+ *
+ * Each block's write goes out at once as one `action`, shaped as entry's
+ * `dmetList`/`dmetVariable` `getOperation` shapes it, and is kept here at once.
+ * The server's `seq` puts answers and other players' actions in its order.
+ */
 export class CloudClient implements VariableStore {
   private ws: WebSocket | null = null;
   private pingTimer: number = 0;
   private msgId: number = 0;
   private readonly projectId: string;
   private values = new Map<string, any>();
-  private onRemoteChange?: () => void;
+  private onRemoteChange?: (key?: string) => void;
+  private beforeRemoteChange?: (key: string) => void;
   private readonly csrfToken: string;
   private tessIdToEntryId: Map<string, string>;
   private entryIdToTessId: Map<string, string>;
   private variableMongoIds: Map<string, string>;
-  private pendingActions = new Map<number, OutgoingAction>();
-  private pendingOutbox: OutgoingAction[] = [];
+  private variableTypes = new Map<string, string>();
+  private pendingActions = new Map<number, Pending>();
+  /** Highest `seq` applied to each variable, so an older `set` never lands over a newer one. */
+  private lastSeq = new Map<string, number>();
+  /** List `seq`s already applied, so the same operation is never applied twice. */
+  private appliedSeqs = new Set<number>();
+  /** Operations up to this `seq` are already in the welcome snapshot. */
+  private welcomeSeq = 0;
   private isConnecting: boolean = false;
   private isConnected: boolean = false;
 
@@ -46,6 +72,9 @@ export class CloudClient implements VariableStore {
             this.variableMongoIds.set(tessId, String(v._id));
             this.entryIdToTessId.set(String(v._id), tessId);
           }
+          if (v.variableType) {
+            this.variableTypes.set(tessId, String(v.variableType));
+          }
           if (v.variableType === 'list') {
             const list = (Array.isArray(v.array) ? v.array : []).map((item: any) => ({
               data:
@@ -64,8 +93,14 @@ export class CloudClient implements VariableStore {
     }
   }
 
-  setChangeListener(listener: () => void) {
+  /** Called after the copy here changed from outside; `key` names the one variable, if only one. */
+  setChangeListener(listener: (key?: string) => void) {
     this.onRemoteChange = listener;
+  }
+
+  /** Called before an outside change lands on `key`, to hand over what the work has not sent yet. */
+  setBeforeChangeListener(listener: (key: string) => void) {
+    this.beforeRemoteChange = listener;
   }
 
   async connect(): Promise<void> {
@@ -211,7 +246,6 @@ export class CloudClient implements VariableStore {
         // Connected to namespace
         console.log('[Tess Cloud] Socket.IO namespace connected');
         this.isConnected = true;
-        this.flushPendingOutbox();
       } else if (subType === '2') {
         // Event packet: 42[id]["event", payload] or 42["event", payload]
         const bracketIdx = msg.indexOf('[');
@@ -222,19 +256,15 @@ export class CloudClient implements VariableStore {
             const eventPayload = arr[1];
 
             if (eventName === 'welcome' && eventPayload) {
-              console.log('[Tess Cloud] Welcome packet received:', eventPayload);
               this.handleWelcome(eventPayload);
               this.isConnected = true;
-              this.flushPendingOutbox();
               onReady?.();
               if (eventPayload.isOffline) {
                 this.dispose();
               }
             } else if (eventName === 'action' && eventPayload) {
-              console.log('[Tess Cloud] Action received:', eventPayload);
               this.handleAction(eventPayload);
             } else if (eventName === 'reset' && eventPayload) {
-              console.log('[Tess Cloud] Reset received:', eventPayload);
               this.handleWelcome({ variables: eventPayload });
             } else if (eventName === 'check') {
               this.sendRaw('42' + JSON.stringify(['imAlive', eventPayload]));
@@ -279,6 +309,11 @@ export class CloudClient implements VariableStore {
         vars.push(...Object.values(vObj.list));
       }
     }
+    if (typeof payload.seq === 'number') {
+      this.welcomeSeq = payload.seq;
+    }
+    this.lastSeq.clear();
+    this.appliedSeqs.clear();
     for (const v of vars) {
       const entryId = String(v.id);
       const entryMongoId = v._id ? String(v._id) : undefined;
@@ -291,9 +326,12 @@ export class CloudClient implements VariableStore {
         this.variableMongoIds.set(tessId, entryMongoId);
         this.entryIdToTessId.set(entryMongoId, tessId);
       }
+      if (v.variableType) {
+        this.variableTypes.set(tessId, String(v.variableType));
+      }
 
       if (v.variableType === 'list') {
-        let list: Array<{ data: any; key: string }> = [];
+        let list: Item[] = [];
         if (Array.isArray(v.array)) {
           list = v.array.map((item: any) => ({
             data:
@@ -342,79 +380,115 @@ export class CloudClient implements VariableStore {
       this.variableMongoIds.set(tessId, entryMongoId);
       this.entryIdToTessId.set(entryMongoId, tessId);
     }
+    const seq = typeof action.seq === 'number' ? action.seq : null;
+    if (seq !== null && seq <= this.welcomeSeq) return;
 
     if (action.variableType === 'variable' || action.variableType === 'slide') {
-      if (action.type === 'set') {
-        const val = action.value !== undefined ? action.value : action.data;
-        this.values.set(tessId, val);
-        this.onRemoteChange?.();
+      if (action.type !== 'set') return;
+      if (seq !== null) {
+        const last = this.lastSeq.get(tessId);
+        if (last !== undefined && seq <= last) return;
+        this.lastSeq.set(tessId, seq);
       }
-    } else if (action.variableType === 'list') {
-      let arr = this.values.get(tessId) as Array<{ data: any; key: string }> | undefined;
-      if (!Array.isArray(arr)) {
-        arr = [];
-        this.values.set(tessId, arr);
-      }
-
-      if (action.type === 'insert') {
-        const idx = typeof action.index === 'number' ? action.index : arr.length;
-        arr.splice(idx, 0, {
-          data: action.data,
-          key: action.key ? String(action.key) : this.generateKey(),
-        });
-        this.onRemoteChange?.();
-      } else if (action.type === 'append') {
-        arr.push({
-          data: action.data,
-          key: action.key ? String(action.key) : this.generateKey(),
-        });
-        this.onRemoteChange?.();
-      } else if (action.type === 'delete') {
-        let targetIdx = action.index;
-        if (action.key) {
-          const idxByKey = arr.findIndex((item) => item.key === action.key);
-          if (idxByKey !== -1) targetIdx = idxByKey;
-        }
-        if (typeof targetIdx === 'number' && targetIdx >= 0 && targetIdx < arr.length) {
-          arr.splice(targetIdx, 1);
-          this.onRemoteChange?.();
-        }
-      } else if (action.type === 'replace') {
-        let targetIdx = action.index;
-        if (action.key) {
-          const idxByKey = arr.findIndex((item) => item.key === action.key);
-          if (idxByKey !== -1) targetIdx = idxByKey;
-        }
-        if (typeof targetIdx === 'number' && targetIdx >= 0 && targetIdx < arr.length) {
-          arr[targetIdx].data = action.data;
-          if (action.newKey) {
-            arr[targetIdx].key = String(action.newKey);
-          }
-          this.onRemoteChange?.();
-        }
-      }
+      this.beforeRemoteChange?.(tessId);
+      this.values.set(tessId, action.value !== undefined ? action.value : action.data);
+      this.onRemoteChange?.(tessId);
+      return;
+    }
+    if (action.variableType !== 'list') return;
+    if (seq !== null) {
+      if (this.appliedSeqs.has(seq)) return;
+      this.rememberSeq(seq);
+    }
+    this.beforeRemoteChange?.(tessId);
+    if (this.applyListAction(this.listOf(tessId), action)) {
+      this.onRemoteChange?.(tessId);
     }
   }
 
-  private handleAck(ackId: number, isUpdate: boolean, confirmedOp: any) {
+  /** `dmetList.exec`: an item named by key is only ever found by its key. */
+  private applyListAction(arr: Item[], action: any): boolean {
+    const keyed = action.key !== undefined && action.key !== null && action.key !== '';
+    const find = () =>
+      keyed
+        ? arr.findIndex((item) => item.key === String(action.key))
+        : typeof action.index === 'number' && action.index >= 0 && action.index < arr.length
+          ? action.index
+          : -1;
+    switch (action.type) {
+      case 'append':
+        if (keyed && arr.some((item) => item.key === String(action.key))) return false;
+        arr.push({ data: action.data, key: keyed ? String(action.key) : this.generateKey() });
+        return true;
+      case 'insert': {
+        if (keyed && arr.some((item) => item.key === String(action.key))) return false;
+        let at = typeof action.index === 'number' ? action.index : arr.length;
+        if (action.anchor === '') {
+          at = arr.length;
+        } else if (action.anchor) {
+          const anchored = arr.findIndex((item) => item.key === String(action.anchor));
+          if (anchored !== -1) at = anchored;
+        }
+        at = Math.max(0, Math.min(at, arr.length));
+        arr.splice(at, 0, { data: action.data, key: keyed ? String(action.key) : this.generateKey() });
+        return true;
+      }
+      case 'delete': {
+        const at = find();
+        if (at === -1) return false;
+        arr.splice(at, 1);
+        return true;
+      }
+      case 'replace': {
+        const at = find();
+        if (at === -1) return false;
+        arr[at]!.data = action.data;
+        if (action.newKey) arr[at]!.key = String(action.newKey);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private handleAck(ackId: number, ok: boolean, confirmed: any) {
     const pending = this.pendingActions.get(ackId);
     if (!pending) return;
     this.pendingActions.delete(ackId);
+    const { tessId } = pending;
 
-    if (isUpdate && confirmedOp && confirmedOp.variableType === 'list') {
-      const arr = this.values.get(pending.tessId);
-      if (Array.isArray(arr) && confirmedOp.key) {
-        if (typeof confirmedOp.index === 'number' && arr[confirmedOp.index]) {
-          arr[confirmedOp.index].key = String(confirmedOp.key);
-        } else {
-          const found = arr.find(
-            (item) => item.key === pending.actionData.key || item.data === confirmedOp.data,
-          );
-          if (found) {
-            found.key = String(confirmedOp.key);
-          }
-        }
+    if (!ok) {
+      console.warn('[Tess Cloud] Action refused:', pending.type);
+      if (pending.undo()) this.onRemoteChange?.(tessId);
+      return;
+    }
+    if (!confirmed || typeof confirmed !== 'object') return;
+    const seq = typeof confirmed.seq === 'number' ? confirmed.seq : null;
+
+    if (pending.type === 'set') {
+      if (seq === null) return;
+      const last = this.lastSeq.get(tessId);
+      if (last !== undefined && seq <= last) return;
+      this.lastSeq.set(tessId, seq);
+      const value = confirmed.value !== undefined ? confirmed.value : confirmed.data;
+      if (value !== undefined && this.values.get(tessId) !== value) {
+        this.values.set(tessId, value);
+        this.onRemoteChange?.(tessId);
       }
+      return;
+    }
+    if (seq !== null) {
+      if (this.appliedSeqs.has(seq)) {
+        // The broadcast of this same operation came first and is already in.
+        if ((pending.type === 'insert' || pending.type === 'append') && pending.undo()) {
+          this.onRemoteChange?.(tessId);
+        }
+        return;
+      }
+      this.rememberSeq(seq);
+    }
+    const key = pending.type === 'replace' ? (confirmed.newKey ?? confirmed.key) : confirmed.key;
+    if (pending.item && key) {
+      pending.item.key = String(key);
     }
   }
 
@@ -422,140 +496,160 @@ export class CloudClient implements VariableStore {
     return this.values.get(key);
   }
 
-  write(key: string, value: string | number | Array<{ data: string | number }>): void {
-    const isList = Array.isArray(value);
+  /** One block's write: kept here and sent as entry sends it. */
+  change(key: string, change: StoreChange): void {
+    if (!this.tessIdToEntryId.has(key)) return;
 
-    if (!isList) {
-      if (this.values.get(key) !== value) {
-        this.values.set(key, value);
-        this.sendAction(key, 'variable', { type: 'set', value, data: value });
-      }
+    if (change.type === 'set') {
+      const before = this.values.get(key);
+      this.values.set(key, change.value);
+      const type = this.variableTypes.get(key) === 'slide' ? 'slide' : 'variable';
+      this.send(key, { variableType: type, type: 'set', value: change.value }, {
+        tessId: key,
+        type: 'set',
+        undo: () => {
+          if (this.values.get(key) !== change.value) return false;
+          this.values.set(key, before);
+          return true;
+        },
+      });
       return;
     }
 
-    let oldArr = this.values.get(key) as Array<{ data: any; key: string }> | undefined;
-    if (!oldArr) {
-      oldArr = [];
-      this.values.set(key, oldArr);
+    const arr = this.listOf(key);
+    const remove = (item: Item) => () => {
+      const at = arr.indexOf(item);
+      if (at === -1) return false;
+      arr.splice(at, 1);
+      return true;
+    };
+    switch (change.type) {
+      case 'append': {
+        const item = { data: change.data, key: this.generateKey() };
+        arr.push(item);
+        this.send(key, { variableType: 'list', type: 'append', data: change.data }, {
+          tessId: key, type: 'append', item, undo: remove(item),
+        });
+        return;
+      }
+      case 'insert': {
+        const at = Math.max(0, Math.min(change.index, arr.length));
+        const beforeKey = arr[at]?.key;
+        const item = { data: change.data, key: this.generateKey() };
+        arr.splice(at, 0, item);
+        this.send(
+          key,
+          { variableType: 'list', type: 'insert', index: at, data: change.data, beforeKey },
+          { tessId: key, type: 'insert', item, undo: remove(item) },
+        );
+        return;
+      }
+      case 'delete': {
+        const item = arr[change.index];
+        if (!item) return;
+        arr.splice(change.index, 1);
+        this.send(key, { variableType: 'list', key: item.key, type: 'delete', index: change.index }, {
+          tessId: key,
+          type: 'delete',
+          undo: () => {
+            if (arr.includes(item)) return false;
+            arr.splice(Math.min(change.index, arr.length), 0, item);
+            return true;
+          },
+        });
+        return;
+      }
+      case 'replace': {
+        const item = arr[change.index];
+        if (!item) return;
+        const before = item.data;
+        item.data = change.data;
+        this.send(key, { variableType: 'list', key: item.key, type: 'replace', data: change.data }, {
+          tessId: key,
+          type: 'replace',
+          item,
+          undo: () => {
+            if (!arr.includes(item) || item.data !== change.data) return false;
+            item.data = before;
+            return true;
+          },
+        });
+        return;
+      }
     }
-    const newArr = value as Array<{ data: string | number }>;
-    const diffs: any[] = [];
+  }
+
+  /** What moved without a block saying so, as the changes that would make it. */
+  write(key: string, value: string | number | Array<{ data: string | number }>): void {
+    if (!Array.isArray(value)) {
+      if (this.values.get(key) !== value) {
+        this.change(key, { type: 'set', value });
+      }
+      return;
+    }
+    const oldData = this.listOf(key).map((item) => item.data);
+    const newData = value.map((item) => item.data);
+    const same = (a: unknown, b: unknown) => a === b || String(a) === String(b);
 
     let prefix = 0;
-    while (
-      prefix < oldArr.length &&
-      prefix < newArr.length &&
-      (oldArr[prefix]!.data === newArr[prefix]!.data ||
-        String(oldArr[prefix]!.data) === String(newArr[prefix]!.data))
-    ) {
+    while (prefix < oldData.length && prefix < newData.length && same(oldData[prefix], newData[prefix])) {
       prefix++;
     }
-
     let suffix = 0;
     while (
-      suffix < oldArr.length - prefix &&
-      suffix < newArr.length - prefix &&
-      (oldArr[oldArr.length - 1 - suffix]!.data === newArr[newArr.length - 1 - suffix]!.data ||
-        String(oldArr[oldArr.length - 1 - suffix]!.data) ===
-          String(newArr[newArr.length - 1 - suffix]!.data))
+      suffix < oldData.length - prefix &&
+      suffix < newData.length - prefix &&
+      same(oldData[oldData.length - 1 - suffix], newData[newData.length - 1 - suffix])
     ) {
       suffix++;
     }
-
-    const deleteCount = oldArr.length - prefix - suffix;
-    const insertCount = newArr.length - prefix - suffix;
+    const deleteCount = oldData.length - prefix - suffix;
+    const insertCount = newData.length - prefix - suffix;
     const replaceCount = Math.min(deleteCount, insertCount);
 
     for (let i = 0; i < replaceCount; i++) {
-      const currentKey = oldArr[prefix + i]!.key;
-      const newKey = this.generateKey();
-      diffs.push({
-        type: 'replace',
-        index: prefix + i,
-        key: currentKey,
-        data: newArr[prefix + i]!.data,
-        newKey,
-      });
-      oldArr[prefix + i]!.data = newArr[prefix + i]!.data;
-      oldArr[prefix + i]!.key = newKey;
+      this.change(key, { type: 'replace', index: prefix + i, data: newData[prefix + i]! });
     }
-
-    const remainingDelete = deleteCount - replaceCount;
-    for (let i = 0; i < remainingDelete; i++) {
-      const deletedKey = oldArr[prefix + replaceCount]!.key;
-      diffs.push({
-        type: 'delete',
-        index: prefix + replaceCount,
-        key: deletedKey,
-      });
-      oldArr.splice(prefix + replaceCount, 1);
+    for (let i = replaceCount; i < deleteCount; i++) {
+      this.change(key, { type: 'delete', index: prefix + replaceCount });
     }
-
-    const remainingInsert = insertCount - replaceCount;
-    for (let i = 0; i < remainingInsert; i++) {
-      const tempKey = this.generateKey();
-      diffs.push({
-        type: 'insert',
-        index: prefix + replaceCount + i,
-        data: newArr[prefix + replaceCount + i]!.data,
-      });
-      oldArr.splice(prefix + replaceCount + i, 0, {
-        data: newArr[prefix + replaceCount + i]!.data,
-        key: tempKey,
-      });
-    }
-
-    for (const diff of diffs) {
-      this.sendAction(key, 'list', diff);
+    for (let i = replaceCount; i < insertCount; i++) {
+      this.change(key, { type: 'insert', index: prefix + i, data: newData[prefix + i]! });
     }
   }
 
-  private sendAction(tessId: string, variableType: string, actionData: any) {
+  private listOf(tessId: string): Item[] {
+    let arr = this.values.get(tessId) as Item[] | undefined;
+    if (!Array.isArray(arr)) {
+      arr = [];
+      this.values.set(tessId, arr);
+    }
+    return arr;
+  }
+
+  private rememberSeq(seq: number) {
+    this.appliedSeqs.add(seq);
+    if (this.appliedSeqs.size > SEQ_MEMORY) {
+      const oldest = this.appliedSeqs.values().next().value;
+      if (oldest !== undefined) this.appliedSeqs.delete(oldest);
+    }
+  }
+
+  /** Sends one operation; offline (as entry does) it stays only in the copy here. */
+  private send(tessId: string, operation: Record<string, unknown>, pending: Pending) {
     const entryId = this.tessIdToEntryId.get(tessId);
-    if (!entryId) return;
-
-    const actionItem: OutgoingAction = { tessId, variableType, actionData };
-
-    if (this.ws?.readyState === WebSocket.OPEN && this.isConnected) {
-      this.dispatchAction(actionItem);
-    } else {
-      this.pendingOutbox.push(actionItem);
-    }
-  }
-
-  private dispatchAction(item: OutgoingAction) {
-    const entryId = this.tessIdToEntryId.get(item.tessId);
-    if (!entryId) return;
-
+    if (!entryId || this.ws?.readyState !== WebSocket.OPEN || !this.isConnected) return;
+    const _id = this.variableMongoIds.get(tessId);
+    const { variableType, ...rest } = operation;
+    const payload = { ...(_id ? { _id } : {}), id: entryId, variableType, ...rest };
     const currentId = this.msgId++;
-    this.pendingActions.set(currentId, item);
-
-    const _id = this.variableMongoIds.get(item.tessId);
-    const actionPayload = {
-      ...(_id ? { _id } : {}),
-      id: entryId,
-      variableType: item.variableType,
-      ...item.actionData,
-    };
-
-    console.log('[Tess Cloud] Sending action:', actionPayload);
-    const payload = '42' + currentId + JSON.stringify(['action', actionPayload]);
-    this.sendRaw(payload);
+    this.pendingActions.set(currentId, pending);
+    this.sendRaw('42' + currentId + JSON.stringify(['action', payload]));
   }
 
   private sendRaw(data: string) {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(data);
-    }
-  }
-
-  private flushPendingOutbox() {
-    if (this.ws?.readyState !== WebSocket.OPEN) return;
-    while (this.pendingOutbox.length > 0) {
-      const item = this.pendingOutbox.shift();
-      if (item) {
-        this.dispatchAction(item);
-      }
     }
   }
 
@@ -588,6 +682,5 @@ export class CloudClient implements VariableStore {
     this.isConnected = false;
     this.isConnecting = false;
     this.pendingActions.clear();
-    this.pendingOutbox = [];
   }
 }

@@ -29,6 +29,7 @@ import {
   type RendererLike,
   type Scene,
   type Sound,
+  type StoreChange,
 } from './model.ts';
 import { Table } from './table.ts';
 import { LIST_OPS, ThreadStop, createOps, packedListOps, type ListOps, type Ops } from './ops.ts';
@@ -217,7 +218,11 @@ export interface VariableStore {
   /** Value of one variable, or undefined when nothing is stored for it. */
   read(key: string): string | number | Array<{ data: string | number }> | undefined;
   write(key: string, value: string | number | Array<{ data: string | number }>): void;
+  /** Takes each block's write as it happens, for a store that sends them on (real-time). */
+  change?(key: string, change: StoreChange): void;
 }
+
+export type { StoreChange };
 
 export interface VmError {
   message: string;
@@ -405,6 +410,12 @@ export class Vm implements Project {
     });
     this.variableById = new Map(this.variables.map((variable, index) => [variable.id, index]));
     this.storedVars = this.variables.filter((variable) => variable.isStored);
+    const store = this.store;
+    for (const variable of this.storedVars) {
+      variable.onStoreChange = store?.change
+        ? (change) => store.change!(variable.id, change)
+        : null;
+    }
     this.readStore();
 
     this.targets = [];
@@ -817,24 +828,38 @@ export class Vm implements Project {
   // -------------------------------------------------------------------------
   //  Shared and real-time variables
   // -------------------------------------------------------------------------
-  /** Puts back what the store holds, over the values the work was saved with. */
-  readStore(): void {
-    this.written.clear();
+  /**
+   * Puts back what the store holds, over the values the work was saved with.
+   * With `key`, only that variable.
+   */
+  readStore(key?: string): void {
+    if (key === undefined) {
+      this.written.clear();
+    } else {
+      this.written.delete(key);
+    }
     if (!this.store) {
       return;
     }
     for (const variable of this.storedVars) {
+      if (key !== undefined && variable.id !== key) {
+        continue;
+      }
       const saved = this.store.read(variable.id);
       if (saved === undefined) {
         continue;
       }
+      // `written` takes the shape `flushStore` compares, without the store's own keys.
       if (variable.isList && Array.isArray(saved)) {
-        variable.array = saved.map((item) => ({ data: item.data }));
+        const items = saved.map((item) => ({ data: item.data }));
+        variable.array = items;
         variable.touch();
+        this.written.set(variable.id, JSON.stringify(items));
       } else if (!variable.isList && !Array.isArray(saved)) {
         variable.value = saved;
+        variable.touch();
+        this.written.set(variable.id, JSON.stringify(saved));
       }
-      this.written.set(variable.id, JSON.stringify(saved));
     }
   }
 
@@ -842,12 +867,16 @@ export class Vm implements Project {
    * Hands the store every shared or real-time variable that moved since the
    * last write. Called on a beat while the work runs and once more when it
    * stops, so the value that outlives the run is the one the work left.
+   * With `key`, only that variable.
    */
-  flushStore(): void {
+  flushStore(key?: string): void {
     if (!this.store) {
       return;
     }
     for (const variable of this.storedVars) {
+      if (key !== undefined && variable.id !== key) {
+        continue;
+      }
       const value = variable.isList
         ? variable.array.map((item) => ({ data: item.data }))
         : variable.value;

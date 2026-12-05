@@ -256,10 +256,12 @@ test('실행 버튼은 저장소를 다시 기다리지 않고 즉시 시작하�
     fetchWork: async () => ({ id: sample.id, name: '작품', variables: [] }),
     thumbUrl: () => null,
     toTessProject: () => ({ project: { variables: [] }, dropped: [] }),
+    pairStoredVariables: () => [],
     signedInUser: () => null,
     bridgeSaveStore: () => ({}),
     CloudClient: class {
       setChangeListener() {}
+      setBeforeChangeListener() {}
       async connect() {}
       dispose() {}
     },
