@@ -1,11 +1,6 @@
 /**
- * @fileoverview 엔트리 블록 트리를 자바스크립트 소스로 옮기는 JIT 컴파일러입니다.
- *
- * 블록 하나하나를 해석하는 대신, 작품을 한 번 읽어 제너레이터 함수의 소스를 만들고
- * `new Function` 으로 한 번만 컴파일합니다. 프레임을 넘겨야 하는 자리(반복 한 바퀴,
- * 기다리기, 시간이 걸리는 이동)는 `yield` 가 되고, 나머지는 전부 평범한 자바스크립트
- * 문장이 됩니다. 리터럴은 컴파일 시점에 접어 두고, 변수·오브젝트·함수는 배열 인덱스로
- * 미리 풀어 둡니다.
+ * @fileoverview JIT from Entry block trees to generator JavaScript, compiled once with `new Function`.
+ * Frame boundaries become `yield`; literals fold at compile time; names resolve to array indices.
  */
 import { SAVE_FUNCTIONS, functionLabel, saveFunctionKind } from '../runtime/save.ts';
 
@@ -90,9 +85,7 @@ const DIRECT_SPIN_LIMIT = 1_000_000_000;
  * Entry nests its function calls on the javascript stack, so a work that
  * recurses without end ends in a stack overflow there as well. Entry catches
  * that inside the function call: the chain unwinds, every call counts as done,
- * and the caller carries straight on with the next block. Works built by the
- * merge tool rely on it — `__entryMergy_throwCallStackError` calls itself for
- * no other reason.
+ * and the caller carries straight on with the next block.
  *
  * A thrown stack overflow cannot be answered the same way here: the generators
  * it passes through are finished by the throw, so the thread has nothing left
@@ -568,14 +561,13 @@ export class Codegen {
       case 'reset_scale_size':
         return line('e.resetSize();');
 
-      // ----- 10여 년 전 이름 -----
-      // 엔트리가 옛 작품을 위해 아직 들고 있는 블록들. 이름만 다르고 하는 일은
-      // 지금 블록과 같거나, 몇 가지는 값의 방향만 다릅니다.
+      // ----- legacy names -----
+      // Blocks Entry keeps for old works; same behaviour as current blocks, a few with the value direction flipped.
       case 'set_scale_percent':
         return line(`O.setScalePercent(e, ${this.num(p[0])});`);
       case 'change_scale_percent':
         return line(`O.changeScalePercent(e, ${this.num(p[0])});`);
-      // `set_effect` 의 `opacity` 는 불투명도라 투명도와 방향이 반대입니다.
+      // `set_effect` `opacity` is opacity, the reverse of transparency.
       case 'set_effect':
       case 'set_entity_effect':
         return line(
@@ -803,6 +795,14 @@ export class Codegen {
         return line(
           `O.setVoice(e, ${this.field(p[0])}, ${this.field(p[1])}, ${this.field(p[2])});`,
         );
+
+      // ----- speech recognition -----
+      case 'speech_to_text_convert':
+        return line(`yield* O.listen(${this.field(p[0])}, null);`);
+      case 'timed_speech_to_text_convert':
+        return line(`yield* O.listen(${this.field(p[1])}, ${this.num(p[0])});`);
+      case 'set_visible_speech_to_text':
+        return line(`O.showStt(${this.field(p[0])} === 'SHOW');`);
 
       // ----- timer -----
       case 'choose_project_timer_action':
@@ -1033,8 +1033,8 @@ export class Codegen {
       case 'get_pictures':
       case 'get_sounds':
         return { code: literal(text(p[0])), kind: 'str', constant: text(p[0]) };
-      // 표의 열 고르기. 엔트리는 이름을 보여 주고 1부터 세는 열 번호를 담아 둔다
-      // (`get_table_fields.func` 는 그 번호를 글자로 돌려준다).
+      // Table column choice: Entry shows the name and stores the 1-based column number
+      // (`get_table_fields.func` returns that number as text).
       case 'get_table_fields':
         return { code: literal(text(p[0])), kind: 'str', constant: text(p[0]) };
       // The colour picker block: `color` fills a brush slot, `text_color` a text
@@ -1058,7 +1058,7 @@ export class Codegen {
         return { code: `O.mouseCoordinate(${this.field(p[1])})`, kind: 'num' };
       case 'coordinate_object':
         return { code: `O.objectProperty(e, ${this.field(p[1])}, ${this.field(p[3])})`, kind: 'any' };
-      // ----- 10여 년 전 이름 -----
+      // ----- legacy names -----
       case 'get_x_coordinate':
         return { code: 'e.getX()', kind: 'num' };
       case 'get_y_coordinate':
@@ -1076,7 +1076,7 @@ export class Codegen {
         return { code: `C.mulNum(${this.num(p[0])}, ${this.num(p[2])})`, kind: 'num' };
       case 'calc_divide':
         return { code: `C.divNum(${this.num(p[0])}, ${this.num(p[2])})`, kind: 'num' };
-      // 리스트 자리의 `첫번째`·`마지막`·`무작위`. 그 글자 그대로 번호 자리에서 풀립니다.
+      // List-index `첫번째`, `마지막`, `무작위`, resolved from the text in the index slot.
       case 'options_for_list':
         return { code: this.field(p[0]), kind: 'str' };
       case 'distance_something':
@@ -1126,7 +1126,7 @@ export class Codegen {
       case 'get_block_count':
         return { code: '0', kind: 'num', constant: 0 };
 
-      // ----- 번역 -----
+      // ----- translate -----
       // Both answer from entry's own service, so the script waits on them the
       // way it waits on a function call.
       case 'get_translated_string':
@@ -1136,6 +1136,14 @@ export class Codegen {
         };
       case 'check_language':
         return { code: `(yield* O.detectLanguage(${this.str(p[0])}))`, kind: 'str' };
+
+      // ----- speech recognition -----
+      case 'speech_to_text_get_value':
+        return { code: 'O.sttValue()', kind: 'str' };
+      case 'get_microphone_volume':
+        return { code: '(yield* O.microphoneVolume())', kind: 'num' };
+      case 'check_microphone':
+        return { code: '(yield* O.hasMicrophone())', kind: 'bool' };
 
       // ----- judgement -----
       case 'is_clicked':

@@ -1,22 +1,12 @@
 /**
- * @fileoverview 붓 채우기 경로를 nonzero 감김 규칙대로 사다리꼴로 자릅니다.
- *
- * 엔트리의 채우기는 createjs 를 거쳐 캔버스의 `ctx.fill()` 로 칠해지므로 **nonzero
- * 감김 규칙**을 따릅니다 — 어떤 자리가 안인지 바깥인지는 외곽선이 그 자리를 몇 번
- * 감았는지로 정해집니다. 가로 왕복과 세로 왕복을 한 경로에 이어 붙이면 겹친 칸의
- * 감김 수가 0 이 되어 체커보드가 나오는데(`examples/ent/3dcheese.ent` 의 바닥판),
- * PIXI 는 폴리곤을 단순 외곽선으로 보고 earcut 으로 삼각분할하므로(`buildPolygon`)
- * 그 경로를 계단 모양으로 뭉갭니다.
- *
- * 그래서 채우기 경로는 여기서 먼저 훑어(scanline) 감김 수가 0 이 아닌 구간만 사다리꼴로
- * 내보냅니다. 스스로 가로지르지 않는 경로는 두 방식의 결과가 같으므로, 이 길을 지나도
- * 모양이 달라지지 않습니다.
+ * @fileoverview Splits brush fill paths into trapezoids by the nonzero winding rule,
+ * which PIXI's earcut triangulation does not follow for self-crossing paths.
  */
 
-/** 훑기를 포기하는 점 개수. 이보다 긴 경로는 원래대로 PIXI 에 넘깁니다. */
+/** Point count above which scanning is skipped and the path goes to PIXI as is. */
 const MAX_POINTS = 8192;
 
-/** 같은 자리로 볼 거리. 좌표는 무대 픽셀이라 이 정도면 한 픽셀 한참 아래입니다. */
+/** Distance treated as the same point; far below one stage pixel. */
 const EPSILON = 1e-9;
 
 interface Edge {
@@ -24,14 +14,11 @@ interface Edge {
   y0: number;
   x1: number;
   y1: number;
-  /** 아래로 내려가면 +1, 올라가면 -1 — 감김 수를 세는 방향입니다. */
+  /** +1 going down, -1 going up: the winding direction. */
   dir: number;
 }
 
-/**
- * 닫힌 경로의 변. 수평인 변은 어떤 훑는 선과도 만나지 않으므로 빼 둡니다(끝점의 y 는
- * 띠의 경계로 따로 챙깁니다).
- */
+/** Edges of the closed path, minus horizontal ones, which meet no scanline (their y bounds bands). */
 function edgesOf(points: number[]): Edge[] {
   const edges: Edge[] = [];
   const count = points.length / 2;
@@ -47,19 +34,19 @@ function edgesOf(points: number[]): Edge[] {
   return edges;
 }
 
-/** 변이 y 를 지나는 자리의 x. 부르는 쪽이 y 가 변 안에 있음을 보장합니다. */
+/** x where the edge crosses y; the caller guarantees y is within the edge. */
 function xAt(edge: Edge, y: number): number {
   return edge.x0 + ((edge.x1 - edge.x0) * (y - edge.y0)) / (edge.y1 - edge.y0);
 }
 
-/** 변이 이 띠를 가로지르는가 — 띠 안에서 끊기는 변은 없습니다(경계가 꼭짓점이므로). */
+/** Whether the edge spans this band; bands end at vertices, so none breaks inside. */
 function spans(edge: Edge, top: number, bottom: number): boolean {
   return Math.min(edge.y0, edge.y1) <= top && Math.max(edge.y0, edge.y1) >= bottom;
 }
 
 /**
- * 띠의 위아래에서 변의 좌우 차례가 같은가. 곧은 선분끼리는 많아야 한 번 만나므로,
- * 차례가 그대로면 이 띠 안에서 만나는 변이 없습니다 — 짝 맞춰 보는 일을 건너뜁니다.
+ * Whether edges keep their left-right order across the band; straight segments meet at most once,
+ * so an unchanged order means no crossing and pairing is skipped.
  */
 function keepsOrder(edges: Edge[], top: number, bottom: number): boolean {
   const byTop = edges.map((edge, at) => at).sort((a, b) => xAt(edges[a]!, top) - xAt(edges[b]!, top));
@@ -69,7 +56,7 @@ function keepsOrder(edges: Edge[], top: number, bottom: number): boolean {
   return byTop.every((at, index) => at === byBottom[index]);
 }
 
-/** 두 변이 띠 안에서 실제로 만나는 y 들. 끝점만 스치는 경우는 세지 않습니다. */
+/** y values where two edges actually cross inside the band, excluding touching endpoints. */
 function crossingsIn(edges: Edge[], top: number, bottom: number): number[] {
   if (keepsOrder(edges, top, bottom)) return [];
   const found: number[] = [];
@@ -96,7 +83,7 @@ function crossingsIn(edges: Edge[], top: number, bottom: number): number[] {
   return found.sort((a, b) => a - b);
 }
 
-/** 한 띠에서 감김 수가 0 이 아닌 구간을 좌우 변 쌍으로 돌려줍니다. */
+/** Spans of nonzero winding in one band, as left/right edge pairs. */
 function insideSpans(edges: Edge[], y: number): { left: Edge; right: Edge }[] {
   const hits = edges.map((edge) => ({ x: xAt(edge, y), edge }));
   hits.sort((a, b) => a.x - b.x);
@@ -111,10 +98,10 @@ function insideSpans(edges: Edge[], y: number): { left: Edge; right: Edge }[] {
 }
 
 /**
- * 경로를 nonzero 로 칠한 것과 같은 모양의 사다리꼴 목록. 자를 수 없거나 칠할 것이
- * 없으면 `null` 을 돌려줍니다 — 그때는 부르는 쪽이 경로를 그대로 넘깁니다.
+ * Trapezoids equal to filling the path by nonzero, or `null` when it cannot be split or is empty
+ * (the caller then passes the path as is).
  *
- * @param points `[x, y, x, y, …]` 로 이어진 닫힌 경로
+ * @param points closed path as `[x, y, x, y, …]`
  * @example
  * nonzeroParts([0, 0, 10, 0, 10, 10, 0, 10]); // [[0,0, 10,0, 10,10, 0,10]]
  */
@@ -123,7 +110,7 @@ export function nonzeroParts(points: number[]): number[][] | null {
   const edges = edgesOf(points);
   if (edges.length < 2) return null;
 
-  // 띠의 경계는 모든 꼭짓점의 y — 그 사이에서는 변이 끊기지 않습니다.
+  // Band bounds are every vertex y; edges do not break between them.
   const rows: number[] = [];
   for (let at = 1; at < points.length; at += 2) rows.push(points[at]!);
   rows.sort((a, b) => a - b);
@@ -136,8 +123,8 @@ export function nonzeroParts(points: number[]): number[][] | null {
     const crossing = edges.filter((edge) => spans(edge, top, bottom));
     if (crossing.length === 0) continue;
 
-    // 띠 안에서 변끼리 만나면 좌우 차례가 그 자리에서 바뀌므로, 만나는 높이마다 띠를
-    // 한 번 더 자릅니다. 그러고 나면 한 구간이 사다리꼴 하나로 떨어집니다.
+    // Crossings swap left-right order, so bands are split again at each crossing height;
+    // each span is then a single trapezoid.
     const cuts = [top, ...crossingsIn(crossing, top, bottom), bottom];
     for (let cut = 0; cut < cuts.length - 1; cut += 1) {
       const from = cuts[cut]!;
@@ -157,13 +144,11 @@ export function nonzeroParts(points: number[]): number[][] | null {
 }
 
 /**
- * 이 채우기 경로를 PIXI 에 넘기기 전에 잘라야 하는가. 엔트리에서 부스트 모드는 **WebGL
- * 렌더러를 고르는 스위치**이고(`Entry.setBasicPaint` 의 `GEHelper.isWebGL`), 그 쪽은
- * 채우기를 PIXI 로 칠하므로 자기교차 경로를 여기와 같은 자리에서 같게 뭉갭니다. 그래서
- * 부스트 모드에서는 자르지 않고 그대로 넘깁니다.
+ * Whether to split this fill path before PIXI. Boost mode selects Entry's WebGL renderer
+ * (`GEHelper.isWebGL`), which fills with PIXI too, so boost passes paths unsplit.
  *
  * @example
- * fillParts([0, 0, 20, 20, 20, 0, 0, 20], true); // null — 부스트 모드는 PIXI 그대로
+ * fillParts([0, 0, 20, 20, 20, 0, 0, 20], true); // null: boost keeps PIXI's fill
  */
 export function fillParts(points: number[], boost: boolean): number[][] | null {
   return boost ? null : nonzeroParts(points);

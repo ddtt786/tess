@@ -1,15 +1,6 @@
 /**
- * @fileoverview 작품 하나를 혼자 도는 한 덩어리로 내보냅니다.
- *
- * 두 가지 모양이 있습니다.
- *
- * - **zip** — 실행 서버가 내주던 것을 그대로 파일로 펼쳐 담습니다. 풀어서 아무 정적
- *   서버에나 올리면 돕니다.
- * - **단일 html** — 모듈·작품·모양·소리·커널을 전부 글 안에 넣고, 페이지가 열릴 때
- *   `Blob` 으로 되살려 붙입니다. 파일 하나로 끝나므로 주고받기 좋습니다.
- *
- * 두 모양 모두 실행기는 같은 `src/web/boot.ts` 이고, 서버가 하던 일(모듈 내주기·작품
- * 내주기·커널 내주기)을 링크만 바꿔 대신합니다. 디버그 패널은 개발 도구이므로 빠집니다.
+ * @fileoverview Exports a work as a standalone zip (served files as is) or a single html
+ * (everything inlined and restored as `Blob`s). Both run `src/web/boot.ts`; the debug panel is left out.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -223,7 +214,7 @@ try {
   });
   // The page has no controls of its own; this is where a console reaches the run.
   window.tessvm = handle;
-  // 엔트리처럼, 시작 단추를 누르기 전에는 돌지 않습니다.
+  // As in Entry, nothing runs until the start button is pressed.
   document.getElementById('tessvm-start').onclick = () => handle.start();
   setInterval(() => { cover.hidden = handle.vm.state !== 'stop'; }, 100);
   cover.hidden = config.autoStart;
@@ -441,8 +432,8 @@ const FILES = ${literal(files)};
 const PROJECT = ${literal(JSON.stringify(options.project))};
 const RUNNER = ${literal(runner)};
 
-// 담아 둔 파일을 주소 대신 fetch 가 바로 내줍니다. 마지막 조각으로 찾으므로,
-// 브라우저가 상대 주소를 절대 주소로 바꾼 뒤에도 같은 파일에 닿습니다.
+// fetch serves bundled files directly instead of URLs. Lookup uses the last path segment, so
+// the same file is found after the browser resolves relative URLs to absolute ones.
 const bytesOf = (base64) => {
   const raw = atob(base64);
   const out = new Uint8Array(raw.length);

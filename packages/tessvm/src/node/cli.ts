@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 /**
- * @fileoverview tessvm 명령줄 도구입니다.
- *
- * `run` 은 작품을 컴파일해 브라우저로 띄우고, `bench` 는 화면 없이 돌려 초당 프레임을
- * 재며, `emit` 은 JIT 가 만든 자바스크립트를 그대로 보여 줍니다.
+ * @fileoverview tessvm command line: `run` serves a work in the browser, `bench` measures
+ * headless fps, `emit` prints the generated JavaScript.
  */
 import fs from 'node:fs';
 import path from 'node:path';

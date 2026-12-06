@@ -1,9 +1,6 @@
 /**
- * @fileoverview 작품 하나를 위한 커널을 미리 만들어 둡니다 (노드 쪽).
- *
- * 브라우저에는 MoonBit 툴체인이 없으므로, 작품을 열어 줄 쪽에서 같은 계획을 한 번
- * 세워 wasm 으로 빌드해 둡니다. 페이지는 자기가 세운 계획의 지문이 서버가 준 것과
- * 같을 때만 그 모듈을 씁니다.
+ * @fileoverview Prebuilds a work's kernel on the Node side; the page uses the wasm only when
+ * its own plan fingerprint matches the server's.
  */
 import { Vm } from '../runtime/engine.ts';
 import { SilentAudioEngine } from '../audio/silent.ts';

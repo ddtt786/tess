@@ -1,15 +1,11 @@
 /**
- * @fileoverview 번역 블록이 부르는 곳입니다.
- *
- * 엔트리는 파파고를 제 서버 뒤에 두고 씁니다(`AI_UTILIZE_BLOCK.translate`). 같은
- * 주소를 그대로 부르므로 작품은 사이트에서와 같은 번역을 받습니다 — 사이트 위에서는
- * 곧바로, `tessvm run` 위에서는 그 서버가 같은 자리를 엔트리로 넘겨 줍니다. 답을 받지
- * 못하면 빈 글자를 돌려 블록이 엔트리의 기본 답("알 수 없는 문장입니다.")을 내게 둡니다.
+ * @fileoverview Translate block calls to Entry's papago endpoint, same-origin on the site and proxied
+ * by `tessvm run`. Failures return '' so the block gives Entry's default answer.
  */
 import type { Translator } from '../runtime/engine.ts';
 
 const API = '/api/expansionBlock/papago/';
-/** `apiType` — 엔트리가 번역에 쓰는 파파고 엔진. */
+/** `apiType`: the papago engine Entry uses for translation. */
 const ENGINE = 'n2mt';
 /** Entry gives an api this long before it takes the default answer (`callApi`). */
 const TIMEOUT_MS = 3000;

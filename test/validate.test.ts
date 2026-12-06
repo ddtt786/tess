@@ -1,6 +1,4 @@
-/**
- * 단순한 구문(Syntax) 분석만으로는 확인할 수 없는 언어 명세(Spec) 상의 의미론적(Semantic) 규칙을 검증합니다.
- */
+/** Checks semantic spec rules that parsing alone cannot catch. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '@tess/parser';
@@ -43,7 +41,7 @@ end`);
   assert.match(errors[0], /글상자\(text\) 전용 속성/);
 });
 
-/** 글상자의 틀 크기(`size 가로 세로`)는 글상자 객체에만 존재합니다. 일반 오브젝트의 크기는 적용된 모양(이미지)의 크기에 의존합니다. */
+/** Frame size (`size w h`) exists only on text boxes; other objects take their costume's size. */
 test('size 가로 세로 는 object 에서 쓸 수 없다', () => {
   const errors = messages(`object "o":
   size 300 50
@@ -62,7 +60,7 @@ end`);
   assert.ok(result.ok);
 });
 
-/** 중심점(center) 좌표는 모양 이미지에 정의되는 속성이므로 글상자 객체에는 존재하지 않습니다. */
+/** Center points belong to costume images, so text boxes have none. */
 test('center 가로 세로 는 text 에서 쓸 수 없다', () => {
   const errors = messages(`text "t":
   center 10 20
@@ -265,7 +263,19 @@ test('문법 에러도 같은 형태로 돌려준다', () => {
   assert.equal(result.ast, null);
   assert.equal(typeof result.errors[0].line, 'number');
   assert.equal(typeof result.errors[0].column, 'number');
-  /** `detail` 필드는 오류가 발생한 소스 코드의 해당 줄을 시각적으로 짚어주는 코드 프레임 정보를 포함해야 합니다. */
+  /** `detail` carries a code frame pointing at the failing source line. */
   assert.match(result.errors[0]!.detail!, /^\s*2 \|\s+when start do$/m);
   assert.match(result.errors[0]!.detail!, /\^/);
+});
+
+test('경고가 많은 큰 소스도 줄·칸을 바로 찾는다', () => {
+  const count = 20000;
+  const lines = Array.from({ length: count }, (_, i) => `    x = missing_${i}`);
+  const source = `var x = 0\nobject "o":\n  when start do\n${lines.join('\n')}\n  end\nend`;
+  const started = performance.now();
+  const found = parse(source).warnings.filter((w) => /missing_/.test(w.message));
+  const elapsed = performance.now() - started;
+  assert.equal(found.length, count);
+  assert.deepEqual([found[count - 1].line, found[count - 1].column], [count + 3, 9]);
+  assert.ok(elapsed < 5000, `took ${Math.round(elapsed)}ms`);
 });

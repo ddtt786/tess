@@ -1,12 +1,12 @@
 /**
- * @fileoverview 키 이름과 엔트리 키 코드 간의 매핑을 제공합니다.
+ * @fileoverview Maps key names to Entry key codes.
  */
 
 /**
- * 키 이름을 엔트리 키 코드로 매핑한 객체입니다.
- * 
+ * Key name to Entry key code.
+ *
  * @type {Record<string, number>}
- * 
+ *
  * @example
  * KEY_CODES["enter"]; // 13
  * KEY_CODES["space"]; // 32
@@ -38,11 +38,10 @@ Object.assign(KEY_CODES, {
 });
 
 /**
- * 키 이름에 해당하는 엔트리 키 코드 문자열을 반환합니다.
- * 인식되지 않는 키 이름일 경우 null을 반환합니다.
+ * Entry key code string for a key name, or null when unknown.
  *
- * @param name - 변환할 키 이름
- * @returns 엔트리 키 코드 문자열 또는 null
+ * @param name - key name
+ * @returns Entry key code string or null
  *
  * @example
  * keyCodeOf("enter"); // "13"

@@ -1,7 +1,4 @@
-/**
- * 엔트리 작품(.ent) 파일을 Tess 소스 코드로 디컴파일합니다.
- * 블록 트리를 분석하여 해당되는 텍스트 코드를 생성합니다.
- */
+/** Decompiles Entry works (.ent) to Tess source from their block trees. */
 import { append, safeIdentifier, tessString, tessNumber, tessLiteral, tessComment, tessToken, displayNamePart } from './ident.ts';
 import { autoParamName } from '@tess/core';
 import { blocksToLines, commentLines, indent, functionDeclarationLines, colorExpr } from './stmt.ts';
@@ -31,8 +28,8 @@ function keyName(code: unknown): string | null {
   return REVERSE_KEY_NAME[text] ?? (/^[0-9]{1,3}$/.test(text) ? text : null);
 }
 
-// _1x1.png 는 모양 없는 "새 오브젝트"용 1×1 투명 그림이다. 파일에서 잰 1×1 이 실제
-// 크기가 아니라 project.json 의 dimension 이 실제 크기라, 이것만 `size` 를 적어 둔다.
+// _1x1.png is the 1×1 transparent image of a new costume-less object; its real size is the
+// project.json dimension, so only it gets `size`.
 const BLANK_IMAGE = /(?:^|\/)images\/_1x1\.png$/;
 
 /**
@@ -65,20 +62,16 @@ function vectorIsBetter(
   const size = svgSize(svg);
   if (!size || !svg) return false;
   if (size.width > PAINT_CANVAS.width || size.height > PAINT_CANVAS.height) return false;
-  // 한 픽셀 차이는 저장할 때의 반올림입니다. 편집기가 화면을 다시 잡은 그림은 그보다
-  // 훨씬 크게 어긋나므로, 이만큼은 같은 그림으로 봅니다.
+  // A one-pixel difference is save rounding; editor-reframed pictures differ far more, so this counts as the same picture.
   if (!(Math.abs(size.width - (dimension?.width ?? NaN)) <= SIZE_SLACK)) return false;
   if (!(Math.abs(size.height - (dimension?.height ?? NaN)) <= SIZE_SLACK)) return false;
-  // 파일 **전체**를 봅니다. 앞머리만 보면 뒤쪽에 붙은 껍데기를 놓칩니다 —
-  // `ovenpark.ent` 의 무대 크기 모양은 521KB 짜리 svg 인데 `<image>` 가 29955 바이트에서
-  // 시작해서, 앞머리만 보면 167KB png 사본을 두고 그 껍데기를 골라 버립니다. 글자로
-  // 디코딩하지 않고 바이트에서 찾으므로 몇 MB 짜리 svg 도 훑는 값이 싸게 끝납니다.
+  // Scans the whole file as bytes; an `<image>` may sit anywhere in it.
   return !hasTag(svg, "image") && !hasTag(svg, "text");
 }
 
 /**
- * `<이름` 이 이 파일 어딘가에 있는가. 바이트에서 대소문자 없이 찾고, 이름 뒤가 공백이나
- * `>` 인 것만 셉니다 — `<textPath>` 같은 다른 태그에 걸리지 않게.
+ * Whether `<name` appears in the file: case-insensitive on bytes, followed by whitespace or `>`
+ * so other tags like `<textPath>` do not match.
  */
 function hasTag(bytes: Uint8Array, name: string): boolean {
   const lower = name.toLowerCase();
@@ -96,13 +89,13 @@ function hasTag(bytes: Uint8Array, name: string): boolean {
     if (!match) continue;
     const after = bytes[at + 1 + lower.length];
     if (after === undefined) continue;
-    if (after === 0x3e || after <= 0x20) return true; // ">" 또는 공백
+    if (after === 0x3e || after <= 0x20) return true; // ">" or whitespace
   }
   return false;
 }
 
 const PAINT_CANVAS = { width: 960, height: 540 };
-/** 벡터의 제 크기가 작품이 그리는 크기와 이만큼까지 어긋나도 같은 그림으로 본다. */
+/** Mismatch between a vector's own size and the drawn size still taken as the same picture. */
 const SIZE_SLACK = 1;
 
 const decoder = new TextDecoder('utf-8');
@@ -164,8 +157,8 @@ export function decompileProject(
   const ctx = buildContext(project, entries, options);
 
   const lines: string[] = [];
-  // 선언 묶음과 그 뒤의 코드 사이는 두 줄을 띄운다. 선언은 파일 머리말에 가까워서,
-  // 한 줄만 띄우면 바로 아래의 project/scene 블록과 한 덩어리처럼 보인다.
+  // Two blank lines between declarations and code; with one, the header would read as part of the
+  // project/scene block below.
   for (const varInfo of ctx.globalVars) append(lines, declarationLine(varInfo, 0, ctx.positions));
   if (ctx.globalVars.length) lines.push('', '');
 
@@ -189,9 +182,9 @@ export function decompileProject(
   for (const fn of project.functions ?? []) {
     const entry = ctx.functionsById.get(fn.id);
     if (!entry) continue;
-    // 한 오브젝트 것만 건드리는 함수는 그 오브젝트 조각 파일에 이미 들어갔다
+    // Functions touching only one object's resources already went into that object's fragment.
     if (ctx.functionOwnerById.has(fn.id)) continue;
-    // 세이브 매니저가 가로채는 빈 함수는 Tess 에서 `save` 문장이므로 선언하지 않는다.
+    // The empty function the save manager intercepts is Tess `save`, so it is not declared.
     if (entry.saveKind && !entry.saveBody) continue;
     try {
       const content = JSON.parse(fn.content ?? '[]');
@@ -225,17 +218,17 @@ export function restoreTableRows(project: { tables?: Array<{ data?: unknown }> }
 }
 
 // ---------------------------------------------------------------------------
-//  컨텍스트 준비 — id -> 이름 표들을 미리 다 만들어 둔다
+//  Context setup: all id -> name tables up front
 // ---------------------------------------------------------------------------
-// 첫 매개변수에 모양·소리 id 가 들어 있을 수 있는 블록들 (직접 적었거나 목록에서 골랐거나)
+// Blocks whose first param may hold a costume/sound id (typed in or chosen from a list).
 const ID_HOLDING_BLOCKS = new Set(['text', 'number', 'get_pictures', 'get_sounds']);
 
-/** 블록 트리를 훑으면서, 프로젝트에 실제로 있는 모양·소리 id 와 같은 값을 ctx.forcedIds 에 모은다 */
+/** Collects into ctx.forcedIds values in the block tree equal to real costume/sound ids. */
 function collectHardcodedIds(node: unknown, ctx: DecompileContext) {
   for (const id of resourceIdsIn(node, ctx)) ctx.forcedIds.add(id);
 }
 
-/** 블록 트리가 가리키는, 프로젝트에 실제로 있는 모양·소리 id 들 */
+/** Real costume/sound ids a block tree points at. */
 function resourceIdsIn(node: unknown, ctx: DecompileContext, found = new Set<string>()): Set<string> {
   if (Array.isArray(node)) {
     node.forEach((child) => resourceIdsIn(child, ctx, found));
@@ -373,10 +366,8 @@ function functionCreateBlock(content: unknown): RawBlock | null {
 }
 
 /**
- * 함수 정의 블록(function_create)의 머리를 마디 목록으로 펼친다.
- * 라벨과 매개변수 칸이 `params[1]` 로 이어진 사슬이고, 라벨이 중간에 끼거나
- * 매개변수가 판단 칸(function_field_boolean)일 수도 있다.
- *
+ * Expands a function_create head into its parts: a chain of labels and parameter slots linked by
+ * `params[1]`, with labels possibly in between and boolean slots (function_field_boolean).
  */
 function readFunctionFields(create: RawBlock | null): FunctionField[] {
   const fields: FunctionField[] = [];
@@ -391,7 +382,7 @@ function readFunctionFields(create: RawBlock | null): FunctionField[] {
         boolean: node.type === 'function_field_boolean',
       });
     } else {
-      break; // 알 수 없는 마디가 나오면 거기까지만 읽는다
+      break; // an unknown part ends the read
     }
     node = node.params?.[1] as RawBlock | undefined;
   }
@@ -403,7 +394,7 @@ function buildContext(
   entries: TarEntry[],
   options: DecompileOptions = {},
 ): DecompileContext {
-  const usedNames = new Set<string>(); // 변수 · 함수 이름은 한 네임스페이스로 합쳐서 절대 안 겹치게 한다
+  const usedNames = new Set<string>(); // variables and functions share one namespace so names never clash
   const entriesByPath = new Map(entries.map((e) => [e.name, e.data]));
 
   const ctx: DecompileContext = {
@@ -428,18 +419,17 @@ function buildContext(
     picturesById: new Map(),
     soundsById: new Map(),
     collectedAssets: [],
-    // 장면이 하나뿐이면 objects/이름.tess 로 평평하게, 여러 개면 대부분의 프로젝트가
-    // 실제로 장면별로 오브젝트를 나눠 관리하므로 objects/장면이름/이름.tess 로 나눈다.
+    // One scene: objects/name.tess; several: objects/sceneName/name.tess, as most projects organise by scene.
     multiScene: (project.scenes ?? []).length > 1,
-    // 함수 안에 하드코딩된 채로 발견된, 진짜 모양·소리 id 들 (1.4절 참고).
-    // objectFragmentLines 가 이 id 를 가진 모양·소리 선언에 `force id "..."` 를 붙인다.
+    // Real costume/sound ids hard-coded inside functions (see 1.4);
+    // objectFragmentLines adds `force id "..."` to their declarations.
     forcedIds: new Set(),
     // Functions whose costumes/sounds all belong to one object: the declaration
     // moves into that object's fragment and resources are named, not id'd.
     functionOwnerById: new Map(),
     functionsByOwner: new Map(),
-    // eventLines/resourceExpr 가 "지금 함수 몸통을 옮기는 중인가" 를 보는 플래그 —
-    // 함수 안에서는 리터럴 id 를 이름으로 되짚지 않고 그대로 둔다(아래 forcedIds 주석 참고).
+    // Flag telling eventLines/resourceExpr a function body is being written; literal ids stay as is there
+    // (see forcedIds below).
     inFunction: false,
     // The object that owns the function being written, when it has one.
     functionOwnerId: null,
@@ -463,8 +453,8 @@ function buildContext(
       }
       return null;
     },
-    // 함수 본문에서 매개변수를 가리키는 블록 타입(stringParam_xxxx / booleanParam_xxxx)
-    // -> 그 매개변수를 선언한 함수와 그 매개변수의 Tess 이름
+    // Parameter block types in function bodies (stringParam_xxxx / booleanParam_xxxx)
+    // -> declaring function and the parameter's Tess name.
     funcParamsByBlockType: new Map(),
     functionId: null,
     // Entry looks a parameter block up in `register.paramMap`, which is the map
@@ -497,30 +487,29 @@ function buildContext(
     funcLocalsById: new Map(),
   };
 
-  // --- 신호 ------------------------------------------------------------------
+  // --- signals ---------------------------------------------------------------
   for (const message of project.messages ?? []) ctx.messagesById.set(message.id, message.name);
 
-  // --- 테이블 ------------------------------------------------------------------
+  // --- tables ----------------------------------------------------------------
   for (const table of project.tables ?? []) {
     const identifier = safeIdentifier(table.name, usedNames, 'table');
     ctx.tablesById.set(table.id, { identifier, source: table });
   }
 
-  // --- 장면 --------------------------------------------------------------------
+  // --- scenes ----------------------------------------------------------------
   for (const scene of project.scenes ?? []) {
     const identifier = safeIdentifier(scene.name, usedNames, 'scene');
     ctx.scenesById.set(scene.id, { identifier, displayName: scene.name });
   }
 
-  // --- 오브젝트 ------------------------------------------------------------------
+  // --- objects ---------------------------------------------------------------
   for (const object of project.objects ?? []) {
     const identifier = safeIdentifier(object.name, usedNames, 'object');
     ctx.objectsById.set(object.id, {
       identifier, displayName: object.name, kind: object.objectType, sceneId: object.scene,
     });
 
-    // 모양·소리 이름은 오브젝트 안에서만 겹치지 않으면 된다. 다른 오브젝트에도 같은
-    // 이름이 있을 수 있으므로, 리소스 파일을 저장할 때 쓸 오브젝트 정보를 같이 담아 둔다.
+    // Costume/sound names need be unique only within an object, so the owner is kept for saving files.
     const localUsed = new Set<string>();
     for (const picture of object.sprite?.pictures ?? []) {
       const picId = safeIdentifier(picture.name, localUsed, 'costume');
@@ -536,12 +525,11 @@ function buildContext(
     ctx.scaleById.set(String(object.id), savedScale(object));
   }
 
-  // --- 변수 · 리스트 (초시계·대답은 Tess 가 내장 키워드로 이미 제공한다) -----------
+  // --- variables and lists (timer and answer are Tess builtins) --------------
   for (const entry of project.variables ?? []) {
     if (entry.variableType === 'timer' || entry.variableType === 'answer') continue;
     const isList = entry.variableType === 'list';
-    // `@이름` 은 세이브 매니저가 맡는 자리다. Tess 이름은 `@` 를 뗀 쪽이고, 선언에
-    // `store` 가 붙으면 컴파일할 때 다시 `@` 가 붙는다.
+    // `@name` belongs to the save manager; the Tess name drops `@`, and `store` adds it back on compile.
     const rawVarName = String(entry.name ?? '');
     const store = !entry.object && isStoreName(rawVarName);
     const label = store ? rawVarName.trim().replace(/^@\s*/, '') : entry.name;
@@ -562,16 +550,16 @@ function buildContext(
     }
   }
 
-  // --- 함수 --------------------------------------------------------------------
+  // --- functions -------------------------------------------------------------
   for (const fn of project.functions ?? []) {
     let fields: FunctionField[] = [];
     let content: unknown = [];
     try {
       content = JSON.parse(fn.content ?? '[]');
       fields = readFunctionFields(functionCreateBlock(content));
-    } catch { /* 머리를 못 읽어도 id 로 대체해서 계속 진행한다 */ }
+    } catch { /* an unreadable head falls back to the id */ }
 
-    // 맨 앞 라벨만 함수 이름이 된다 (src/function-params.ts 참고)
+    // Only the first label becomes the function name (see src/function-params.ts).
     const first = fields[0];
     const rawLabel = first?.kind === 'label' ? first.text : fn.id;
     const saveType = saveFunctionKind(rawLabel);
@@ -591,14 +579,14 @@ function buildContext(
     const paramNames = touchedVariableNames(content, ctx);
     fields.forEach((field, index) => {
       if (field.kind !== 'param') return;
-      // 바로 앞에 함수 이름이 아닌 라벨이 있으면, 그 라벨이 이 매개변수의 이름이 된다
+      // A non-name label just before a parameter becomes that parameter's name.
       const previous = index > 0 ? fields[index - 1] : null;
       const name = previous?.kind === 'label' && index > 1
         ? safeIdentifier(previous.text, paramNames, 'p')
         : safeIdentifier(autoParamName(params.length), paramNames, 'p');
-      // 판단 칸은 `이름?` 으로 적어야 다시 컴파일할 때도 판단 칸으로 남는다
+      // Boolean slots must be written `name?` to stay boolean on recompile.
       params.push(field.boolean ? `${name}?` : name);
-      // 함수 본문에서 이 매개변수를 가리키는 블록(stringParam_xxxx)을 이름으로 되돌릴 때 쓴다
+      // Used to map stringParam_xxxx blocks in the body back to this name.
       if (field.blockType) {
         mapOf(ctx.funcParamsByBlockType, String(fn.id)).set(field.blockType, name);
       }
@@ -616,7 +604,7 @@ function buildContext(
       locals.push({ name, entryName: String(local.name ?? ''), value: local.value });
     }
 
-    // 세이브 매니저는 이 이름의 함수 호출을 가로챈다. 그 호출이 Tess 의 `save` 다.
+    // The save manager intercepts calls to this function; that call is Tess `save`.
     const saveKind = saveType === 'wait'
       ? 'save'
       : saveType === 'async' ? 'async' : undefined;
@@ -628,17 +616,14 @@ function buildContext(
 
   reviveDanglingVariables(project, ctx, usedNames);
 
-  // 함수는 전역이라 어느 오브젝트가 부를지 모르므로, 함수 안의 모양·소리 id 는 이름으로
-  // 바꾸지 않고 그대로 둔다. 대신 그 선언에 `force id` 를 붙여 다시 컴파일해도 같은
-  // id 가 나오게 한다 (SPEC-ADDENDUM.md 1.4절).
+  // Functions are global and any object may call them, so costume/sound ids inside keep their ids,
+  // and their declarations get `force id` for stable recompiles (SPEC-ADDENDUM.md 1.4).
   //
-  // 다만 함수가 건드리는 모양·소리가 전부 한 오브젝트 것이면 얘기가 다르다. 그런
-  // 함수는 사실상 그 오브젝트의 것이므로, 선언을 그 오브젝트 조각 파일로 옮기고
-  // 리소스도 이름으로 적는다 — Tess 함수는 오브젝트 안에도 선언할 수 있고, 그 안에서는
-  // 이름이 어느 오브젝트 것인지 분명하기 때문이다. 그러면 `force id` 가 아예 필요 없다.
+  // If every resource a function touches belongs to one object, the function moves into that object's
+  // fragment and uses names, so no `force id` is needed.
   for (const fn of project.functions ?? []) {
     let content = null;
-    try { content = JSON.parse(fn.content ?? '[]'); } catch { /* 못 읽으면 건너뛴다 */ }
+    try { content = JSON.parse(fn.content ?? '[]'); } catch { /* skipped when unreadable */ }
     if (!content) continue;
 
     const ownerId = soleResourceOwner(content, ctx);
@@ -653,11 +638,10 @@ function buildContext(
     collectHardcodedIds(content, ctx);
   }
 
-  // --- 리소스(모양 · 소리) 실제 파일 -----------------------------------------------
-  // 모양·소리 이름은 오브젝트마다 따로 붙어서 서로 겹칠 수 있다(특히 "새그림").
-  // 파일 이름은 `오브젝트이름_모양이름`, 장면이 여럿이면 장면별 폴더로 나누고,
-  // 그래도 겹치면 뒤에 번호를 붙인다.
-  const assetTargets = new Map<string, string | null>(); // fileurl -> 저장한 상대 경로
+  // --- resource files (costumes, sounds) ------------------------------------
+  // Names are per object and may clash ("새그림" especially): files are `objectName_costumeName`,
+  // in per-scene folders with several scenes, numbered on remaining clashes.
+  const assetTargets = new Map<string, string | null>(); // fileurl -> saved relative path
   const usedAssetPaths = new Set<string>();
 
   /**
@@ -684,7 +668,7 @@ function buildContext(
     fileurl: string | undefined = info.source.fileurl,
   ): string | null => {
     if (!fileurl) return null;
-    // 같은 파일을 여러 모양이 함께 쓰면 한 번만 저장하고 같은 경로를 돌려준다.
+    // Files shared by several costumes are saved once.
     if (assetTargets.has(fileurl)) return assetTargets.get(fileurl)!;
     const data = entriesByPath.get(fileurl) ?? options.builtinAssets?.(fileurl) ?? null;
     if (!data) return null;
@@ -737,10 +721,8 @@ function buildContext(
 }
 
 /**
- * `chart line "제목" x 1 series 2, 3` — 표에 딸린 차트 한 벌.
- *
- * 엔트리는 열을 0부터 세고 안 쓰는 자리를 -1 로 두므로, Tess 의 1부터 세는 번호로
- * 올려 적고 안 쓰는 자리는 아예 적지 않는다.
+ * `chart line "제목" x 1 series 2, 3`: one chart of a table. Entry counts columns from 0 with -1
+ * for unused; written 1-based, unused ones omitted.
  */
 function chartLine(chart: RawEntity): string {
   const column = (value: unknown) => Number(value ?? -1) + 1;
@@ -782,12 +764,12 @@ function declarationLine(info: VarInfo, indentLevel = 0, positions = false): str
   if (info.store) scope = 'store ';
   else if (source.isCloud) scope = 'shared ';
   else if (source.isRealTime) scope = 'realtime ';
-  // `store` 가 `@` 를 붙여 주므로, 이름이 남는지는 그것을 뗀 쪽으로 따진다.
+  // `store` adds `@`, so name collisions are checked without it.
   const entryName = info.store ? String(source.name).trim().replace(/^@\s*/, '') : source.name;
   const named = displayNamePart(info.identifier, entryName);
-  // 엔트리에서 '보이기'로 체크해 둔 변수·리스트는 무대에 상자를 띄운 채로 시작한다.
+  // Variables/lists checked visible in Entry start shown on stage.
   const shown = source.visible ? ' visible' : '';
-  // 상자가 놓인 자리. 적어 두지 않으면 실행기가 엔트리처럼 알아서 자리를 잡는다.
+  // Monitor position; omitted means the runner places it like Entry.
   const at = positions
     ? ` at ${tessNumber(Number(source.x) || 0)} ${tessNumber(Number(source.y) || 0)}`
     : '';
@@ -807,7 +789,7 @@ function declarationLine(info: VarInfo, indentLevel = 0, positions = false): str
 }
 
 // ---------------------------------------------------------------------------
-//  장면
+//  Scenes
 // ---------------------------------------------------------------------------
 function sceneLines(scene: RawEntity, project: RawEntity, ctx: DecompileContext): string[] {
   const info = ctx.scenesById.get(scene.id)!;
@@ -824,14 +806,10 @@ function sceneLines(scene: RawEntity, project: RawEntity, ctx: DecompileContext)
 }
 
 // ---------------------------------------------------------------------------
-//  오브젝트 — 기본적으로 오브젝트 하나당 조각 파일 하나(objects/이름.tess)로 따로
-//  써 두고, main.tess 쪽에는 useobject/usetext 한 줄만 남긴다(SPEC-ADDENDUM.md 1.2절).
-//  손으로 짠 것처럼 오브젝트별로 파일이 나뉘어 있어야 나중에 사람이 고치기 편하기
-//  때문이다. 조각 파일은 `object "..." : ... end` 로 감싸지 않고 내용만 담는다 —
-//  useobject/usetext 가 불러오면서 파일 이름으로 감싸 준다.
-//  장면이 하나뿐인 작품은 objects/이름.tess 로 평평하게 두고, 장면이 여러 개면
-//  거의 모든 프로젝트가 실제로 장면별로 오브젝트를 관리하므로
-//  objects/장면이름/이름.tess 로 장면마다 폴더를 나눈다(ctx.multiScene).
+//  Objects: one fragment file per object (objects/name.tess), with only a useobject/usetext
+//  line in main.tess (SPEC-ADDENDUM.md 1.2). Fragments hold the body without the
+//  `object "..." : ... end` wrapper, which useobject/usetext adds from the file name.
+//  One scene: objects/name.tess; several: objects/sceneName/name.tess (ctx.multiScene).
 // ---------------------------------------------------------------------------
 function useObjectLine(object: RawEntity, ctx: DecompileContext, sceneIdentifier: string): string[] {
   const info = ctx.objectsById.get(object.id)!;
@@ -852,7 +830,7 @@ function useObjectLine(object: RawEntity, ctx: DecompileContext, sceneIdentifier
   return [`  ${isText ? 'usetext' : 'useobject'} ${tessString(relativePath)}`];
 }
 
-/** 조각 파일 하나의 내용 — `object`/`text` 로 감싸지 않은, 들여쓰기 0 부터 시작하는 줄들 */
+/** Lines of one fragment file, unwrapped and starting at indent 0. */
 function objectFragmentLines(object: RawEntity, ctx: DecompileContext, isText: boolean): string[] {
   const info = ctx.objectsById.get(object.id)!;
   const lines: string[] = [];
@@ -863,10 +841,8 @@ function objectFragmentLines(object: RawEntity, ctx: DecompileContext, isText: b
     const picInfo = ctx.picturesById.get(picture.id);
     if (!picInfo) continue;
     const isDefault = object.selectedPictureId === picture.id;
-    // 크기는 적지 않는 것이 기본이다. 컴파일러가 그림 파일에서 크기를 직접 읽으므로,
-    // 적어 두면 그림을 바꿀 때마다 숫자까지 함께 고쳐야 한다. 파일이 없을 때와,
-    // 파일에서 잰 크기가 실제 크기가 아닌 1×1 빈 그림일 때만 적는다.
-    // (`sizes` 옵션을 켜면 원본 dimension 을 전부 적어 둔다.)
+    // Sizes are omitted by default, since the compiler reads them from the image; they are written only
+    // when the file is missing or is the 1×1 blank. (`sizes` writes every original dimension.)
     const measurable = picInfo.relativePath && !picInfo.blankImage && !ctx.allSizes;
     const sizePart = measurable
       ? ''
@@ -900,7 +876,7 @@ function objectFragmentLines(object: RawEntity, ctx: DecompileContext, isText: b
   if (object.lock) lines.push('lock true');
   if (object.entity?.visible === false) lines.push('visible false');
 
-  // 속성과 변수 선언 묶음, 그리고 그 뒤의 when 블록 사이도 main.tess 와 똑같이 두 줄 띄운다
+  // Two blank lines between declarations and when blocks, as in main.tess.
   for (const varInfo of ctx.localVarsByObject.get(object.id) ?? []) {
     append(lines, declarationLine(varInfo, 0, ctx.positions));
   }
@@ -912,14 +888,14 @@ function objectFragmentLines(object: RawEntity, ctx: DecompileContext, isText: b
   } catch (error) {
     ctx.warnings.add(`오브젝트 '${info.displayName}' 의 스크립트를 읽지 못했습니다: ${(error as Error).message}`);
   }
-  // 옛 크기 블록은 이 오브젝트가 저장된 배율에서 재므로 그 값을 들려 보낸다.
+  // Legacy size blocks measure from this object's saved scale, so pass it along.
   ctx.objectScale = ctx.scaleById.get(String(object.id)) ?? savedScale(object);
   ctx.spriteScripts = !isText;
   for (const thread of threads) append(lines, eventLines(thread, ctx, 0));
   ctx.spriteScripts = false;
 
-  // 이 오브젝트 것만 건드리는 함수는 여기, 조각 파일 맨 끝에 선언한다. 그 안에서는
-  // 모양·소리를 이름으로 적을 수 있어서 `force id` 가 필요 없다(buildContext 참고).
+  // Functions touching only this object's resources are declared at the end of its fragment, where
+  // names are unambiguous and `force id` is unneeded (see buildContext).
   for (const owned of ctx.functionsByOwner.get(object.id) ?? []) {
     lines.push('');
     append(lines, functionDeclarationLines(owned.entry, owned.createBlock, ctx, object.id));
@@ -943,8 +919,7 @@ function savedScale(object: RawEntity): { x: number; y: number } {
  * `center X Y` — the object's registration point (regX/regY), the spot its x/y
  * actually put on the stage. Entry defaults it to the middle of the costume, so
  * the line is only written when the user moved it; the compiler falls back to
- * the same default. Dropping it puts the object somewhere else entirely — in
- * right_leaning.ent the entrybot slides ~200px across the stage.
+ * the same default.
  */
 function centerLine(object: RawEntity, pad: string): string[] {
   const entity = object.entity ?? {};
@@ -999,7 +974,7 @@ function objectPropertyLines(object: RawEntity, isText: boolean, indentLevel: nu
       lines.push(`${pad}size ${tessNumber(entity.width)} ${tessNumber(entity.height)}`);
     }
 
-    // 컴파일러의 기본값(packages/compiler/src/index.ts buildObject)과 같을 때는 생략한다
+    // Omitted when equal to the compiler default (packages/compiler/src/index.ts buildObject).
     if (font.family && font.family !== 'Nanum Gothic') lines.push(`${pad}font = ${tessString(font.family)}`);
     if (font.bold) lines.push(`${pad}text_bold = true`);
     if (font.italic) lines.push(`${pad}text_italic = true`);
@@ -1020,7 +995,7 @@ function objectPropertyLines(object: RawEntity, isText: boolean, indentLevel: nu
 const CANVAS_DEFAULT_FONT = { size: 10, family: 'sans-serif' };
 
 /**
- * entity.font(`"bold italic 24px D2 Coding"` 형태)를 굵기·기울임·글씨체 이름으로 되짚는다.
+ * Splits entity.font (e.g. `"bold italic 24px D2 Coding"`) into weight, style and family.
  *
  * Entry takes the size slot by position, whatever stands there, so a size it
  * could not read ("NaNpx") leaves a declaration the canvas refuses and draws in
@@ -1042,7 +1017,7 @@ function parseFont(font: unknown) {
 }
 
 // ---------------------------------------------------------------------------
-//  이벤트(hat 블록) -> when ... do
+//  Events (hat blocks) -> when ... do
 // ---------------------------------------------------------------------------
 /** Rolls a diagnostic set back to what it held before. */
 function keepOnly(set: Set<string>, before: Set<string>): void {
@@ -1055,12 +1030,11 @@ function eventLines(thread: RawBlock[] | undefined, ctx: DecompileContext, inden
   if (!thread?.length) return [];
   const [hat, ...rest] = thread;
   const pad = '  '.repeat(indentLevel);
-  // 본문은 머리글(when ... do)보다 항상 한 단 더 들여쓴다. 조각 파일에서는 머리글이
-  // 0단이라, indentLevel 만큼만 들여쓰던 예전 코드는 본문을 전혀 들여쓰지 않았다.
+  // Bodies are always indented one level deeper than the when ... do header.
   const indentBody = (lines: string[]) => Array.from({ length: indentLevel + 1 })
     .reduce<string[]>((acc) => indent(acc), lines);
 
-  // 이벤트에 달린 메모는 hat 블록이 들고 있다(compiler/index.ts applyComment).
+  // Event comments are held by the hat block (compiler/index.ts applyComment).
   const note = commentLines(hat).map((line) => `${pad}${line}`);
 
   const keyUp = matchKeyUpPattern(hat, rest);
@@ -1075,26 +1049,20 @@ function eventLines(thread: RawBlock[] | undefined, ctx: DecompileContext, inden
     return [...note, `${pad}${header} do`, ...body, `${pad}end`, ''];
   }
 
-  // 'comment' 는 블록이 아니라 워크스페이스에 그냥 떠 있는 메모다. 블록에 붙은
-  // 메모는 그 블록의 `comment` 로 들어가고, 아무 데도 안 붙은 것만 이렇게 스레드
-  // 하나로 저장된다. 그대로 Tess 주석으로 옮긴다.
+  // 'comment' is a free-floating workspace note, saved as its own thread (attached notes live in the
+  // block's `comment`); it becomes a Tess comment.
   if (hat?.type === 'comment') {
     const text = String((hat as { value?: unknown }).value ?? '').trimEnd();
     if (!text.trim()) return [];
     return [...text.split(/\r?\n/).map((line) => `${pad}# ${line}`.trimEnd()), ''];
   }
 
-  // 스레드 맨 앞이라고 다 이벤트(hat) 블록은 아니다 — 엔트리 워크스페이스에
-  // 그냥 빼놨을 뿐, 어디에도 연결 안 된 블록 뭉치도 똑같이 "스레드 하나"로
-  // 저장된다. 그런 건 실제로 실행된 적이 없으니(엔트리도 안 돌린다) 억지로
-  // when 으로 감싸 실행되게 만들지 않고, 내용만 주석으로 그대로 남겨서
-  // "연결 안 된 상태"를 그대로 지킨다.
-  // 어차피 주석으로만 남을 코드라, 그걸 옮기다 나온 알림은 알려 줄 것이 못 된다 —
-  // 워크스페이스에 떨어져 있던 값 블록 하나까지 "아직 옮길 수 없습니다" 로 새어
-  // 나오던 자리다. 이 뭉치가 새로 만든 것만 걷어 내고 원래 있던 것은 남긴다.
+  // A thread need not start with a hat: detached block stacks are saved as threads too. Entry never runs
+  // them, so they stay comments rather than being wrapped in when. Notices raised while converting them
+  // are dropped, keeping only the ones that existed before.
   const hadWarnings = new Set(ctx.warnings);
   const hadNotices = new Set(ctx.notices);
-  const raw = blocksToLines(thread, ctx); // 맨 앞도 그냥 평범한 블록으로 취급해서 통째로 옮긴다
+  const raw = blocksToLines(thread, ctx); // the first block is treated as an ordinary block too
   keepOnly(ctx.warnings, hadWarnings);
   keepOnly(ctx.notices, hadNotices);
   const commented = raw.map((line: string) => (line.trim() ? `${pad}${tessComment(line)}` : ''));
@@ -1124,7 +1092,7 @@ function eventHeader(hat: RawBlock | undefined, ctx: DecompileContext): string |
   }
 }
 
-/** 컴파일러가 `when key X up` 을 펼쳐 만드는 감시 스크립트를 되짚어 알아본다 */
+/** Recognises the watcher script the compiler expands `when key X up` into. */
 function matchKeyUpPattern(hat: RawBlock | undefined, rest: RawBlock[]) {
   if (hat?.type !== 'when_run_button_click') return null;
   if (rest.length !== 1 || rest[0]?.type !== 'repeat_inf') return null;

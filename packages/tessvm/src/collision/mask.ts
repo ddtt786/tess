@@ -1,9 +1,6 @@
 /**
- * @fileoverview 모양 이미지의 알파값을 한 번만 읽어 두는 마스크 저장소입니다.
- *
- * 엔트리는 충돌을 볼 때마다 두 스프라이트를 캔버스에 다시 그리고 `getImageData` 로
- * 픽셀을 읽습니다. 여기서는 모양마다 알파 배열을 한 번 만들어 두고 그 뒤로는 표를
- * 찾기만 합니다. 불투명한 부분의 경계 상자도 같이 재 두어 검사 범위를 줄입니다.
+ * @fileoverview Alpha masks read once per costume, with the opaque bounding box,
+ * instead of redrawing sprites for every collision check.
  */
 
 export interface AlphaMask {

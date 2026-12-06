@@ -1,4 +1,4 @@
-/** Expansion category: entry's weather, festival, disaster and translate blocks. */
+/** Expansion category: entry's weather, festival, disaster, translate and speech recognition blocks. */
 import {
   define,
   menu,
@@ -273,6 +273,17 @@ const TARGET_LANGUAGE: Array<[string, string]> = [
   ...LANGUAGE.filter((entry) => entry !== LANGUAGE[1]),
 ];
 
+const STT_LANGUAGE: Array<[string, string]> = [
+  ["한국어", "Kor"],
+  ["영어", "Eng"],
+  ["일본어", "Jpn"],
+];
+
+const STT_VISIBILITY: Array<[string, string]> = [
+  ["보이기", "SHOW"],
+  ["숨기기", "HIDE"],
+];
+
 /**
  * One expansion call. Field slots are written as text in the source, value
  * slots take a whole expression, which is what the compiler expects.
@@ -281,7 +292,7 @@ function call(
   type: string,
   message: string,
   args: Arg[],
-  shape: "value" | "boolean" = "value",
+  shape: "value" | "boolean" | "statement" = "value",
 ): BlockSpec {
   return {
     type: `ext_${type}`,
@@ -289,12 +300,13 @@ function call(
     message,
     args,
     shape,
-    order: Order.ATOMIC,
+    ...(shape === "statement" ? {} : { order: Order.ATOMIC }),
     code: (a) => {
       const slots = args.map((arg) =>
         arg.type === "value" ? a[arg.name]! : quote(a[arg.name]!),
       );
-      return [`${type}(${slots.join(", ")})`, Order.ATOMIC];
+      const text = `${type}(${slots.join(", ")})`;
+      return shape === "statement" ? text : [text, Order.ATOMIC];
     },
   };
 }
@@ -497,4 +509,17 @@ define(
     menu("TO", TARGET_LANGUAGE),
   ]),
   call("check_language", "%1 의 언어", [textIn("TEXT", "안녕")]),
+
+  // Speech recognition.
+  call("check_microphone", "마이크가 연결되었는가?", [], "boolean"),
+  call("get_microphone_volume", "마이크 소리크기", []),
+  call("speech_to_text_convert", "%1 음성을 문자로 바꾸기", [menu("LANG", STT_LANGUAGE)], "statement"),
+  call(
+    "timed_speech_to_text_convert",
+    "%1 초 동안 %2 음성을 문자로 바꾸기",
+    [numIn("TIME", 5), menu("LANG", STT_LANGUAGE)],
+    "statement",
+  ),
+  call("set_visible_speech_to_text", "음성을 문자로 바꾼 값 %1", [menu("ACTION", STT_VISIBILITY)], "statement"),
+  call("speech_to_text_get_value", "음성을 문자로 바꾼 값", []),
 );

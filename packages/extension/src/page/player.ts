@@ -122,7 +122,7 @@ export interface MountedPlayer {
   setShowNotice(show: boolean): void;
 }
 
-/** 대답 입력칸과 차트 창은 tessvm 이 얹는 것이므로 그 모양도 함께 옵니다. */
+/** The answer input and the chart window are tessvm's, so their styles come along. */
 function ensureStageStyle(): void {
   if (document.getElementById(STAGE_STYLE_ID)) {
     return;

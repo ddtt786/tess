@@ -1,7 +1,4 @@
-/**
- * 모양 tab. A sprite gets the painter; a text box gets its own settings, since
- * there is no costume to draw.
- */
+/** Costume tab. A sprite gets the painter; a text box gets its own settings. */
 import { fontChoices, fontFamily } from '../model/fonts.ts';
 import { useSignal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';

@@ -88,9 +88,9 @@ void readSettings().then((settings) => {
 });
 
 // ---------------------------------------------------------------------------
-//  저장된 데이터
+//  Stored data
 // ---------------------------------------------------------------------------
-/** `1.2 KB` — 목록에 적을 만큼만 어림합니다. */
+/** `1.2 KB`: a rough size for the list. */
 function sizeText(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
@@ -98,8 +98,8 @@ function sizeText(bytes: number): string {
 const when = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'short', timeStyle: 'short' });
 
 /**
- * 한 번 누르면 묻고, 이어서 누르면 지웁니다 — 팝업에서 창을 띄우면 팝업이 닫히므로
- * 확인도 그 단추 자리에서 받습니다. 다른 곳을 누르면 되돌아갑니다.
+ * First press asks, second press deletes; confirmation stays on the button because a dialog
+ * would close the popup. Clicking elsewhere disarms it.
  */
 function confirmingButton(label: string, sure: string, run: () => void): HTMLButtonElement {
   const button = document.createElement('button');
@@ -149,7 +149,7 @@ function saveRow(saved: SavedSummary, again: () => void): HTMLLIElement {
   return row;
 }
 
-/** 목록에 있는 것을 모두 지우는 단추. 비어 있으면 자리도 없습니다. */
+/** Button that deletes everything listed; absent when the list is empty. */
 const clearButton = confirmingButton('전체 삭제', '정말 전체 삭제', () => {
   void clearWorks().then(() => paintSaves());
 });
@@ -171,7 +171,7 @@ if (typeof window !== 'undefined') {
 }
 
 // ---------------------------------------------------------------------------
-//  파일로 내보내기 · 파일에서 가져오기
+//  Export to file / import from file
 // ---------------------------------------------------------------------------
 /** One line under the buttons, gone again once something else happens. */
 function say(text: string, bad = false): void {

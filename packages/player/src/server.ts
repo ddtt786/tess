@@ -1,19 +1,13 @@
 /**
- * `tess run` 명령어가 띄우는 경량 정적 서버 설정입니다.
- *
- * 서버가 제공하는 주요 경로는 다음과 같습니다.
- * - `/` : 실행 페이지
- * - `/project.json` : 컴파일된 작품 데이터 (리소스 링크는 서버 제공 주소 사용)
- * - `/assets/...` : 디스크에 있는 원래 형태의 모양·소리 파일
- * - `/temp/...` : 엔트리 실행기가 기대하는 경로로 제공되는 동일한 리소스 파일
- * - `/<이름>.ent` : 다운로드용 묶음 파일 (요청 시점에 최초 생성)
- * - `/lib/...` : 로컬에 설치된 `@entrylabs/entry` 모듈 (존재 시)
- * - `/debug-ui.js` : 디버그 패널 UI 모듈
- * - `/arrow/...` : 디버그 패널 UI가 사용하는 arrow-js
- * - `/api/expansionBlock/tts/read.mp3` : TTS 프록시 (playentry.org로 요청 전달)
- *
- * `run` 모드는 사전에 전체 작품을 묶지 않고 리소스는 있는 그대로 서비스하며,
- * `.ent` 파일은 사용자가 다운로드 버튼을 누를 때에만 실시간으로 압축하여 생성합니다.
+ * Light static server for `tess run`:
+ * - `/`: run page
+ * - `/project.json`: compiled work (asset links use served urls)
+ * - `/assets/...`: costume and sound files as on disk
+ * - `/temp/...`: the same files at the paths the Entry runner expects
+ * - `/<name>.ent`: download bundle, built on first request
+ * - `/lib/...`: locally installed `@entrylabs/entry`, if any
+ * - `/debug-ui.js`: debug panel UI module
+ * - `/api/expansionBlock/tts/read.mp3`: TTS proxy to playentry.org
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -27,8 +21,8 @@ import { assetRoutes, withServedAssets } from './asset-routes.ts';
 import { makeEntryBundle } from '@tess/compiler';
 import type { AssetFile, EntryProject, SourceMap } from '@tess/compiler';
 
-/** 
- * `serveProject` 함수가 서버를 띄울 때 사용하는 옵션입니다. 
+/**
+ * Options for `serveProject`.
  *
  * @example
  * ```typescript
@@ -51,13 +45,13 @@ export interface ServeOptions {
   boost?: boolean;
 }
 
-/** 
- * 현재 실행 중인 서버 객체이며, CLI에서 서버를 제어하기 위한 핸들러를 제공합니다. 
+/**
+ * Handle of the running server for the CLI.
  *
  * @example
  * ```typescript
  * const server = await serveProject(options);
- * console.log(`서버가 ${server.url} 에서 실행 중입니다.`);
+ * console.log(`serving at ${server.url}`);
  * await server.close();
  * ```
  */
@@ -72,17 +66,41 @@ export interface RunningServer {
   }): void;
 }
 
-// entryjs 의 tts 읽어주기(block_ai_utilize_tts.js)는 `${Entry.baseUrl}/api/expansionBlock/tts/read.mp3?...`
-// 로 브라우저에서 직접 요청한다. Entry.baseUrl 기본값은 location.origin(우리 서버)이라
-// 이 경로가 여기로 들어오는데, playentry.org 로 바로 요청하게 바꾸면(baseUrl 을 그렇게
-// 정하면) playentry.org 가 CORS 허용 헤더를 안 줘서 브라우저가 그냥 막아 버린다(서버
-// 쪽 요청은 CORS 대상이 아니다). 그래서 이 서버가 대신 playentry.org 로 요청해서
-// 그 응답(mp3)을 그대로 돌려준다 — 브라우저 입장에서는 항상 같은 origin(우리 서버)
-// 이라 CORS 문제가 없다.
+// entryjs TTS (block_ai_utilize_tts.js) requests `${Entry.baseUrl}/api/expansionBlock/tts/read.mp3?...`
+// from the browser; baseUrl is this server, and playentry.org sends no CORS headers, so the request is
+// forwarded server-side and the mp3 returned same-origin.
 const TTS_PROXY_PATH = '/api/expansionBlock/tts/read.mp3';
+
+/** Every control character but tab and line feed. */
+const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+
+/** Text for the terminal, without control characters. */
+function plainText(value: unknown): string {
+  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
+  return text.replace(CONTROL_CHARS, ' ');
+}
+
+/** Whether the Host header names this machine; other names reached it through DNS rebinding. */
+function isLoopbackHost(host: string | undefined): boolean {
+  const name = (host ?? '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+  return name === '127.0.0.1' || name === 'localhost' || name === '::1';
+}
+
+/** Whether a request carries no origin, or this server's own. */
+function isOwnOrigin(request: http.IncomingMessage): boolean {
+  const origin = request.headers.origin;
+  return origin === undefined || origin === `http://${request.headers.host}`;
+}
+
+/** Whether `target` lies in `dir` itself, not in a sibling that shares its prefix. */
+function isInside(dir: string, target: string): boolean {
+  const relative = path.relative(dir, target);
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
@@ -94,17 +112,14 @@ const MIME: Record<string, string> = {
   '.ent': 'application/octet-stream',
 };
 
-// jsDelivr 는 npm 패키지 전체 크기가 150MB 를 넘으면 그 패키지의 어떤 파일이든 403 으로
-// 거부한다(`Package size exceeded the configured limit of 150 MB.`) — @entrylabs/entry 는
-// 그 한도를 넘어서 jsDelivr 로는 아예 못 받아 온다(entry.min.js 조차 403). 같은 파일을
-// unpkg 는 문제없이 준다(같은 npm 레지스트리에서 직접 서빙하며 패키지 전체 크기 제한이 없다).
+// jsDelivr refuses every file of npm packages over 150MB (403); @entrylabs/entry exceeds it,
+// so it comes from unpkg, which has no such limit.
 const CDN = 'https://unpkg.com/@entrylabs/entry@4.0.22';
 
 const DEBUG_UI_FILE = fileURLToPath(new URL('./debug-ui.ts', import.meta.url));
 
 /**
- * 브라우저로 내보낼 디버그 패널 소스입니다. tessvm 서버도 같은 파일을 같은 주소로
- * 내보내므로 두 실행기가 똑같은 패널을 씁니다.
+ * Debug panel source for the browser; the tessvm server serves the same file at the same url.
  *
  * The debug panel is authored in TypeScript but served to a browser, so the
  * annotations are erased on the way out. Stripping replaces types with spaces,
@@ -114,8 +129,8 @@ export function debugUiSource() {
   return stripTypeScriptTypes(fs.readFileSync(DEBUG_UI_FILE, 'utf-8'), { mode: 'strip' });
 }
 
-/** 
- * `run` 명령어가 기본적으로 사용하는 포트 번호입니다. 
+/**
+ * Default port of `run`.
  *
  * @example
  * ```typescript
@@ -124,11 +139,11 @@ export function debugUiSource() {
  */
 export const DEFAULT_PORT = 2013;
 
-// preact 는 dist/preact.mjs 한 파일이면 된다 — 다른 파일을 부르지 않는 ESM 이다.
-/** 
- * 디버그 패널이 사용하는 preact 패키지의 `dist` 폴더 경로를 찾습니다. 찾지 못하면 `null`을 반환합니다. 
+// preact needs only dist/preact.mjs, an ESM with no imports.
+/**
+ * `dist` folder of the preact the debug panel uses, or `null`.
  *
- * @returns preact의 dist 폴더 절대 경로 또는 `null`
+ * @returns absolute path or `null`
  *
  * @example
  * ```typescript
@@ -143,11 +158,11 @@ export function findPreactDir() {
   }
 }
 
-/** 
- * 프로젝트에 `entryjs`가 설치되어 있으면 해당 폴더 경로를 반환합니다.
+/**
+ * Folder of an installed entryjs, or `null`.
  *
- * @param from 탐색을 시작할 경로 (기본값: 현재 작업 디렉터리)
- * @returns `@entrylabs/entry` 폴더 절대 경로 또는 `null`
+ * @param from start path (default: cwd)
+ * @returns absolute `@entrylabs/entry` path or `null`
  *
  * @example
  * ```typescript
@@ -166,12 +181,11 @@ export function findLocalRuntime(from = process.cwd()) {
 }
 
 /**
- * 작품을 브라우저에서 실행할 수 있는 서버를 띄웁니다.
+ * Starts a server running the work in the browser. Assets are served from disk as is;
+ * the `.ent` is built only when requested.
  *
- * 리소스는 디스크에 있는 파일을 그대로 내보내며(작품을 미리 묶지 않음), `.ent` 파일은 사용자가 다운로드를 요청할 때만 생성합니다.
- *
- * @param options 서버 실행 옵션
- * @returns 실행 중인 서버 제어 객체를 반환하는 프로미스
+ * @param options server options
+ * @returns running server handle
  *
  * @example
  * ```typescript
@@ -186,20 +200,19 @@ export function serveProject({
   const localRuntime = findLocalRuntime(cwd);
   const preactDir = findPreactDir();
   const base = localRuntime ? '/lib' : CDN;
-  // 엔트리 기본 그림(확인 단추 · 좌표계 …)을 가져올 곳. 부스트 모드는 WebGL 이라
-  // 다른 origin 의 그림을 텍스처로 못 올리므로(entryjs 가 crossOrigin 없이 Image 를
-  // 만든다) 늘 우리 서버를 거치게 하고, 파일이 없으면 아래에서 CDN 으로 대신 받아 준다.
+  // Source of Entry's default images. Boost (WebGL) cannot upload cross-origin images (entryjs makes
+  // Images without crossOrigin), so they always go through this server, proxied from the CDN when missing.
   const mediaBase = localRuntime || boost ? '/lib' : CDN;
   const entName = `${safeName(name)}.ent`;
 
   let currentProject = project;
   let currentAssets = assets;
   let currentSourceMap = sourceMap;
-  // 주소 -> 실제 파일. 엔트리의 temp/… 주소와 디스크 그대로의 주소를 함께 담는다.
+  // url -> file, for both Entry's temp/... urls and on-disk paths.
   let assetFiles = new Map<string, string>();
-  // fileurl 을 서빙 주소로 바꾼 사본. 내려받는 .ent 는 원본 쪽으로 만든다.
+  // Copy with fileurl rewritten to served urls; the downloaded .ent uses the original.
   let servedProject = project;
-  // .ent 는 실제로 요청받기 전까지 만들지 않는다.
+  // The .ent is built only when requested.
   let cachedBundle: Promise<Buffer> | null = null;
   const reloadClients = new Set<http.ServerResponse>();
 
@@ -221,7 +234,13 @@ export function serveProject({
   };
 
   const server = http.createServer((request, response) => {
-    const url = decodeURIComponent((request.url ?? '/').split('?')[0]);
+    let url: string;
+    try {
+      url = decodeURIComponent((request.url ?? '/').split('?')[0] ?? '/');
+    } catch {
+      return send(response, 400, '.txt', 'bad request');
+    }
+    if (!isLoopbackHost(request.headers.host)) return send(response, 403, '.txt', 'forbidden');
 
     if (reload && url === '/__reload') {
       response.writeHead(200, {
@@ -235,18 +254,21 @@ export function serveProject({
       return;
     }
 
-    if (request.method === 'POST' && url === '/__log') return receiveLog(request, response);
+    if (request.method === 'POST' && url === '/__log') {
+      if (!isOwnOrigin(request)) return send(response, 403, '.txt', 'forbidden');
+      return receiveLog(request, response);
+    }
     if (url === TTS_PROXY_PATH) return proxyTts(request, response);
 
     if (url === '/' || url === '/index.html') return send(response, 200, '.html', renderPage());
     if (url === '/project.json') return send(response, 200, '.json', JSON.stringify(servedProject));
     if (url === '/sourcemap.json') return send(response, 200, '.json', JSON.stringify(currentSourceMap));
     if (url === `/${entName}`) {
-      // 여기서 처음으로 작품을 묶는다 — 내려받기를 누르지 않으면 묶을 일이 없다.
+      // First bundling happens here, only when download is pressed.
       cachedBundle ??= makeEntryBundle(currentProject, currentAssets);
       return cachedBundle.then(
         (bytes: Buffer) => send(response, 200, '.ent', bytes),
-        (error: Error) => send(response, 500, '.html', `<h1>작품을 묶지 못했습니다: ${error.message}</h1>`),
+        (error: Error) => send(response, 500, '.txt', `작품을 묶지 못했습니다: ${plainText(error.message)}`),
       );
     }
 
@@ -254,16 +276,16 @@ export function serveProject({
 
     if (localRuntime && url.startsWith('/lib/')) {
       const target = path.join(localRuntime, url.slice('/lib/'.length));
-      if (target.startsWith(localRuntime) && fs.existsSync(target)) return sendFile(response, target);
+      if (isInside(localRuntime, target) && fs.existsSync(target)) return sendFile(response, target);
     }
     if (!localRuntime && boost && url.startsWith('/lib/')) return proxyRuntimeFile(url, response);
 
     if (url === DEBUG_UI_PATH) return send(response, 200, '.js', debugUiSource());
 
-    // 디버그 패널 UI 가 import 하는 preact
+    // preact imported by the debug panel UI
     if (preactDir && url.startsWith(PREACT_PATH)) {
       const target = path.join(preactDir, url.slice(PREACT_PATH.length));
-      if (target.startsWith(preactDir) && fs.existsSync(target)) return sendFile(response, target);
+      if (isInside(preactDir, target) && fs.existsSync(target)) return sendFile(response, target);
     }
 
     return send(response, 404, '.html', '<h1>404</h1>');
@@ -288,17 +310,15 @@ export function serveProject({
       resolve({
         url: `http://127.0.0.1:${actual}/`,
         runtime: localRuntime ? '설치된 @entrylabs/entry' : `CDN ${CDN.replace(/^https:\/\//, '')}`,
-        // /__reload 의 SSE 연결은 브라우저가 열려 있는 한 계속 붙어 있어서,
-        // 그냥 server.close() 만 부르면 콜백이 영영 안 불려 Ctrl+C 로도 못 끝난다
-        // (Node 는 켜져 있는 커넥션이 다 끝나야 close 콜백을 부른다). 그래서
-        // SSE 응답을 먼저 끝내고, 혹시 남은 커넥션까지 강제로 닫아 준다.
+        // The /__reload SSE stays open while a browser is open, so server.close() alone never calls back and
+        // Ctrl+C hangs; end SSE responses first and force-close remaining connections.
         close: () => {
           for (const client of reloadClients) client.end();
           reloadClients.clear();
           server.closeAllConnections?.();
           return new Promise<void>((done) => { server.close(() => done()); });
         },
-        /** 다시 컴파일한 작품으로 갈아 끼우고, 열려 있는 브라우저를 새로고침한다 */
+        /** Swaps in a recompiled work and reloads open browsers. */
         update({ project: nextProject, assets: nextAssets = [], sourceMap: nextSourceMap = {} }) {
           currentProject = nextProject;
           currentAssets = nextAssets;
@@ -311,7 +331,7 @@ export function serveProject({
   });
 }
 
-/** 브라우저에서 실행하다 난 panic 을 받아서 이 서버를 띄운 터미널에 그대로 찍는다 */
+/** Prints panics from the browser to the terminal that started this server. */
 function receiveLog(request: http.IncomingMessage, response: http.ServerResponse) {
   let body = '';
   request.on('data', (chunk: Buffer) => {
@@ -322,16 +342,16 @@ function receiveLog(request: http.IncomingMessage, response: http.ServerResponse
     try {
       const { kind, message, stack, time } = JSON.parse(body);
       const when = new Date(time ?? Date.now()).toLocaleTimeString('ko-KR', { hour12: false });
-      console.error(`\n[${when}] 엔트리 실행 중 ${kind ?? '오류'}: ${message ?? '(메시지 없음)'}`);
-      if (stack) console.error(stack);
+      console.error(`\n[${when}] 엔트리 실행 중 ${plainText(kind ?? '오류')}: ${plainText(message ?? '(메시지 없음)')}`);
+      if (stack) console.error(plainText(stack));
     } catch {
-      // 로그 본문을 못 읽어도 서버는 계속 돈다
+      // An unreadable log body does not stop the server.
     }
     response.writeHead(204).end();
   });
 }
 
-/** tts 읽어주기 요청을 playentry.org 로 대신 보내고 mp3 응답을 그대로 돌려준다 (TTS_PROXY_PATH 주석 참고) */
+/** Forwards TTS requests to playentry.org and returns the mp3 (see TTS_PROXY_PATH). */
 async function proxyTts(request: http.IncomingMessage, response: http.ServerResponse) {
   const target = `https://playentry.org${request.url}`;
   try {
@@ -343,21 +363,18 @@ async function proxyTts(request: http.IncomingMessage, response: http.ServerResp
     response.writeHead(200, { 'content-type': upstream.headers.get('content-type') ?? 'audio/mpeg' });
     Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(response);
   } catch (error) {
-    send(response, 502, '.html', `<h1>tts 요청을 playentry.org 로 보내지 못했습니다: ${(error as Error).message}</h1>`);
+    send(response, 502, '.txt', `tts 요청을 playentry.org 로 보내지 못했습니다: ${plainText((error as Error).message)}`);
   }
 }
 
 /**
- * 실행기 파일 하나를 CDN 에서 대신 받아 우리 origin 으로 내보낸다.
- *
- * 부스트 모드는 WebGL 로 그리는데, entryjs 는 기본 그림을 `crossOrigin` 없이
- * `new Image()` 로 받아서(GEHelper.newSpriteWithCallback) CDN 에서 온 그림이면
- * 캔버스가 오염된 것으로 취급돼 `texImage2D` 가 SecurityError 로 막힌다 — 확인
- * 단추 같은 기본 그림이 통째로 안 보이고 그 프레임 렌더가 끊긴다.
+ * Proxies one runner file from the CDN onto this origin. In boost mode entryjs loads default images
+ * without `crossOrigin` (GEHelper.newSpriteWithCallback), so CDN images taint the canvas and
+ * `texImage2D` throws SecurityError.
  */
 async function proxyRuntimeFile(url: string, response: http.ServerResponse) {
   const rest = url.slice('/lib/'.length);
-  // 남의 경로로 새어 나가지 않게 한다 — 이 프록시는 그 패키지 안만 내보낸다
+  // Only files inside that package are proxied.
   if (rest.split('/').includes('..')) return send(response, 404, '.html', '<h1>404</h1>');
   try {
     const upstream = await fetch(`${CDN}/${rest}`);
@@ -372,8 +389,7 @@ async function proxyRuntimeFile(url: string, response: http.ServerResponse) {
 function send(response: http.ServerResponse, status: number, ext: string, body: string | Buffer) {
   response.writeHead(status, {
     'content-type': MIME[ext] ?? 'application/octet-stream',
-    // 이 서버는 고칠 때마다 다시 띄우는 개발용이다. 브라우저가 한 번 받아 둔
-    // project.json 이나 debug-ui.js 를 계속 쓰면, 고친 게 새로고침해도 안 나온다.
+    // A development server restarted on every edit; cached project.json or debug-ui.js would hide changes.
     'cache-control': 'no-store',
   });
   response.end(body);

@@ -1,10 +1,4 @@
-/**
- * 작품을 혼자 도는 한 덩어리로 내보내는 `tessvm export` 를 확인합니다.
- *
- * 실제로 도는지는 브라우저에서 봐야 하므로, 여기서는 그 덩어리가 도는 데 필요한 모양을
- * 갖췄는지를 지킵니다 — 모듈이 전부 들어갔는지, 주소가 덩어리 안을 가리키는지, 모양과
- * 소리가 같이 실렸는지.
- */
+/** Checks `tessvm export` bundles: all modules included, urls pointing inside, assets carried. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +8,7 @@ import zlib from 'node:zlib';
 import { compileProject } from '@tess/compiler';
 import { exportHtml, exportZip } from '../packages/tessvm/src/node/export.ts';
 
-/** 1x1 png. 컴파일러가 실제 파일을 읽으므로 진짜 바이트가 필요합니다. */
+/** 1x1 png; the compiler reads the real file, so real bytes are needed. */
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64',
@@ -67,7 +61,7 @@ test('zip 으로 내보내면 페이지·작품·모듈·에셋이 모두 들어
   assert.equal(made.assets, 1);
   assert.equal(made.kernel, 'none');
 
-  // 정적 서버는 `.ts` 를 브라우저가 실행하지 않는 형식으로 내주므로 `.js` 로 나가야 한다.
+  // Static output must use `.js`, since browsers do not run `.ts` as served.
   for (const name of files.keys()) {
     assert.ok(!name.endsWith('.ts'), name);
   }
@@ -75,7 +69,7 @@ test('zip 으로 내보내면 페이지·작품·모듈·에셋이 모두 들어
   assert.match(boot, /from '\.\.\/runtime\/engine\.js'/);
   assert.doesNotMatch(boot, /from '[^']*\.ts'/);
 
-  // 작품이 가리키는 주소가 덩어리 안의 파일이어야 한다.
+  // The work's urls must point at files inside the bundle.
   const served = JSON.parse(files.get('project.json')!.toString('utf-8'));
   const fileurl = served.objects[0].sprite.pictures[0].fileurl;
   assert.match(fileurl, /^assets\//);
@@ -87,16 +81,16 @@ test('단일 html 은 모듈·작품·에셋을 글 안에 담고 커널을 끈 
   const made = exportHtml({ project: project!, assets, name: '내보내기', kernel: false });
   const html = made.data.toString('utf-8');
 
-  // 모듈은 blob 주소를 받으므로 상대 주소가 남아 있으면 안 된다.
+  // Modules get blob urls, so no relative url may remain.
   assert.match(html, /tessvm\/web\/boot\.ts/);
   assert.match(html, /tessvm\/runtime\/engine\.ts/);
   assert.ok(!html.includes('../runtime/engine.ts'));
-  // 모양은 worker 가 아니라 이 스레드에서 읽어야 페이지가 담아 둔 파일에 닿는다.
+  // Costumes are read on this thread, not a worker, to reach the page's stored files.
   assert.match(html, /preferWorkers = false/);
-  // 작품 주소는 그대로 두고, 그 파일을 fetch 가 대신 내준다.
+  // The work's urls stay; fetch serves those files instead.
   assert.match(html, /\\"fileurl\\":\\"temp\//);
   assert.match(html, new RegExp(PNG.toString('base64').slice(0, 24)));
-  // 실행 모듈은 글 안에 문자열로 들어 있으므로 따옴표가 한 번 더 감싸 있습니다.
+  // Runtime modules are embedded as strings, so they carry one more layer of quotes.
   assert.match(html, /\\"kernelUrl\\":null/);
   assert.equal(made.assets, 1);
 });

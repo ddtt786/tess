@@ -1,14 +1,12 @@
 /**
- * @fileoverview 브라우저에서 tessvm 을 띄우는 진입점입니다.
- *
- * 작품을 받아 렌더러·소리·입력을 붙이고 프레임 루프를 돌립니다. 화면에 얹는 것 중
- * 캔버스에 그릴 이유가 없는 것(대답 입력칸, 실행 단추, 상태 표시)은 HTML 로 둡니다 —
- * 해상도를 올려도 흐려지지 않고, 모바일 키보드도 그대로 동작합니다.
+ * @fileoverview Browser entry of tessvm: attaches renderer, audio and input and runs the frame loop.
+ * UI that needs no canvas (answer input, start button, status) stays HTML.
  */
 import { Vm, type EntryProjectLike, type EntryUser, type VariableStore } from '../runtime/engine.ts';
 import { PixiRenderer } from '../render/renderer.ts';
 import { EntryTtsEngine, WebAudioEngine } from '../audio/sound.ts';
 import { EntryTranslator } from './translate.ts';
+import { EntrySpeechRecognizer } from './speech-recognition.ts';
 import { mountChartWindow } from './chart-view.ts';
 import { LIST_MIN_SIZE } from '../render/overlay.ts';
 import { setStageSize, stage, type Entity } from '../runtime/model.ts';
@@ -282,7 +280,7 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
   frame.className = 'tessvm-frame';
   view.appendChild(frame);
 
-  // 엔트리에서 부스트 모드는 그리는 방식까지 바꾸므로 렌더러도 같이 받습니다.
+  // Boost mode also changes rendering in Entry, so the renderer gets it too.
   const boost = options.boost ?? false;
   const renderer = new PixiRenderer({
     parent: frame,
@@ -329,6 +327,7 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
     answerVisible: () => vm.answerVisible,
     timer: () => vm.timerValue(),
     timerVisible: () => vm.timerVisible,
+    stt: () => ({ label: vm.sttLabel, value: vm.sttValue, visible: vm.sttVisible }),
     scene: () => vm.currentSceneId,
   });
   // Nothing runs until every costume and every sound is in. Entry holds a work
@@ -379,13 +378,25 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
     question.hide();
   };
 
-  // 차트 창도 엔트리처럼 캔버스 밖에 둡니다 — 표 창만 캔버스에 남습니다.
-  const chartWindow = mountChartWindow(frame, () => vm.openTable(null));
-  const originalTable = renderer.showTable.bind(renderer);
+  // Table and chart windows are HTML popups like Entry's, not drawn on the canvas.
+  const stopRun = () => {
+    vm.stop();
+    vm.reset();
+    renderer.flush();
+  };
+  const chartWindow = mountChartWindow(frame, () => vm.openTable(null), {
+    stop: stopRun,
+    togglePause: () => {
+      if (vm.state === 'run') vm.pause();
+      else if (vm.state === 'pause') vm.start();
+    },
+    paused: () => vm.state === 'pause',
+  });
   renderer.showTable = (table, chart = null) => {
-    originalTable(table, chart);
     if (table && chart !== null && table.charts?.[chart]) {
       chartWindow.show(table, chart);
+    } else if (table && chart === null) {
+      chartWindow.showTable(table, vm.tables);
     } else {
       chartWindow.hide();
     }
@@ -396,6 +407,9 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
   // names none of them binds listeners that never fire.
   const extras = bindExtras(vm, renderer, frame, view, cleanups);
   cleanups.push(() => extras.dispose());
+  const recognizer = new EntrySpeechRecognizer(extras.askMicrophone, frame);
+  vm.recognizer = recognizer;
+  cleanups.push(() => recognizer.dispose());
   const syncCursor = bindInput(
     vm,
     renderer,
@@ -450,12 +464,20 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
   let frames = 0;
   let accumulated = 0;
 
+  // Set by `start`: the next frame only paints, so the press shows before a heavy first tick.
+  let paintBeforeTick = false;
   const step = (now: number) => {
     // `advance` reports what it can itself; this is the last net, so a throw
     // from anywhere in a frame ends the run with a reason instead of leaving a
     // frozen canvas and a driver that keeps calling back into the same throw.
     try {
-      vm.advance(now);
+      if (paintBeforeTick && vm.state === 'run') {
+        paintBeforeTick = false;
+        renderer.flush();
+      } else {
+        paintBeforeTick = false;
+        vm.advance(now);
+      }
     } catch (error) {
       vm.fail(error);
     }
@@ -490,13 +512,11 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
       // Keys are read from the player, so it has to hold focus before the work
       // can be played at all.
       (options.keyTarget ?? view).focus?.({ preventScroll: true });
+      const fresh = vm.state === 'stop';
       vm.start();
+      paintBeforeTick = fresh;
     },
-    stop: () => {
-      vm.stop();
-      vm.reset();
-      renderer.flush();
-    },
+    stop: stopRun,
     pause: () => vm.pause(),
     relayout: resize,
     setStageSize(width: number, height: number) {
@@ -682,17 +702,6 @@ function bindInput(
       sliding = slider;
       renderer.overlayView?.dragSlider(slider, vm.mouseX);
       renderer.flush();
-      event.preventDefault();
-      return;
-    }
-    // A press on the table window belongs to the window: the close button takes
-    // it down, and the rest of it swallows the press the way entry's modal does.
-    const onTable = renderer.overlayView?.tableAt(vm.mouseX, -vm.mouseY);
-    if (onTable) {
-      if (onTable === 'close') {
-        vm.openTable(null);
-        renderer.flush();
-      }
       event.preventDefault();
       return;
     }

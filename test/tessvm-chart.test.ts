@@ -1,9 +1,6 @@
 /**
- * 차트 창(`packages/tessvm/src/web/chart-view.ts`)을 확인합니다.
- *
- * 엔트리도 차트는 캔버스가 아니라 모달로 띄우므로(`DataTable.createChart`), 여기서도
- * HTML 로 올립니다. 브라우저 모듈이라 노드 타입 검사에서 빠져 있어, 다른 브라우저
- * 모듈 테스트와 같은 방식으로 타입만 지운 원본을 jsdom 위에 올립니다.
+ * Checks the table and chart popups (`packages/tessvm/src/web/chart-view.ts`): Entry's `ModalTable` /
+ * `ModalChart` in the runner's paper-card look; loaded type-stripped on jsdom.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,7 +29,7 @@ interface TableLike {
   revision?: number;
 }
 
-/** 한 계열짜리 표 하나에 차트 네 가지를 모두 달아 둔 것. */
+/** One single-series table with all four chart kinds. */
 function sampleTable(): TableLike {
   return {
     name: '판매',
@@ -52,7 +49,7 @@ function sampleTable(): TableLike {
   };
 }
 
-/** 차트 창을 jsdom 에 올린다 — 실행 페이지가 무대 옆에 올리는 것과 같은 자리다. */
+/** Loads the popup on jsdom for a stage, with recorded run controls. */
 function mountChart(t: any) {
   const dom = new JSDOM('<!doctype html><body><div id="stage"><div id="frame"></div></div></body>', {
     pretendToBeVisual: true,
@@ -78,18 +75,26 @@ function mountChart(t: any) {
 
   const frame = dom.window.document.getElementById('frame')!;
   const closed: number[] = [];
-  const window_ = (sandbox.mount as Function)(frame, () => closed.push(1)) as {
+  const run = { stops: 0, paused: false };
+  const controls = {
+    stop: () => { run.stops += 1; },
+    togglePause: () => { run.paused = !run.paused; },
+    paused: () => run.paused,
+  };
+  const window_ = (sandbox.mount as Function)(frame, () => closed.push(1), controls) as {
     show(table: TableLike, chart: number): void;
+    showTable(table: TableLike, tables?: TableLike[]): void;
     hide(): void;
     sync(): void;
     dispose(): void;
   };
-  const find = (selector: string) => frame.querySelector(selector);
-  const all = (selector: string) => Array.from(frame.querySelectorAll(selector));
+  const document = dom.window.document;
+  const find = (selector: string) => document.querySelector(selector);
+  const all = (selector: string) => Array.from(document.querySelectorAll(selector));
   return {
-    dom, frame, closed, chart: window_, find, all,
+    dom, frame, closed, run, chart: window_, find, all,
     sandbox,
-    /** 그림 조각만 — 눈금 선과 글자는 뺀다. */
+    /** Plot shapes only, without grid lines and labels. */
     marks: (tag: string) => all(`.tessvm-chart-plot ${tag}`),
     press(type: string, on: Element) {
       const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
@@ -102,16 +107,39 @@ test('차트 창은 작품이 담은 글자를 마크업이 아니라 글자로�
   const view = mountChart(t);
   const table = sampleTable();
   table.name = '<img src=x onerror="alert(1)">';
-  table.fields = ['<b>분기</b>', '서울', '부산'];
+  table.fields = ['<i>분기</i>', '서울', '부산'];
   table.charts[0]!.title = '<script>alert(1)</script>';
   view.chart.show(table, 0);
 
   assert.equal(view.find('img'), null, '이름에 담긴 태그는 태그가 되지 않습니다');
   assert.equal(view.find('script'), null);
-  assert.equal(view.find('b'), null);
-  assert.equal(view.find('.tessvm-chart-name')!.textContent, '<img src=x onerror="alert(1)">');
-  assert.equal(view.find('.tessvm-chart-title')!.textContent, '<script>alert(1)</script>');
-  assert.match(view.find('.tessvm-chart-legend')!.textContent ?? '', /<b>분기<\/b>|서울/);
+  assert.equal(view.find('.tessvm-chart-axis i'), null);
+  assert.equal(view.find('.tessvm-chart-name')!.textContent, '차트 보기');
+  assert.equal((view.find('.tessvm-chart-pick option') as HTMLOptionElement).textContent, '<script>alert(1)</script>');
+  assert.match(view.find('.tessvm-chart-axis')!.textContent ?? '', /가로축<i>분기<\/i>/);
+  assert.equal(view.find('.tessvm-chart-legend')!.textContent, '서울부산');
+});
+
+test('막대에 올리면 값이 뜨고, 그 글자도 마크업이 되지 않는다', (t) => {
+  const view = mountChart(t);
+  const table = sampleTable();
+  table.rows[0]![0] = '<b>1분기</b>';
+  view.chart.show(table, 0);
+
+  const titles = view.all('.tessvm-chart-plot rect title').map((title) => title.textContent);
+  assert.equal(titles[0], '<b>1분기</b> · 서울: 120');
+  assert.equal(view.find('.tessvm-chart-plot b'), null);
+});
+
+test('창은 실행기의 종이 카드 모양을 쓰고, 표 창은 머리 아이콘과 필드 줄 표시가 다르다', (t) => {
+  const view = mountChart(t);
+  assert.match(view.sandbox.style as string, /#fbfaf4/, '종이 바탕');
+  assert.doesNotMatch(view.sandbox.style as string, /#4f80ff/i, '엔트리의 파란 머리줄은 쓰지 않습니다');
+  view.chart.show(sampleTable(), 0);
+  assert.equal(view.find('.tessvm-chart-modal')!.classList.contains('is-table'), false);
+  view.chart.showTable(sampleTable());
+  assert.equal(view.find('.tessvm-chart-modal')!.classList.contains('is-table'), true);
+  assert.equal(view.all('.tessvm-sheet tr.tessvm-sheet-fields').length, 1);
 });
 
 test('막대 차트는 줄마다 계열 수만큼 막대를 세운다', (t) => {
@@ -120,20 +148,20 @@ test('막대 차트는 줄마다 계열 수만큼 막대를 세운다', (t) => {
 
   const bars = view.marks('rect');
   assert.equal(bars.length, 6, '세 줄 × 두 계열');
-  // 계열 색은 엔트리가 쓰는 열두 가지의 앞에서부터.
+  // Series colours start from Entry's twelve.
   assert.deepEqual(
     [...new Set(bars.map((bar) => bar.getAttribute('fill')))],
-    ['#4f80ff', '#f16670'],
+    ['#10a878', '#e8673b'],
   );
-  // 값이 큰 막대가 더 높다.
-  const first = bars.filter((bar) => bar.getAttribute('fill') === '#4f80ff');
+  // Larger values give taller bars.
+  const first = bars.filter((bar) => bar.getAttribute('fill') === '#10a878');
   assert.ok(
     Number(first[2]!.getAttribute('height')) > Number(first[1]!.getAttribute('height')),
     '150 이 90 보다 높습니다',
   );
   assert.ok(view.marks('line').length >= 2, '눈금 선');
   const ticks = view.all('.tessvm-chart-plot text').map((text) => text.textContent);
-  assert.ok(ticks.includes('0') && ticks.includes('150'), `읽히는 눈금: ${ticks.join(',')}`);
+  assert.ok(ticks.includes('0') && ticks.includes('100'), `읽히는 눈금: ${ticks.join(',')}`);
   assert.ok(ticks.includes('1분기'), '가로축 이름');
 });
 
@@ -145,34 +173,38 @@ test('꺾은선 차트는 계열마다 선을 하나씩 긋는다', (t) => {
   assert.equal(lines.length, 2);
   assert.equal(lines[0]!.getAttribute('points')!.split(' ').length, 3, '줄마다 꼭짓점 하나');
   assert.equal(lines[0]!.getAttribute('fill'), 'none');
-  assert.equal(lines[1]!.getAttribute('stroke'), '#f16670');
+  assert.equal(lines[1]!.getAttribute('stroke'), '#e8673b');
   assert.equal(view.marks('circle').length, 6, '꼭짓점마다 점');
-  // 양 끝의 가로축 이름은 그림 밖으로 넘지 않도록 안쪽으로 붙인다.
+  // Category axis: labels sit at slot centres, as billboard draws them.
   const ends = view.all('.tessvm-chart-plot text').filter((t) => t.textContent!.endsWith('분기'));
   assert.deepEqual(
     ends.map((text) => [text.textContent, text.getAttribute('text-anchor')]),
-    [['1분기', 'start'], ['2분기', 'middle'], ['3분기', 'end']],
+    [['1분기', 'middle'], ['2분기', 'middle'], ['3분기', 'middle']],
   );
 });
 
-test('원 차트는 줄마다 다른 색의 부채꼴을 그린다', (t) => {
+test('원 차트는 가로축 값별로 합쳐 큰 것부터 부채꼴을 그린다', (t) => {
   const view = mountChart(t);
-  view.chart.show(sampleTable(), 2);
+  const table = sampleTable();
+  table.rows.push(['1분기', 10, 0]);
+  view.chart.show(table, 2);
 
   const slices = view.marks('path');
   assert.equal(slices.length, 3);
   assert.deepEqual(
     slices.map((slice) => slice.getAttribute('fill')),
-    ['#4f80ff', '#f16670', '#6e5ae6'],
+    ['#10a878', '#e8673b', '#7a4ce8'],
   );
   for (const slice of slices) {
     assert.match(slice.getAttribute('d') ?? '', /^M [\d.-]+ [\d.-]+ L [\d.-]+ [\d.-]+ A /);
   }
-  // 조각 위에는 그 몫을 적는다 — 120 · 90 · 150 이면 33% · 25% · 42%.
-  const labels = view.all('.tessvm-chart-slice').map((text) => text.textContent);
-  assert.deepEqual(labels, ['33%', '25%', '42%']);
-  // 계열 표시는 줄 이름으로 — 엔트리가 원 차트에 붙이는 것과 같다.
-  assert.equal(view.find('.tessvm-chart-legend')!.textContent, '1분기2분기3분기');
+  // `getPieChart`: 3분기 150, 1분기 120 + 10, 2분기 90; no labels on slices.
+  assert.equal(view.all('.tessvm-chart-plot text').length, 0);
+  const side = view.find('.tessvm-chart-side') as HTMLElement;
+  assert.equal(side.hidden, false);
+  assert.equal(view.all('.tessvm-chart-side li').map((item) => item.textContent).join(','), '3분기,1분기,2분기');
+  assert.equal(side.querySelector('strong')!.textContent, '총합370');
+  assert.equal((view.find('.tessvm-chart-legend') as HTMLElement).hidden, true);
 });
 
 test('점 차트는 두 열을 가로·세로로 놓고 점을 찍는다', (t) => {
@@ -181,17 +213,14 @@ test('점 차트는 두 열을 가로·세로로 놓고 점을 찍는다', (t) =
 
   const dots = view.marks('circle');
   assert.equal(dots.length, 3);
-  assert.equal(dots[0]!.getAttribute('fill'), '#4f80ff');
-  // 서울이 가장 큰 줄(150)이 가장 오른쪽에 찍힌다.
+  assert.equal(dots[0]!.getAttribute('fill'), '#10a878');
+  // Seoul, the largest row (150), is rightmost.
   const xs = dots.map((dot) => Number(dot.getAttribute('cx')));
   assert.ok(xs[2]! > xs[0]! && xs[0]! > xs[1]!, `가로 자리: ${xs.join(',')}`);
-  // 가로축도 줄 이름이 아니라 값으로 — 0·50·100·150 처럼 읽히는 수에 적고,
-  // 양 끝은 그림 밖으로 넘지 않도록 안쪽으로 붙인다.
-  const labels = view.all('.tessvm-chart-plot text:not([dominant-baseline])');
-  assert.deepEqual(
-    labels.map((text) => [text.textContent, text.getAttribute('text-anchor')]),
-    [['0', 'start'], ['50', 'middle'], ['100', 'middle'], ['150', 'end']],
-  );
+  // The x axis is by value too, labelled at round numbers.
+  const labels = view.all('.tessvm-chart-plot text:not([dominant-baseline])').map((text) => text.textContent);
+  assert.equal(labels[0], '90');
+  assert.equal(labels.at(-1), '150');
 });
 
 test('차트가 둘 이상이면 드롭다운으로 고를 수 있다', (t) => {
@@ -211,25 +240,27 @@ test('차트가 둘 이상이면 드롭다운으로 고를 수 있다', (t) => {
   view.press('change', pick);
   assert.equal(view.marks('rect').length, 0);
   assert.equal(view.marks('path').length, 3, '고른 원 차트로 바뀝니다');
-  assert.equal(view.find('.tessvm-chart-title')!.textContent, '원 차트');
+  assert.equal((view.find('.tessvm-chart-side') as HTMLElement).hidden, false);
 });
 
-test('차트가 하나뿐인 표에는 드롭다운을 두지 않는다', (t) => {
+test('차트가 하나뿐이어도 Entry 처럼 드롭다운을 둔다', (t) => {
   const view = mountChart(t);
   const table = sampleTable();
   table.charts = [table.charts[0]!];
   view.chart.show(table, 0);
-  assert.equal((view.find('.tessvm-chart-pick') as HTMLSelectElement).hidden, true);
+  const pick = view.find('.tessvm-chart-pick') as HTMLSelectElement;
+  assert.equal(pick.hidden, false);
+  assert.equal(pick.options.length, 1);
 });
 
 test('창을 열 때 고른 차트가 드롭다운에도 그대로 뜬다', (t) => {
   const view = mountChart(t);
   view.chart.show(sampleTable(), 1);
   assert.equal((view.find('.tessvm-chart-pick') as HTMLSelectElement).value, '1');
-  assert.equal(view.find('.tessvm-chart-title')!.textContent, '꺾은선 차트');
-  // 없는 번호를 부르면 있는 것 중 가까운 쪽으로.
+  assert.equal(view.marks('polyline').length, 2, '꺾은선 차트');
+  // An unknown number picks the nearest existing chart.
   view.chart.show(sampleTable(), 9);
-  assert.equal(view.find('.tessvm-chart-title')!.textContent, '점 차트');
+  assert.equal((view.find('.tessvm-chart-pick') as HTMLSelectElement).value, '3');
 });
 
 test('닫기 단추는 창을 내려 달라고 알린다', (t) => {
@@ -245,17 +276,17 @@ test('닫기 단추는 창을 내려 달라고 알린다', (t) => {
   assert.equal(view.marks('rect').length, 0);
 });
 
-/** 엔트리의 모달처럼, 창 위의 누름은 뒤에 있는 무대가 받지 않는다. */
+/** Like Entry's modal, presses on the window do not reach the stage behind. */
 test('창 위의 누름은 무대로 새지 않는다', (t) => {
   const view = mountChart(t);
   view.chart.show(sampleTable(), 0);
   const stage = view.dom.window.document.getElementById('stage')!;
   let heard = 0;
-  stage.addEventListener('pointerdown', () => {
+  view.dom.window.document.addEventListener('pointerdown', () => {
     heard += 1;
   });
 
-  view.press('pointerdown', view.find('.tessvm-chart-card')!);
+  view.press('pointerdown', view.find('.tessvm-chart-modal')!);
   assert.equal(heard, 0);
 
   view.chart.hide();
@@ -287,7 +318,7 @@ test('그릴 것이 없는 차트는 그렇다고 알린다', (t) => {
   assert.equal(view.marks('rect').length, 0);
 });
 
-/** 눈금은 1·2·5 배수로 — 0, 10000, 20000 처럼 읽히는 수에만 선을 긋는다. */
+/** Ticks on 1/2/5 multiples, so lines fall on round numbers like 0, 10000, 20000. */
 test('눈금 간격은 읽히는 수로 잡는다', (t) => {
   const view = mountChart(t);
   const step = view.sandbox.tickStep as (span: number, count: number) => number;
@@ -295,4 +326,55 @@ test('눈금 간격은 읽히는 수로 잡는다', (t) => {
   assert.equal(step(8, 4), 2);
   assert.equal(step(0.4, 4), 0.1);
   assert.equal(step(0, 4), 1, '값이 하나뿐이어도 눈금은 있습니다');
+});
+
+test('표 창은 Entry 시트처럼 열 글자와 줄 번호를 붙이고 필드 줄을 1번으로 둔다', (t) => {
+  const view = mountChart(t);
+  const table = sampleTable();
+  table.rows[0]![0] = '<img src=x>';
+  view.chart.showTable(table);
+
+  assert.equal(view.find('.tessvm-chart-name')!.textContent, '테이블 보기');
+  assert.equal(view.find('img'), null);
+  assert.deepEqual(view.all('.tessvm-sheet thead th').map((cell) => cell.textContent), ['', 'A', 'B', 'C']);
+  const rows = view.all('.tessvm-sheet tbody tr').map((row) => Array.from(row.children).map((cell) => cell.textContent));
+  assert.deepEqual(rows[0], ['1', '분기', '서울', '부산']);
+  assert.deepEqual(rows[1], ['2', '<img src=x>', '120', '80']);
+  assert.equal(rows.length, 4);
+  assert.equal((view.find('.tessvm-chart-area') as HTMLElement).hidden, true, '차트 자리는 숨긴다');
+  assert.equal((view.find('.tessvm-chart-sheet') as HTMLElement).hidden, false);
+});
+
+test('표 창은 보이는 줄만 그리고 드롭다운으로 다른 표로 바꾼다', (t) => {
+  const view = mountChart(t);
+  const big: TableLike = {
+    name: '큰 표', fields: ['값'], rows: Array.from({ length: 5000 }, (_, index) => [index]), charts: [],
+  };
+  const small = sampleTable();
+  view.chart.showTable(big, [small, big]);
+
+  const drawn = view.all('.tessvm-sheet tbody tr:not(.tessvm-sheet-gap)');
+  assert.ok(drawn.length > 10 && drawn.length < 60, `그린 줄: ${drawn.length}`);
+  const pick = view.find('.tessvm-chart-pick') as HTMLSelectElement;
+  assert.deepEqual(Array.from(pick.options).map((option) => option.textContent), ['판매', '큰 표']);
+  assert.equal(pick.value, '1');
+
+  pick.value = '0';
+  view.press('change', pick);
+  assert.deepEqual(view.all('.tessvm-sheet thead th').map((cell) => cell.textContent), ['', 'A', 'B', 'C']);
+});
+
+test('아래 단추는 작품을 정지하거나 일시정지한다', (t) => {
+  const view = mountChart(t);
+  view.chart.show(sampleTable(), 0);
+  const pause = view.find('.tessvm-chart-pause')!;
+  assert.equal(pause.textContent, '작품 일시정지');
+
+  view.press('click', pause);
+  assert.equal(view.run.paused, true);
+  assert.equal(pause.textContent, '작품 다시 시작');
+
+  view.press('click', view.find('.tessvm-chart-stop')!);
+  assert.equal(view.run.stops, 1);
+  assert.equal(view.closed.length, 1, '정지하면 창도 내린다');
 });

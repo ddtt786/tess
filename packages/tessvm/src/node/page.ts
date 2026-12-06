@@ -1,9 +1,6 @@
 /**
- * @fileoverview 실행 페이지의 HTML 을 만듭니다.
- *
- * 번들러 없이 브라우저의 ES 모듈을 그대로 씁니다 — 서버가 `.ts` 에서 타입만 지워
- * 내보내고, 임포트 맵이 `pixi.js` 를 실제 파일로 이어 줍니다. 글꼴은 엔트리가 쓰는
- * 것과 같은 CSS 를 걸어야 글상자가 같은 모양으로 그려집니다.
+ * @fileoverview Run page HTML: native ES modules with type-stripped `.ts`, an import map for
+ * `pixi.js`, and Entry's font CSS.
  */
 import { DEBUG_PANEL_STYLE, DEBUG_UI_PATH, ENTRY_FONT_STYLES } from '@tess/player';
 import { ASK_FIELD_STYLE } from '../web/ask-style.ts';

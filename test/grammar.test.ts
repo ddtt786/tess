@@ -1,6 +1,4 @@
-/**
- * spec의 각 절에 나오는 코드가 문법에 맞는지 확인합니다.
- */
+/** Checks that the code in each spec section parses. */
 import test from 'node:test';
 import { assertParses, assertRejects, inObject } from './helpers.ts';
 
@@ -8,7 +6,7 @@ const ok = (name: string, code: string, kind?: string) => test(name, () => asser
 const okRaw = (name: string, code: string) => test(name, () => assertParses(code, name));
 const noRaw = (name: string, code: string) => test(name, () => assertRejects(code, name));
 
-// --- 3. 프로그램의 뼈대 -------------------------------------------------------
+// --- 3. Program structure ------------------------------------------------------
 okRaw('3.1 전역 변수 · 리스트', `
 var total_score = 0
 var game_title = "모험의 시작"
@@ -90,7 +88,7 @@ text "score_board":
 end
 `);
 
-// --- 4. 기본 문법 및 연산자 ---------------------------------------------------
+// --- 4. Basic syntax and operators ---------------------------------------------
 ok('4.1 블록 열기 세 가지', `
 if score >= 100:
   say "축하합니다!"
@@ -133,7 +131,7 @@ var e = not mouse_down
 var f = score >= 100 and score <= 200
 `);
 
-// --- 5. 제어 흐름 -------------------------------------------------------------
+// --- 5. Control flow -----------------------------------------------------------
 ok('5.1 if / else', `
 if score >= 50:
   say "통과!"
@@ -189,7 +187,7 @@ stop them
 stop all
 `);
 
-// --- 6. 이벤트 ----------------------------------------------------------------
+// --- 6. Events -----------------------------------------------------------------
 okRaw('6. 이벤트 전체', `
 object "o":
   when start do
@@ -225,7 +223,7 @@ object "o":
 end
 `);
 
-// --- 7. 신호와 복제본 ---------------------------------------------------------
+// --- 7. Signals and clones -----------------------------------------------------
 ok('7.1 · 7.2 · 7.3 신호 · 복제 · 장면', `
 send "monster_spawn"
 call "stage_clear"
@@ -239,7 +237,7 @@ jump next
 jump back
 `);
 
-// --- 8. 오브젝트 제어 ---------------------------------------------------------
+// --- 8. Object control ---------------------------------------------------------
 ok('8.1 위치와 이동', `
 x = 100
 y = -50
@@ -266,7 +264,7 @@ look "mouse"
 look "enemy"
 `);
 
-// `in` 은 같은 줄에서만 지속 시간을 잇습니다. 다음 줄에서 시작하면 `in <리스트> add` 문입니다.
+// `in` continues a duration only on the same line; on a new line it starts `in <list> add`.
 ok('8.1 · 8.2 다음 줄의 in 은 지속 시간이 아니다', `
 list 기록 = []
 move 20 20
@@ -326,7 +324,7 @@ text_underline = true
 text_strikethrough = true
 `, 'text');
 
-// --- 9. 붓 --------------------------------------------------------------------
+// --- 9. Brush ------------------------------------------------------------------
 ok('9.1 · 9.2 붓', `
 start draw
 forward 50
@@ -350,7 +348,7 @@ draw_width = 5
 draw_alpha = 70
 `);
 
-// --- 10. 소리 ------------------------------------------------------------------
+// --- 10. Sound -----------------------------------------------------------------
 ok('10. 소리', `
 play sound "jump"
 play sound "laser" for 0.5
@@ -367,7 +365,7 @@ stop sound this
 stop sound all
 `);
 
-// --- 11. 판단 및 상태 값 --------------------------------------------------------
+// --- 11. Judgements and state values -------------------------------------------
 ok('11.1 상태 값', `
 if mouse_down: forward 5 end
 if clicked: say "클릭!" end
@@ -393,7 +391,7 @@ if type(score) == "number":
 end
 `);
 
-// --- 12. 계산 및 내장 함수 -------------------------------------------------------
+// --- 12. Calculation and builtin functions -------------------------------------
 ok('12.1 수학 함수', `
 var p = 2 ** 4
 var root = 25 ** 0.5
@@ -460,7 +458,7 @@ var g = from_hex(#ff0000, green)
 var b = from_hex(#ff0000, blue)
 `);
 
-// --- 13. 자료 --------------------------------------------------------------------
+// --- 13. Data ------------------------------------------------------------------
 ok('13.2 리스트', `
 var first = scores[0]
 scores[0] = 95
@@ -484,7 +482,7 @@ show answer
 hide answer
 `);
 
-// --- 14. 함수 ---------------------------------------------------------------------
+// --- 14. Functions -------------------------------------------------------------
 okRaw('14.1 함수 정의와 호출', `
 function add(a, b):
   return a + b
@@ -528,7 +526,7 @@ end
 var result = sum_numbers(10)
 `);
 
-// --- 주석 · 공백 ------------------------------------------------------------------
+// --- Comments and whitespace ---------------------------------------------------
 okRaw('주석만 있는 파일', '# 주석만 있어도 됩니다\n');
 okRaw('빈 파일', '');
 okRaw('CRLF 줄바꿈', 'object "o":\r\n  when start do\r\n    say "hi"\r\n  end\r\nend\r\n');
@@ -538,7 +536,7 @@ font_color = #00FF00
 # 여기는 통째로 주석
 `, 'text');
 
-// --- 줄바꿈 경계 (같은 줄 가드) -----------------------------------------------------
+// --- Line boundaries (same-line guard) -----------------------------------------
 ok('인자 없는 show 다음 줄이 식별자로 시작', `
 show
 score = 1
@@ -564,7 +562,7 @@ move 50 -30
 go -10 -20
 `);
 
-// --- 실패해야 하는 입력 -------------------------------------------------------------
+// --- Inputs that must fail -----------------------------------------------------
 noRaw('end 가 없는 블록', 'object "o":\n  when start do\n    say "hi"\nend');
 noRaw('닫히지 않은 문자열', 'object "o":\n  when start do\n    say "hi\n  end\nend');
 noRaw('이름 없는 scene', 'scene:\nend');

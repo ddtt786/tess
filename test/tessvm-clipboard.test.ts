@@ -1,13 +1,7 @@
 /**
- * 클립보드와 마우스 잠금을 보는 사람에게 묻고 알리는 자리를 확인합니다
- * (`packages/tessvm/src/web/extras.ts`).
- *
- * 복사는 허용 창으로 묻지만 붙여넣기는 묻지 않으므로, 그 대신 읽었다는 알림이 떴다가
- * 스스로 사라집니다. 대답 입력칸은 붙여넣은 글이 칸에 그대로 보이므로 뺍니다.
- * 허용 창의 `다시 묻지 않기` 를 켜면 그 답을 페이지가 사는 동안 기억합니다.
- *
- * 브라우저 모듈이라 노드 타입 검사에서 빠져 있어, 다른 브라우저 모듈 테스트와 같은
- * 방식으로 타입만 지운 원본을 jsdom 위에 올립니다.
+ * Checks clipboard and pointer-lock prompts (`packages/tessvm/src/web/extras.ts`): copy asks, paste
+ * shows a self-dismissing notice (not for the answer input), and `다시 묻지 않기` is remembered per page.
+ * Loaded type-stripped on jsdom.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,13 +14,10 @@ import { JSDOM } from 'jsdom';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** 무대를 그리지 않는 렌더러. 붙여넣기에는 이 자리만 있으면 된다. */
+/** Renderer that draws nothing; paste needs only this. */
 const stubRenderer = () => ({ canvasRect: () => ({ left: 0, top: 0, width: 640, height: 360 }) });
 
-/**
- * `bindExtras` 를 jsdom 에 올린다 — 무대 상자 안에 캔버스와 대답 입력칸이 있는,
- * 실행 페이지가 꾸미는 것과 같은 자리다.
- */
+/** Mounts `bindExtras` on jsdom inside a stage box with canvas and answer input, like the run page. */
 function mountExtras(t: any) {
   const dom = new JSDOM(
     '<!doctype html><body><div id="player" tabindex="0"><button id="start"></button>'
@@ -37,7 +28,7 @@ function mountExtras(t: any) {
   );
   t.after(() => dom.window.close());
 
-  // 사라지는 시간을 실제로 기다리지 않도록 타이머를 붙잡아 둔다.
+  // Timers are held so dismissals need no real waiting.
   const timers = new Map<number, () => void>();
   let nextTimer = 1;
   dom.window.setTimeout = ((run: () => void) => {
@@ -49,7 +40,7 @@ function mountExtras(t: any) {
     fs.readFileSync(path.join(root, 'packages/tessvm/src/web/extras.ts'), 'utf-8'),
     { mode: 'strip' },
   );
-  // 복사는 1초에 한 번까지라 시계를 손에 쥐고 돌린다.
+  // Copy is limited to once a second, so the clock is driven by hand.
   let clock = 100_000;
   const copied: string[] = [];
   const sandbox: Record<string, unknown> = {
@@ -57,7 +48,7 @@ function mountExtras(t: any) {
     document: dom.window.document,
     clearTimeout: (id: number) => timers.delete(id),
     performance: { now: () => clock },
-    // jsdom 에는 클립보드가 없으므로 쓰기만 받아 적는 것을 놓아 둔다.
+    // jsdom has no clipboard; a stub records writes.
     navigator: {
       clipboard: {
         writeText: (text: string) => {
@@ -91,7 +82,7 @@ function mountExtras(t: any) {
   const document_ = dom.window.document;
   const view = document_.getElementById('view')!;
   const frame = document_.getElementById('frame')!;
-  // jsdom 에는 포인터 잠금이 없다 — 무대가 가져가는 자리만 놓아 둔다.
+  // jsdom has no pointer lock; a stub stands in for the stage taking it.
   const locks: number[] = [];
   (view as any).requestPointerLock = () => {
     locks.push(1);
@@ -109,13 +100,13 @@ function mountExtras(t: any) {
     binding,
     cleanups,
     host: () => machine.extras.host as any,
-    /** 복사 사이의 간격을 흘려보낸다. */
+    /** Lets the copy interval pass. */
     advance: (ms: number) => {
       clock += ms;
     },
     dialog,
     dialogOpen: () => dialog().hidden === false,
-    /** 허용 창의 단추를 누른다. `keep` 이면 `다시 묻지 않기` 를 켜고 누른다. */
+    /** Presses a dialog button; `keep` ticks `다시 묻지 않기` first. */
     answer(confirm: boolean, keep = false) {
       const box = dialog().querySelector('.tessvm-permit-keep input') as HTMLInputElement;
       box.checked = keep;
@@ -128,7 +119,7 @@ function mountExtras(t: any) {
     focus(on: string) {
       (document_.getElementById(on) as HTMLElement).focus();
     },
-    /** 붙여넣기 한 번. 이벤트는 창에서 듣고 있으므로 어디서 올라오는지가 전부다. */
+    /** One paste; the listener is on the window, so only the origin matters. */
     paste(on: string, text: string) {
       const event = new dom.window.Event('paste', { bubbles: true, cancelable: true });
       Object.defineProperty(event, 'clipboardData', {
@@ -136,7 +127,7 @@ function mountExtras(t: any) {
       });
       document_.getElementById(on)!.dispatchEvent(event);
     },
-    /** 알림이 스스로 사라지는 자리 — 걸어 둔 타이머를 그 자리에서 돌린다. */
+    /** Runs the pending timer that dismisses the notice. */
     runTimers() {
       const waiting = [...timers.values()];
       timers.clear();
@@ -169,7 +160,7 @@ test('대답 입력칸에 붙여넣으면 알림은 뜨지 않는다', (t) => {
 
 test('작품이 도는 중이 아니거나 페이지의 다른 칸에 붙여넣으면 아무 일도 없다', (t) => {
   const page = mountExtras(t);
-  // 무대 밖 — 확장이 얹히는 playentry.org 의 댓글칸 같은 자리.
+  // Outside the stage, like playentry.org's comment box around the extension.
   page.focus('comment');
   page.paste('comment', '댓글');
   assert.deepEqual(page.pasted, []);
@@ -182,8 +173,8 @@ test('작품이 도는 중이 아니거나 페이지의 다른 칸에 붙여넣�
 });
 
 /**
- * 확장의 실행기는 무대 밖에 시작 단추와 조작줄을 두고, 그것을 누른 뒤에는 포커스가
- * 거기 남습니다. 글을 읽는 칸이 아니므로 그 자리의 붙여넣기는 작품의 것입니다.
+ * The extension's start button and control bar sit outside the stage and keep focus after a press;
+ * they are not text fields, so paste there belongs to the work.
  */
 test('무대 밖 단추에 포커스가 있어도 붙여넣기는 작품으로 간다', (t) => {
   const page = mountExtras(t);
@@ -191,7 +182,7 @@ test('무대 밖 단추에 포커스가 있어도 붙여넣기는 작품으로 �
   page.paste('start', '시작 단추를 누른 뒤');
   assert.deepEqual(page.pasted, ['시작 단추를 누른 뒤']);
 
-  // 실행기 상자 자체에 포커스가 간 자리(무대를 눌렀을 때)도 같습니다.
+  // Same for focus on the player box itself (after pressing the stage).
   page.focus('player');
   page.paste('player', '무대를 누른 뒤');
   assert.deepEqual(page.pasted.length, 2);
@@ -204,7 +195,7 @@ test('붙여넣기에는 간격도 한도도 없다', (t) => {
   }
   assert.deepEqual(page.pasted, ['0', '1', '2', '3', '4']);
 
-  // 허용 창이 서 있어도 붙여넣기는 그대로 들어갑니다.
+  // Paste goes through even while a permission dialog is open.
   page.host().copy('복사할 글');
   assert.equal(page.dialogOpen(), true);
   page.paste('canvas', '창이 서 있는 동안');
@@ -245,7 +236,7 @@ test('마우스 잠금도 다시 묻지 않기를 켜면 다음 실행부터 바
   page.answer(true, true);
   assert.equal(page.locks.length, 1);
 
-  // 작품이 멈추면 한 번 허락한 것은 돌려주지만, 기억한 답은 남습니다.
+  // Stopping returns granted permissions but keeps remembered answers.
   page.host().release();
   page.host().lock(true);
   assert.equal(page.dialogOpen(), false, '다시 묻지 않습니다');

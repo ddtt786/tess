@@ -36,8 +36,8 @@ const WHEEL_UNITS = [100, 3, 1];
 const FIELD_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
 export const EXTRAS_DIALOG_STYLE = `
-/* The ask field and the chart window are drawn to stage units because entry
-   draws them inside its canvas. This is not one of those: it is the runner
+/* The ask field is drawn to stage units because entry draws it inside its
+   canvas. This is not one of those: it is the runner
    talking to the viewer, so it keeps ordinary pixel sizes at every stage size —
    scaled to a small embedded stage its buttons came out a few pixels tall.
    Every rule also outweighs the host page's own button reset.
@@ -381,6 +381,46 @@ export const EXTRAS_DIALOG_STYLE = `
 
 .tessvm-notice[hidden] { display: none !important; }
 
+/* Stands over the stage for as long as the microphone is open. */
+.tessvm-mic {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  background: #fbfaf4;
+  color: #1e2b24;
+  border-radius: 12px 14px 11px 13px;
+  box-shadow: 0 4px 12px rgba(30, 43, 36, 0.2);
+  font-family: 'Noto Sans KR', 'Nanum Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.tessvm-mic::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #8222ff;
+}
+
+.tessvm-mic.is-listening::before {
+  background: #e5484d;
+  animation: tessvm-mic-pulse 1s ease-in-out infinite;
+}
+
+.tessvm-mic[hidden] { display: none !important; }
+
+@keyframes tessvm-mic-pulse {
+  50% { opacity: 0.35; }
+}
+
 @keyframes tessvm-notice-fade {
   from { opacity: 0; transform: translate(-50%, -10px) rotate(-3deg); }
   12%, 75% { opacity: 1; transform: translate(-50%, 0) rotate(-1deg); }
@@ -403,6 +443,7 @@ export const EXTRAS_DIALOG_STYLE = `
 const PERMIT_ICONS = {
   copy: 'M7 5.5 C 5.6 5.6, 5 6.3, 5 7.6 C 5 12, 5 16, 5.2 19.6 C 5.4 20.6, 6 21, 7 21 C 10.5 21.2, 13.5 21.2, 17 21 C 18.2 20.9, 18.8 20.3, 18.9 19.2 C 19 15.5, 19 11, 18.9 7.5 C 18.8 6.2, 18.2 5.6, 17 5.5 M9 4 C 10.8 3.8, 13.2 3.8, 15 4 C 15.3 5, 15.3 6, 15 7 C 13 7.2, 11 7.2, 9 7 C 8.8 6, 8.8 5, 9 4 Z M8.6 11.5 C 11 11.3, 13 11.4, 15.4 11.5 M8.6 15 C 10 14.9, 11.6 15, 13.2 15.1',
   hide: 'M6 3.8 L6.2 17 L9.6 13.9 L12 19.2 L14.2 18.2 L11.9 13 L16.4 12.8 Z M3.4 20.8 C 9 15, 14.5 9, 20.6 3.2',
+  mic: 'M12 3.4 C 10.2 3.4, 9 4.6, 9 6.4 C 9 8.4, 9 10.4, 9 12.2 C 9 14, 10.2 15.2, 12 15.2 C 13.8 15.2, 15 14, 15 12.2 C 15 10.4, 15 8.4, 15 6.4 C 15 4.6, 13.8 3.4, 12 3.4 Z M5.8 11.4 C 6 15.2, 8.6 17.8, 12 17.9 C 15.4 17.8, 18 15.2, 18.2 11.4 M12 18 C 12 19, 12 20, 12 20.8 M8.6 20.9 C 10.8 20.8, 13.2 20.8, 15.4 20.9',
   lock: 'M4 4.2 C 9 3.8, 15 4, 20 4.1 C 20.3 9, 20.2 15, 20 19.9 C 15 20.3, 9 20.2, 4.1 20 C 3.8 15, 3.9 9, 4 4.2 Z M9.2 8 L9.3 16 L11.3 14.1 L12.7 17.2 L14.1 16.5 L12.7 13.5 L15.4 13.4 Z',
 };
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -609,6 +650,8 @@ function makeNotice(parent: HTMLElement): Notice {
 export interface ExtrasBinding {
   /** Cursor the work asked for, `''` when it has asked for none. */
   cursor(): string;
+  /** Asks the viewer before the work may use the microphone. */
+  askMicrophone(): Promise<boolean>;
   dispose(): void;
 }
 
@@ -873,9 +916,32 @@ export function bindExtras(
     extras.moved(event.movementX * perX, -event.movementY * perY);
   });
 
+  /** Resolves once the dialog is free and the viewer has answered. */
+  const askMicrophone = (): Promise<boolean> =>
+    new Promise((resolve) => {
+      const attempt = () => {
+        if (disposed) {
+          resolve(false);
+          return;
+        }
+        const asked = dialog.ask({
+          icon: 'mic',
+          title: '마이크 사용',
+          body: '작품이 마이크를 통해 소리를 입력받으려고 합니다.\n소리 데이터가 엔트리 서버로 전송될 수 있습니다.',
+          confirm: '허용',
+          answer: (allowed) => resolve(allowed),
+        });
+        if (!asked) window.setTimeout(attempt, 200);
+      };
+      attempt();
+    });
+  let disposed = false;
+
   return {
     cursor: () => wanted,
+    askMicrophone,
     dispose: () => {
+      disposed = true;
       extras.host = null;
       dialog.dispose();
       notice.dispose();

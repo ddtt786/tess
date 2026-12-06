@@ -1,9 +1,6 @@
 /**
- * @fileoverview 컴파일된 코드가 부르는 블록 동작 모음입니다.
- *
- * 이름 하나가 엔트리 블록 하나에 대응하고, 계산과 부작용은 entryjs 의
- * `src/playground/blocks/block_*.js` 에 있는 것을 그대로 옮겼습니다. 프레임을 넘겨야
- * 하는 블록은 제너레이터이며, 컴파일된 코드가 `yield*` 로 이어 받습니다.
+ * @fileoverview Block operations called by compiled code, one per Entry block, ported from entryjs
+ * `src/playground/blocks/block_*.js`. Blocks that span frames are generators used with `yield*`.
  */
 import { BOUNCE_THRESHOLD, TOUCH_THRESHOLD } from '../collision/detect.ts';
 import * as cast from './cast.ts';
@@ -66,18 +63,13 @@ function preciseTrig(degrees: number, operator: 'sin' | 'cos' | 'tan'): number {
   return Math[operator]((angle * Math.PI) / 180);
 }
 
-/**
- * 번역 블록이 엔트리처럼 답하도록 두는 값들입니다 (`Lang.Blocks`, `checkText`).
- */
+/** Values that let the translate blocks answer like Entry (`Lang.Blocks`, `checkText`). */
 const TRANSLATE_MAX_CHARS = 3000;
 const NO_SENTENCE = '문장이 없습니다';
 const SENTENCE_TOO_LONG = '3000자까지만 입력할 수 있습니다.';
 const UNKNOWN_SENTENCE = '알 수 없는 문장입니다.';
 
-/**
- * `언어 감지` 가 답하는 이름들. 엔트리가 화면에 쓰는 말 그대로이며, 베트남어가
- * `베트남` 인 것도 엔트리의 표기입니다(`Lang.Blocks.vietnamese`).
- */
+/** Language names `언어 감지` answers with, as Entry displays them (`Lang.Blocks.vietnamese` is `베트남`). */
 const LANGUAGE_NAMES: Record<string, string> = {
   ko: '한국어', en: '영어', ja: '일본어', 'zh-CN': '중국어간체', 'zh-TW': '중국어번체',
   es: '스페인어', fr: '프랑스어', de: '독일어', ru: '러시아어', pt: '포르투갈어',
@@ -101,6 +93,29 @@ function languageCode(value: string): string {
  * Holds the script across frames until `answer` settles, the way entry's async
  * blocks hold theirs. A refused answer reads as the fallback.
  */
+/** Waits on a promise frame by frame; a rejection is thrown into the script. */
+function* awaitPromise<T>(promise: Promise<T>): Generator<number, T> {
+  let done = false;
+  let value: T | undefined;
+  let failure: unknown = null;
+  void promise.then(
+    (result) => { value = result; done = true; },
+    (error) => { failure = error ?? new Error('failed'); done = true; },
+  );
+  while (!done) {
+    yield 0;
+  }
+  if (failure) {
+    throw failure;
+  }
+  return value as T;
+}
+
+/** `speech_to_text_convert` records for at most a minute. */
+const STT_LIMIT_MS = 60_000;
+/** The speech box's label suffix per recognition language. */
+const STT_LANGUAGES: Record<string, string> = { Kor: '한국어', Eng: '영어', Jpn: '일본어' };
+
 function* settle(answer: Promise<string>, fallback: string): Generator<number, string> {
   let value: string | null = null;
   let done = false;
@@ -1219,7 +1234,7 @@ export function createOps(vm: Vm) {
       vm.openTable(vm.tables[index] ?? null, seconds);
     },
 
-    /** `테이블 차트 창 열기` — 엔트리는 차트 번호를 0부터 센다. */
+    /** `테이블 차트 창 열기`: Entry counts charts from 0. */
     showChart(index: number, chart: unknown): void {
       vm.openTable(vm.tables[index] ?? null, undefined, Math.max(0, Math.floor(Number(chart) || 0)));
     },
@@ -1344,6 +1359,50 @@ export function createOps(vm: Vm) {
       }
       const code = yield* settle(answer, '');
       return LANGUAGE_NAMES[code] ?? UNKNOWN_SENTENCE;
+    },
+
+    // -----------------------------------------------------------------------
+    //  Speech recognition
+    // -----------------------------------------------------------------------
+    /** `speech_to_text_convert` (seconds null) and `timed_speech_to_text_convert`. */
+    *listen(language: string, seconds: number | null): Generator<number, void> {
+      if (vm.sttListening) {
+        return;
+      }
+      const label = STT_LANGUAGES[language];
+      if (label) {
+        vm.sttLabel = `음성 인식:${label}`;
+      }
+      const recognizer = vm.recognizer;
+      if (!recognizer) {
+        vm.sttValue = '-';
+        return;
+      }
+      const ms = seconds === null ? STT_LIMIT_MS : Math.min(60, Math.max(1, seconds)) * 1000;
+      vm.sttListening = true;
+      // A refused or missing microphone hears nothing; the work carries on.
+      const heard = yield* awaitPromise(recognizer.recognize(language, ms, seconds !== null).catch(() => ''));
+      vm.sttListening = false;
+      vm.sttValue = heard || '-';
+    },
+
+    showStt(show: boolean): void {
+      vm.sttVisible = show;
+    },
+
+    sttValue(): string {
+      return vm.sttValue;
+    },
+
+    *hasMicrophone(): Generator<number, boolean> {
+      const recognizer = vm.recognizer;
+      return recognizer ? yield* awaitPromise(recognizer.hasMicrophone().catch(() => false)) : false;
+    },
+
+    *microphoneVolume(): Generator<number, number> {
+      // `AudioUtils.currentVolume` is -1 until an input is running.
+      const recognizer = vm.recognizer;
+      return recognizer ? yield* awaitPromise(recognizer.volume().catch(() => -1)) : -1;
     },
 
     // -----------------------------------------------------------------------

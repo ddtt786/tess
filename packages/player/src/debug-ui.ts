@@ -1,12 +1,12 @@
 /**
- * 실행 페이지의 디버그 패널 UI 컴포넌트입니다. Preact로 렌더링되며, 서버가 `/debug-ui.js`로 제공합니다.
+ * Debug panel UI for the player page, rendered with Preact and served by the server as `/debug-ui.js`.
  *
- * 이 파일은 다음 부분들로 구성됩니다.
- * 1. 상태 (State) - 상태가 변경되면 패널 전체를 다시 렌더링합니다. (Preact가 실제 DOM 차이만 업데이트함)
- * 2. 실행기 브리지 - `window.Entry` 객체 조작 등 엔트리 런타임과의 상호작용
- * 3. 위젯 컴포넌트 - 입력 칸, 선택 칸, 토글 칸, 블록 트리 등의 UI 요소
- * 4. 탭 컴포넌트 - 실행, 자료, 오브젝트, 오류 탭 화면
- * 5. 외부 API - 실행 페이지에서 호출하는 `window.tess*` 훅 연결
+ * Sections:
+ * 1. State: any change re-renders the whole panel (Preact patches only the DOM differences).
+ * 2. Runner bridge: interaction with the runtime, e.g. the `window.Entry` object.
+ * 3. Widgets: input, select, toggle and block tree elements.
+ * 4. Tabs: run, data, object and error views.
+ * 5. External API: `window.tess*` hooks called by the player page.
  */
 // The url the player server serves preact at. TypeScript resolves a rooted
 // specifier as a filesystem path, so it cannot find it; `h` and `render` are
@@ -27,13 +27,13 @@ const RUN_TOGGLE_TEXT: Record<string, string> = {
 };
 const DEFAULT_SECTION_HEIGHT = 200;
 
-// 이 크기 아래로 끌면 창이 딱 붙어서 0 이 되고, 다시 이만큼 끌어내면 딱 하고 펴진다.
-// 접혀도 손잡이는 있던 자리에 그대로 남아서 다시 끌 수 있다.
+// Dragged below this size the pane snaps shut to 0, and dragging out this far snaps it open again.
+// The handle stays in place while collapsed so it can be dragged back.
 const STICKY = 56;
 const sticky = (size: number) => (size < STICKY ? 0 : size);
 
 // ============================================================================
-//  1. 상태
+//  1. State
 // ============================================================================
 // The player page always renders the panel shell, so these lookups cannot miss.
 const panel = document.getElementById("debug-panel")!;
@@ -41,11 +41,11 @@ const panel = document.getElementById("debug-panel")!;
 let scheduled = false;
 
 /**
- * 상태가 변경되면 변경 사항을 모아 한 번만 다시 렌더링하도록 예약합니다.
+ * Batches state changes into a single scheduled re-render.
  *
- * `requestAnimationFrame` 대신 `queueMicrotask` 또는 `setTimeout`을 사용하여,
- * 탭이 숨겨져 있을 때도 업데이트가 멈추지 않도록 합니다.
- * 
+ * Uses `queueMicrotask` or `setTimeout` instead of `requestAnimationFrame` so updates continue
+ * while the tab is hidden.
+ *
  * @example
  * ```typescript
  * state.runState = 'pause';
@@ -66,15 +66,15 @@ function schedule() {
 const proxies = new WeakMap();
 
 /**
- * 객체의 속성이 변경될 때마다 자동으로 다시 렌더링하도록 만드는 프록시 래퍼입니다.
+ * Proxy wrapper that re-renders whenever a property of the object changes.
  *
- * @param target 감시할 원본 객체
- * @returns 반응형으로 감싸진 프록시 객체
+ * @param target object to observe
+ * @returns reactive proxy
  *
  * @example
  * ```typescript
  * const state = observable({ count: 0 });
- * state.count++; // 자동으로 schedule() 이 호출됨
+ * state.count++; // calls schedule() automatically
  * ```
  */
 function observable(target: any) {
@@ -96,7 +96,7 @@ function observable(target: any) {
   return proxy;
 }
 
-/** `abcdef` → `ab****`. tessvm 의 `maskedUserId` 와 같은 규칙이다. */
+/** `abcdef` → `ab****`; same rule as tessvm's `maskedUserId`. */
 function maskUserId(id: string): string {
   return id.slice(0, 2) + "*".repeat(Math.max(0, id.length - 2));
 }
@@ -107,16 +107,16 @@ const state = observable({
   errors: [],
   runState: "",
   env: { boost: "", device: "", touch: "", userId: "", nickname: "", mask: "" },
-  // 실행기가 실제로 도는 렌더러 (run --boost). 흉내내기 값과 달리 못 바꾼다.
-  realBoost: null as boolean | null, // 실행기가 부스트로 렌더러를 가르지 않으면 null
+  // Renderer the runner actually uses (run --boost); unlike emulated values, it cannot be changed.
+  realBoost: null as boolean | null, // null when the runner does not switch renderers by boost
   scenes: [],
   currentId: "",
   currentName: "",
   variables: [],
   messages: [],
   functions: [],
-  expanded: "", // 펼쳐 둔 리스트/함수의 키 ('list:<id>' · 'func:<id>')
-  editing: "", // 지금 고쳐 쓰고 있는 칸의 키
+  expanded: "", // key of the expanded list/function ('list:<id>' / 'func:<id>')
+  editing: "", // key of the field being edited
   heights: {
     "run-control": DEFAULT_SECTION_HEIGHT,
     "data-vars": DEFAULT_SECTION_HEIGHT,
@@ -124,16 +124,16 @@ const state = observable({
     "objects-tree": DEFAULT_SECTION_HEIGHT,
     "objects-info": DEFAULT_SECTION_HEIGHT,
   },
-  tick: 0, // 실행기에서 그때그때 읽는 값들을 다시 읽게 하는 카운터
-  inspecting: false, // 고르기 도구가 켜져 있는가 — 대는 곳이 그대로 골라진다
-  pinned: false, // 눌러서 지금 고른 것에 붙박아 두었는가
+  tick: 0, // counter forcing values read live from the runner to be re-read
+  inspecting: false, // whether the pick tool is on; whatever is under the pointer gets picked
+  pinned: false, // whether a press pinned the current pick
 });
 
 const touch = () => {
   state.tick += 1;
 };
 
-// 반응형 밖에 두는 큰 데이터
+// Large data kept outside the reactive state.
 let project: any = null;
 const blockOwner = new Map<string, any>();
 const blockById = new Map<string, any>();
@@ -141,7 +141,7 @@ const functionContentById = new Map<string, any>();
 let currentThreads: any[] = [];
 let highlighted: string[] = [];
 
-// --- 패널 열고 닫기 ---------------------------------------------------------
+// --- Panel open/close ---------------------------------------------------------
 const syncPanelWidth = () => {
   const width = state.open ? panel.getBoundingClientRect().width : 0;
   document.documentElement.style.setProperty(
@@ -158,19 +158,18 @@ const setOpen = (open: boolean, tab?: string) => {
   syncPanelWidth();
 };
 const openPanel = (tab?: string) => {
-  // 딱 붙여 접어 둔 상태로 다시 열면 아무것도 안 보이므로 폭을 되살린다
+  // Reopening a snapped-shut panel would show nothing, so the width is restored.
   if (panel.style.width === "0px") panel.style.width = "";
   setOpen(true, tab);
 };
 const closePanel = () => setOpen(false);
 
 // ============================================================================
-//  2. 실행기 붙이기
+//  2. Runner attachment
 // ============================================================================
-// 패널은 실행기를 어댑터 하나로만 만난다. 기본은 엔트리 실행기(entryjs)이고,
-// tessvm 은 이 모듈이 뜨기 전에 자기 어댑터를 `window.tessRuntime` 에 걸어 둔다 —
-// 같은 패널이 두 실행기를 모두 몬다. 찾기는 부를 때마다 하므로 실행기가 늦게 떠도
-// 된다.
+// The panel talks to the runner only through one adapter. The default is the Entry runner
+// (entryjs); tessvm installs its own adapter on `window.tessRuntime` before this module loads,
+// so one panel drives both runners. Lookup happens on every call, so the runner may load late.
 const engine = () => (window.Entry && Entry.engine) || null;
 
 /** Everything the panel needs from a runtime. `entryRuntime` is the default. */
@@ -183,7 +182,7 @@ const entryRuntime = {
       try {
         if (e.isState(s)) return s;
       } catch (error) {
-        /* 다음 상태를 본다 */
+        /* check the next state */
       }
     }
     return "";
@@ -220,18 +219,13 @@ const entryRuntime = {
     return object && object.entity ? { object, entity: object.entity } : null;
   },
   /**
-   * 지금 장면에 있는 오브젝트만, 앞에 있는 것부터.
+   * Objects in the current scene only, front to back.
    *
-   * `Entry.container.objects_` 에는 **모든 장면의** 오브젝트가 다 들어 있고, 다른 장면
-   * 것도 `getVisible()` 이 참인 채로 제자리에 남아 있다(마녀 작품 기준 558개 중 지금
-   * 장면은 13개, 다른 장면인데 보이는 것으로 잡히는 게 285개). 이걸 그대로 훑으면 화면에
-   * 있지도 않은 다른 장면의 배경이 먼저 걸려서, 장면을 한 번 넘긴 뒤로는 엉뚱한
-   * 오브젝트만 골라진다.
+   * `Entry.container.objects_` holds objects of **every scene**, and other scenes' objects stay in
+   * place with `getVisible()` true. Scanning them all would pick off-screen backgrounds from other
+   * scenes after a scene change.
    */
-  /**
-   * entryjs 는 임의의 점에 대한 픽셀 판정을 내주지 않는다. `null` 은 "모르겠다"
-   * 라서, 고르기는 상자 판정으로 떨어진다.
-   */
+  /** entryjs exposes no per-point pixel test. `null` means "unknown", so picking falls back to bounding boxes. */
   hitTest(_entity: any, _x: number, _y: number): boolean | null {
     return null;
   },
@@ -242,7 +236,7 @@ const entryRuntime = {
       const current = container.getCurrentObjects?.();
       if (Array.isArray(current)) return current;
     } catch (error) {
-      /* 아래에서 직접 걸러 낸다 */
+      /* filtered below */
     }
     const all = Array.isArray(container.objects_) ? container.objects_ : [];
     const sceneId = window.Entry?.scene?.selectedScene?.id;
@@ -282,8 +276,8 @@ const entryRuntime = {
   realBoost(): boolean | null {
     return Boolean(window.Entry && Entry.options && Entry.options.useWebGL);
   },
-  // 브라우저에 직접 묻는 판단 블록들이라, func 을 감싸 패널에서 고른 값을 돌려준다.
-  // `env` 는 패널이 들고 있는 그 객체라, 감싼 함수는 늘 지금 고른 값을 읽는다.
+  // These condition blocks query the browser directly, so func is wrapped to return the value chosen
+  // in the panel. `env` is the panel's own object, so the wrapper always reads the current choice.
   patchEnvironment(env: {
     boost: string;
     device: string;
@@ -314,14 +308,14 @@ const entryRuntime = {
         return null;
       }
     });
-    // 엔트리는 `window.user` 를 그대로 읽으므로, 패널에서 적어 둔 값이 있을 때만 가로챈다.
+    // Entry reads `window.user` directly, so it is intercepted only when the panel has a value set.
     wrap("get_user_name", () => {
       if (env.userId === "") return null;
       return env.mask === "false" ? env.userId : maskUserId(env.userId);
     });
     wrap("get_nickname", () => (env.nickname === "" ? null : env.nickname));
   },
-  /** 엔트리 무대의 논리 크기. 화면에 어떻게 늘어나 있든 좌표는 늘 이 칸으로 센다. */
+  /** Logical size of the Entry stage; coordinates always use this grid regardless of on-screen scaling. */
   stageSize() {
     return { width: 480, height: 270 };
   },
@@ -334,7 +328,7 @@ export type DebugRuntime = typeof entryRuntime;
 
 const rt = (): DebugRuntime => window.tessRuntime ?? entryRuntime;
 
-/** 실행기 호출은 죄다 이 밖으로 나가므로, 터져도 패널은 살아 있어야 한다. */
+/** All runner calls leave the panel through here, so the panel must survive their exceptions. */
 const guard = <T,>(what: string, fallback: T, action: () => T): T => {
   try {
     return action();
@@ -367,10 +361,10 @@ const doStop = () => control(() => rt().stop());
 /** One button both starts and holds: what it does next depends on the state. */
 const doRunToggle = () => (engineState() === "run" ? doPause() : doRun());
 
-// --- 실행 환경 흉내내기 -------------------------------------------------------
+// --- Environment emulation ------------------------------------------------------
 const choice = (value: any) => (value === "" ? null : value === "true");
 
-/** Renderer entry actually runs on — what "실제 값 그대로" resolves to for boost mode. */
+/** Renderer entry actually runs on; what the "real value" option resolves to for boost mode. */
 const realBoostLabel = () => (state.realBoost ? "켜짐 (WebGL)" : "꺼짐 (2D)");
 
 window.tessPatchEnvironmentBlocks = function patchEnvironmentBlocks() {
@@ -378,7 +372,7 @@ window.tessPatchEnvironmentBlocks = function patchEnvironmentBlocks() {
   guard("실행 환경 흉내내기", undefined, () => rt().patchEnvironment(state.env));
 };
 
-// --- 자료 -------------------------------------------------------------------
+// --- Data -----------------------------------------------------------------------
 const preview = (value: any) => {
   if (value === null || value === undefined) return "(없음)";
   const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -400,12 +394,12 @@ const liveList = (id: string) => {
   }
 };
 
-/** 
- * 엔트리 리스트 객체의 항목들을 원본 배열 형태(`[{ data }]`)로 반환합니다. 
- * 실행 전이라면 `project.json`의 초기값을 사용합니다.
+/**
+ * Returns the items of an Entry list object in raw array form (`[{ data }]`).
+ * Before running, the initial values from `project.json` are used.
  *
- * @param entry 리스트 변수 정보 객체
- * @returns 리스트 항목들의 배열
+ * @param entry list variable info
+ * @returns array of list items
  *
  * @example
  * ```typescript
@@ -417,16 +411,16 @@ const listArray = (entry: any) => {
   try {
     if (list && typeof list.getArray === "function") return list.getArray();
   } catch (error) {
-    /* 실행기에서 못 읽으면 초기값을 보여 준다 */
+    /* shows initial values when the runner cannot be read */
   }
   return entry.array || [];
 };
 
-/** 
- * 변수의 현재 원시 값을 반환합니다. 실행 전이라면 `project.json`의 초기값을 반환합니다.
+/**
+ * Returns the current raw value of a variable; before running, the initial value from `project.json`.
  *
- * @param entry 변수 정보 객체
- * @returns 변수의 값
+ * @param entry variable info
+ * @returns variable value
  *
  * @example
  * ```typescript
@@ -439,7 +433,7 @@ const rawValue = (entry: any) => {
     if (variable && typeof variable.getValue === "function")
       return variable.getValue();
   } catch (error) {
-    /* 아래에서 초기값을 쓴다 */
+    /* initial value used below */
   }
   return entry.value;
 };
@@ -457,7 +451,7 @@ const liveValue = (entry: any) => {
   return preview(rawValue(entry));
 };
 
-/** 엔트리 변수는 숫자도 글자도 담는다. 숫자로 읽히면 숫자로 넣어야 계산 블록이 제대로 돈다. */
+/** Entry variables hold numbers or text; numeric input is stored as a number so calculation blocks work. */
 const coerce = (text: string) => {
   const trimmed = String(text).trim();
   if (trimmed === "" || !Number.isFinite(Number(trimmed))) return text;
@@ -478,7 +472,7 @@ const setVariable = (id: string, text: string) => {
 const setListItem = (id: string, index: number, text: string) => {
   try {
     const list = liveList(id);
-    // 엔트리 리스트 API 는 1 부터 센다
+    // The Entry list API is 1-based.
     if (list && typeof list.replaceValue === "function")
       list.replaceValue(index + 1, coerce(text));
   } catch (error) {
@@ -508,7 +502,7 @@ const removeListItem = (id: string, index: number) => {
   touch();
 };
 
-/** 무대에 값이 보이는지 — 변수·리스트 모두 같은 API 를 쓴다 */
+/** Whether the value is shown on stage; variables and lists share the API. */
 const liveEntryOf = (entry: any) =>
   entry.variableType === "list" ? liveList(entry.id) : liveVariable(entry.id);
 
@@ -517,7 +511,7 @@ const entryVisible = (entry: any) => {
   try {
     if (live && typeof live.isVisible === "function") return live.isVisible();
   } catch (error) {
-    /* 실행기가 아직 없으면 선언된 값을 쓴다 */
+    /* uses the declared value when no runner exists yet */
   }
   return Boolean(entry.visible);
 };
@@ -537,7 +531,7 @@ const sendSignal = (id: string) => {
   guard("신호 보내기", undefined, () => rt().sendSignal(id));
 };
 
-/** 함수 머리 사슬에서 이름·인자 개수·종류를 읽는다 */
+/** Reads name, argument count and kinds from a function's head chain. */
 const describeFunction = (fn: any) => {
   let name = fn.id;
   let params = 0;
@@ -560,12 +554,12 @@ const describeFunction = (fn: any) => {
     }
     if (labels.length) name = labels.join(" … ");
   } catch (error) {
-    /* 못 읽으면 id 를 보여 준다 */
+    /* shows the id when unreadable */
   }
   return { id: fn.id, name, params, kind };
 };
 
-// --- 오브젝트 ----------------------------------------------------------------
+// --- Objects --------------------------------------------------------------------
 const liveEntity = (objectId: string) => {
   try {
     return rt().object(objectId);
@@ -602,7 +596,7 @@ const setEntityNumber = (name: string) => (objectId: string, text: string) => {
   touch();
 };
 
-// 오브젝트 정보 칸. 숫자 칸은 눌러서 바로 고칠 수 있다 (엔트리 편집기의 그 칸들과 같다).
+// Object info fields. Numeric fields are editable on click, like the Entry editor's fields.
 const ENTITY_FIELDS = [
   {
     key: "x",
@@ -652,7 +646,7 @@ const pictureInfo = (live: any) => {
 const setPicture = (objectId: string, pictureId: any) => {
   const live = liveEntity(objectId);
   try {
-    // 엔트리의 "모양으로 바꾸기" 와 같은 길이다 (entryjs block_looks.js)
+    // Same path as Entry's "switch costume" (entryjs block_looks.js).
     const picture =
       live && live.object.getPicture ? live.object.getPicture(pictureId) : null;
     if (picture) live!.entity.setImage(picture);
@@ -716,29 +710,29 @@ const showObject = (object: any) => {
   touch();
 };
 
-/** 그 장면으로 넘어가서 그 장면을 실행한다 (실행기마다 하는 일은 어댑터에 있다). */
+/** Switches to the scene and runs it (runner-specific work lives in the adapter). */
 const goToScene = (sceneId: string) => {
   guard("장면 바로가기", undefined, () => rt().goToScene(sceneId));
   state.runState = engineState();
   touch();
 };
 
-/** 이름을 눌러 펼치고 접는다. 같은 것을 다시 누르면 접힌다. */
+/** Clicking a name expands or collapses it; clicking the same one again collapses it. */
 const toggleExpanded = (key: string) => {
   state.expanded = state.expanded === key ? "" : key;
 };
 
 // ============================================================================
-//  3. 위젯
+//  3. Widgets
 // ============================================================================
 
 /**
- * 값을 클릭하여 수정할 수 있는 입력 칸 컴포넌트입니다.
+ * Input field whose value is edited on click.
  *
- * @param key 현재 편집 중인 항목의 고유 식별자
- * @param value 표시할 현재 값
- * @param commit 사용자가 입력을 완료했을 때 호출할 함수
- * @returns Preact VNode 객체
+ * @param key unique key of the item being edited
+ * @param value current value to show
+ * @param commit called when input completes
+ * @returns Preact VNode
  *
  * @example
  * ```tsx
@@ -757,13 +751,13 @@ function editable(key: string, value: any, commit: any) {
         onClick: () => {
           state.editing = key;
         },
-        // 빈 값도 눌러서 고칠 수 있어야 하므로 자리를 채워 둔다
+        // Empty values get a placeholder so they remain clickable.
       },
       text === "" ? "(빈 값)" : text,
     );
   }
 
-  // Enter 로 끝내면 입력칸이 사라지면서 blur 까지 이어 나므로 한 번만 반영한다
+  // Enter removes the input and fires blur as well, so the value is committed once.
   let settled = false;
   const done = (event: any) => {
     if (settled) return;
@@ -775,7 +769,7 @@ function editable(key: string, value: any, commit: any) {
     class: "val debug-edit-input",
     type: "text",
     value: String(value ?? ""),
-    // 막 나타난 입력칸에 바로 커서를 둔다
+    // Focus the newly shown input.
     ref: (node: any) => {
       if (!node || node.dataset.ready) return;
       node.dataset.ready = "1";
@@ -794,13 +788,13 @@ function editable(key: string, value: any, commit: any) {
   });
 }
 
-/** 
- * 주어진 옵션 목록에서 값을 선택할 수 있는 드롭다운 컴포넌트입니다.
+/**
+ * Dropdown for choosing a value from the given options.
  *
- * @param options 선택 가능한 옵션 목록 (`{ label, value }` 형태)
- * @param value 현재 선택된 값
- * @param commit 사용자가 값을 변경했을 때 호출할 함수
- * @returns Preact VNode 객체
+ * @param options available options (`{ label, value }`)
+ * @param value currently selected value
+ * @param commit called when the value changes
+ * @returns Preact VNode
  *
  * @example
  * ```tsx
@@ -829,13 +823,13 @@ function chooser(options: any, value: any, commit: any) {
   );
 }
 
-/** 
- * 두 가지 상태(켬/끔)를 전환하는 토글 버튼 컴포넌트입니다.
+/**
+ * Toggle button switching between on and off.
  *
- * @param on 현재 켜짐 여부
- * @param commit 사용자가 버튼을 클릭했을 때 상태를 변경하는 함수
- * @param labels 켜졌을 때와 꺼졌을 때 표시할 텍스트 배열 `[켜짐라벨, 꺼짐라벨]`
- * @returns Preact VNode 객체
+ * @param on current state
+ * @param commit called with the new state on click
+ * @param labels texts for on and off: `[onLabel, offLabel]`
+ * @returns Preact VNode
  *
  * @example
  * ```tsx
@@ -854,7 +848,7 @@ function toggle(on: boolean, commit: any, labels: any) {
   );
 }
 
-// --- 블록 트리 --------------------------------------------------------------
+// --- Block tree -----------------------------------------------------------------
 const blockLabel = (block: any) => {
   const params = (block.params || [])
     .filter((p: any) => p !== null && p !== undefined && typeof p !== "object")
@@ -888,7 +882,7 @@ function blockNode(block: any) {
   );
 }
 
-// --- 섹션 (위아래 크기 조절 · 딱 붙이기) ------------------------------------------
+// --- Sections (vertical resize, snapping) ----------------------------------------
 const startVerticalResize = (event: any, id: string) => {
   const section = event.currentTarget.closest(".debug-section");
   const startY = event.clientY;
@@ -908,11 +902,11 @@ const startVerticalResize = (event: any, id: string) => {
   window.addEventListener("mouseup", up);
 };
 
-/** 
- * 섹션 목록을 렌더링하고, 마지막 섹션을 제외한 나머지 섹션 하단에 높이 조절 핸들을 추가합니다.
+/**
+ * Renders the sections, adding a height handle below every section except the last.
  *
- * @param list 렌더링할 섹션 데이터 목록
- * @returns Preact VNode 배열
+ * @param list section data
+ * @returns array of Preact VNodes
  *
  * @example
  * ```tsx
@@ -954,7 +948,7 @@ const emptyRow = (text: string) =>
   h("li", { key: "empty", class: "debug-empty" }, text);
 
 // ============================================================================
-//  4. 탭
+//  4. Tabs
 // ============================================================================
 function RunTab() {
   const field = (id: string, label: string, value: any, options: any) =>
@@ -967,8 +961,8 @@ function RunTab() {
           value,
           onChange: (event: any) => {
             state.env[id.replace("env-", "")] = event.target.value;
-            // 엔트리는 감싼 블록이 그때그때 이 값을 읽지만, 실행기에 값을 직접
-            // 넣는 쪽(tessvm)은 고를 때마다 다시 넣어 줘야 한다.
+            // Entry's wrapped blocks read this value live, but runners that take the value directly (tessvm)
+            // must be given it on every change.
             window.tessPatchEnvironmentBlocks();
           },
         },
@@ -978,7 +972,7 @@ function RunTab() {
       ),
     ]);
 
-  /** 고를 것이 아니라 적어 넣는 칸 — 아이디·닉네임처럼 값이 자유로운 자리에 쓴다. */
+  /** Free-text field rather than a choice, for open-ended values such as id or nickname. */
   const textField = (id: string, label: string, value: string, placeholder: string) =>
     h("div", { class: "debug-field" }, [
       h("label", { for: id }, label),
@@ -1063,8 +1057,8 @@ function RunTab() {
           ["true", "켜짐 (참)"],
           ["false", "꺼짐 (거짓)"],
         ]),
-        // 부스트로 렌더러가 갈리는 실행기에서만 지금 값을 알려 준다. tessvm 은 늘
-        // WebGL 하나뿐이라 "지금은 켜짐/꺼짐" 이라고 할 것이 없다.
+        // The current value is shown only for runners whose renderer depends on boost. tessvm always uses
+        // WebGL, so there is no on/off state to show.
         state.realBoost === null
           ? h(
               "p",
@@ -1108,7 +1102,7 @@ function RunTab() {
   ]);
 }
 
-/** 무대에 값을 띄울지 말지 (엔트리의 "변수 보이기/숨기기" 와 같은 것) */
+/** Whether the value is shown on stage (same as Entry's "show/hide variable"). */
 const visibleToggle = (entry: any) =>
   toggle(
     entryVisible(entry.source),
@@ -1154,7 +1148,7 @@ function listRow(entry: any) {
   ]);
 }
 
-/** 펼친 리스트 항목들 — 이름 줄이 아니라 그 다음 줄로 따로 낸다 */
+/** Expanded list items, rendered on the next row rather than the name row. */
 function listItemsRow(entry: any) {
   const key = "list:" + entry.id;
   const array = listArray(entry.source);
@@ -1308,7 +1302,7 @@ function DataTab() {
   ]);
 }
 
-/** 지금 고른 오브젝트의 실행기 쪽 짝 */
+/** Runner-side counterpart of the selected object. */
 const currentLive = () =>
   state.currentId ? liveEntity(state.currentId) : null;
 
@@ -1332,8 +1326,8 @@ function objectInfoRows() {
     ];
   }
 
-  // 글상자인지는 오브젝트 종류로 가른다 — 실행기에 따라 글이 없는 오브젝트도
-  // `entity.text` 를 빈 문자열로 들고 있다.
+  // Text boxes are identified by object type; some runners keep `entity.text` as an empty string on
+  // non-text objects.
   const isText = live.object && live.object.objectType
     ? live.object.objectType === "textBox"
     : live.entity.text !== undefined;
@@ -1398,7 +1392,7 @@ function objectInfoRows() {
       ),
     );
   } else {
-    // 글상자는 글 내용도 여기서 바로 고친다
+    // Text box contents are edited here too.
     rows.push(
       infoRow(
         "글 내용",
@@ -1539,7 +1533,7 @@ const TAB_BODY: Record<string, () => any> = {
   errors: ErrorsTab,
 };
 
-// --- 패널 폭 조절 (딱 붙이기) ----------------------------------------------------
+// --- Panel width (snapping) -----------------------------------------------------
 const startHorizontalResize = (event: any) => {
   event.preventDefault();
   document.body.style.userSelect = "none";
@@ -1559,7 +1553,7 @@ const startHorizontalResize = (event: any) => {
   window.addEventListener("mouseup", up);
 };
 
-// --- 패널 전체 ---------------------------------------------------------------
+// --- Whole panel ----------------------------------------------------------------
 function Panel() {
   return [
     h("div", {
@@ -1629,7 +1623,7 @@ function Panel() {
         ),
       ),
     ),
-    // 안 보이는 탭은 아예 그리지 않는다 — 블록 트리가 수만 개짜리 작품도 있다.
+    // Hidden tabs are not rendered; some works have block trees with tens of thousands of blocks.
     ...TABS.map((tab) =>
       h(
         "div",
@@ -1649,7 +1643,7 @@ function Panel() {
 render(h(Panel, null), panel);
 
 // ============================================================================
-//  5. 바깥 연결
+//  5. External hooks
 // ============================================================================
 const toggleBtn = document.getElementById("debug-toggle")!;
 const badge = document.getElementById("debug-badge")!;
@@ -1718,12 +1712,12 @@ window.tessRenderProjectDebug = function renderProjectDebug(loaded) {
   }));
   state.functions = (project.functions || []).map(describeFunction);
 
-  // 함수 코드는 펼쳤을 때 그린다. 블록 트리는 반응형 밖에 둔다(크다).
+  // Function code is drawn when expanded; block trees stay outside the reactive state (they are large).
   functionContentById.clear();
   for (const fn of project.functions || []) {
     try {
-      // 정의 블록은 모자다 — 본문은 그 스택의 나머지로 오고(playentry 작품 데이터),
-      // .ent 로 저장하면 같은 본문이 정의 블록의 칸 안에 들어간다. 둘 다 읽는다.
+      // The definition block is a hat: the body follows in the rest of its stack (site project data), while
+      // .ent files put the same body inside the definition block's slot. Both are read.
       const stack = JSON.parse(fn.content || "[]")[0] || [];
       const create = stack[0];
       const nested = create && create.statements && create.statements[0];
@@ -1733,7 +1727,7 @@ window.tessRenderProjectDebug = function renderProjectDebug(loaded) {
       );
       indexBlocks(stack, { id: "func:" + fn.id, name: fn.id });
     } catch (error) {
-      /* 못 읽으면 펼쳤을 때 안내만 보여 준다 */
+      /* shows only a notice on expand when unreadable */
     }
   }
 
@@ -1741,13 +1735,13 @@ window.tessRenderProjectDebug = function renderProjectDebug(loaded) {
     try {
       indexBlocks(JSON.parse(object.script), object);
     } catch (e) {
-      /* 블록을 못 읽어도 목록은 보여준다 */
+      /* the list still shows when blocks cannot be read */
     }
   }
   if (project.objects.length > 0) showObject(project.objects[0]);
 };
 
-/** 이 블록과 그 안에 값으로 꽂힌 블록들의 id. 실제 원인이 자식 쪽일 수 있다. */
+/** Ids of this block and the blocks plugged into its values; the real cause may be a child. */
 window.tessCollectParamIds = function collectParamIds(node, out) {
   out = out || [];
   if (!node || typeof node !== "object" || !node.id) return out;
@@ -1775,7 +1769,7 @@ window.tessHighlightBlock = function highlightBlock(blockId) {
   });
 };
 
-/** 실행 화면에서 고른 오브젝트를 디버거에서 연다 */
+/** Opens the object picked on the run screen in the debugger. */
 const selectObjectById = (objectId: string) => {
   const found =
     (project &&
@@ -1785,7 +1779,7 @@ const selectObjectById = (objectId: string) => {
   if (!found || !found.script) return;
   showObject(found);
   openPanel("objects");
-  // 오브젝트가 149개나 되는 작품도 있어서, 고른 줄이 목록 밖에 있으면 안 보인다
+  // Long object lists may hide the picked row, so it is scrolled into view.
   requestAnimationFrame(() => {
     const row = panel.querySelector('[data-object-id="' + objectId + '"]');
     if (row && row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
@@ -1817,17 +1811,14 @@ function inspectIcon() {
   );
 }
 
-/**
- * 고르기 도구를 켜고 끈다. 끄면 붙박아 둔 것도 같이 풀린다 — 다시 켰을 때
- * "왜 안 따라오지" 하는 상태로 시작하지 않게.
- */
+/** Turns the pick tool on or off. Turning it off also releases the pin, so re-enabling starts unpinned. */
 function toggleInspect() {
   state.inspecting = !state.inspecting;
   state.pinned = false;
   showInspectCursor();
 }
 
-/** 도구가 켜져 있는 동안에는 무대 위 커서를 십자선으로 바꾼다. */
+/** While the tool is on, the stage cursor becomes a crosshair. */
 function showInspectCursor() {
   const canvas = stageCanvas();
   const host = canvas?.parentElement ?? canvas;
@@ -1837,18 +1828,17 @@ function showInspectCursor() {
 }
 
 /**
- * 엔트리 실행 화면을 그리는 캔버스.
+ * Canvas drawing the Entry run screen.
  *
- * 그냥 `#workspace canvas` 로 찾으면 안 된다 — 부스트 모드(WebGL)에서는 PIXI 가
- * 글자 따위를 그리려고 눈에 안 보이는 도우미 캔버스를 열 몇 개나 먼저 만들어 둬서,
- * 첫 번째로 걸리는 것이 크기 0 짜리 엉뚱한 캔버스다. 그러면 좌표를 못 재서 무대를
- * 눌러도 고르기가 아예 시작되지 않는다. 엔트리가 붙이는 이름으로 집는다.
+ * A plain `#workspace canvas` lookup is wrong: in boost mode (WebGL) PIXI creates invisible helper
+ * canvases for text first, so the first match is a zero-size canvas and picking never starts. The
+ * canvas is found by the name Entry gives it.
  */
 function entryStageCanvas() {
   const named = document.getElementById("entryCanvas");
   if (named) return named;
 
-  // 이름이 바뀌었더라도 화면에서 자리를 가장 많이 차지한 것이 무대다.
+  // If the name changed, the largest canvas on screen is the stage.
   let best = null;
   let bestArea = 0;
   for (const canvas of document.querySelectorAll("#workspace canvas")) {
@@ -1871,8 +1861,8 @@ function stageCanvas() {
 }
 
 /**
- * 화면 좌표를 무대 좌표로. 무대는 가운데가 (0,0) 이고 y 가 위로 자란다.
- * 무대 칸의 크기는 실행기가 정한다 — tessvm 은 480×270 이 아닐 수 있다.
+ * Screen to stage coordinates. The stage centre is (0,0) and y grows upward.
+ * The stage grid size comes from the runner; tessvm may not use 480x270.
  */
 function toStagePoint(clientX: number, clientY: number) {
   const canvas = stageCanvas();
@@ -1887,16 +1877,15 @@ function toStagePoint(clientX: number, clientY: number) {
 }
 
 /**
- * 누른 자리가 실행 화면 안인가.
+ * Whether the press is inside the run screen.
  *
- * 눌린 요소가 무대 안에 있는지로 따지면 안 된다 — 작품이 멈춰 있는 동안 엔트리가
- * 덮어 두는 "눌러서 시작" 판은 `#workspace` **바깥**에 붙어서, 정작 오브젝트를
- * 살펴보고 싶은 그때 이 판정이 늘 빗나갔다. 캔버스가 놓인 자리로 따진다.
+ * Judged by the canvas rect, not by whether the target element is inside the stage: the "click to
+ * start" overlay Entry shows while stopped sits **outside** `#workspace`.
  */
 function insideStage(event: any) {
   const canvas = stageCanvas();
   if (!canvas) {
-    // 캔버스가 아직 없으면(또는 테스트라면) 무대 상자 안인지로 본다
+    // Without a canvas (or in tests) the stage box is used.
     const stage = document.getElementById("workspace");
     return Boolean(stage && stage.contains(event.target));
   }
@@ -1910,12 +1899,11 @@ function insideStage(event: any) {
 }
 
 /**
- * 그 자리에 있는 오브젝트를 앞에 있는 것부터 찾는다.
+ * Finds objects at the point, front to back.
  *
- * 실행기가 쏘는 클릭 이벤트만 기다리면 안 된다 — 그 이벤트는 늘 오지 않는다.
- * 멈춰 있을 때는 "눌러서 시작" 덮개(<div>)가 클릭을 먼저 먹어서 캔버스까지 가지도
- * 않고, 실행 중이어도 렌더러에 따라 다음 차례로 넘어간다. 경계 상자로 직접 맞히면
- * 멈춰 있든 돌고 있든, 2D 든 WebGL 이든 언제나 답이 나온다.
+ * Runner click events are not reliable: while stopped the "click to start" overlay (<div>) consumes
+ * clicks before the canvas, and while running delivery depends on the renderer. Direct bounding-box
+ * hits work whether stopped or running, 2D or WebGL.
  */
 function stageObjects() {
   try {
@@ -1925,7 +1913,7 @@ function stageObjects() {
   }
 }
 
-/** 실행기가 픽셀로 답해 주면 그 답, 못 하면 `null`. 터져도 고르기는 이어 간다. */
+/** The runner's pixel answer, or `null` when unavailable; exceptions do not stop picking. */
 function pixelHit(entity: any, x: number, y: number): boolean | null {
   try {
     return rt().hitTest(entity, x, y) ?? null;
@@ -1945,12 +1933,11 @@ function objectAtPoint(clientX: number, clientY: number) {
     try {
       if (typeof entity.getVisible === "function" && !entity.getVisible())
         continue;
-      // 완전히 투명한 오브젝트는 화면에 없는 것과 같다. 무대를 덮는 투명한 판이
-      // 하나 있으면 어디를 눌러도 그것만 잡혀서 고르기가 안 되는 것처럼 보인다.
+      // Fully transparent objects count as absent; a transparent board covering the stage would
+      // otherwise capture every pick.
       if (entity.effect && entity.effect.alpha === 0) continue;
-      // 모양의 그 자리에 정말로 그림이 있는지까지 보는 실행기면 그 답을 그대로
-      // 쓴다. 상자만 보면 960x540 짜리 빈 판 하나가 무대 전체를 가로채, 그 밑의
-      // 오브젝트는 영영 고를 수 없다.
+      // Uses the runner's answer when it checks costume pixels at the point. Box checks alone would let an
+      // empty 960x540 board capture the whole stage and hide objects beneath it.
       const exact = pixelHit(entity, point.x, point.y);
       if (exact !== null) {
         if (exact) return object;
@@ -1966,7 +1953,7 @@ function objectAtPoint(clientX: number, clientY: number) {
       )
         return object;
     } catch (error) {
-      /* 이 오브젝트는 건너뛴다 */
+      /* skip this object */
     }
   }
   return null;
@@ -1980,12 +1967,12 @@ window.tessWatchStagePicks = function watchStagePicks() {
   stagePicksArmed = true;
 
   /**
-   * 무대 위에서 일어난 일인가. 도구가 꺼져 있으면 어떤 이벤트도 우리 것이 아니다 —
-   * 남아 있는 상태로 판단하지 않고 그때그때 이벤트만 본다.
+   * Whether the event happened on the stage. With the tool off no event is ours; judged per event, not
+   * from leftover state.
    */
   const ours = (event: any) => state.inspecting && insideStage(event);
 
-  // 같은 오브젝트 위에서 마우스가 움직일 때마다 패널을 다시 그리지는 않는다.
+  // Moving the mouse over the same object does not redraw the panel.
   let shownId: string | null = null;
 
   const track = (clientX: number, clientY: number) => {
@@ -2002,9 +1989,9 @@ window.tessWatchStagePicks = function watchStagePicks() {
   };
 
   /**
-   * 누르면 지금 고른 것에 붙박고, 한 번 더 누르면 풀린다. 이 클릭은 디버깅하려고
-   * 누른 것이라 작품까지 내려보내지 않는다 — 실행기가 못 보므로 "오브젝트를
-   * 클릭했을 때" 도 돌지 않고, 멈춰 있는 작품을 시작시키지도 않는다.
+   * A press pins the current pick; another press releases it. These clicks are for debugging and are
+   * not passed to the work: the runner never sees them, so "when object clicked" does not fire and a
+   * stopped work does not start.
    */
   const onDown = (event: any) => {
     if (!ours(event)) return;
@@ -2020,20 +2007,19 @@ window.tessWatchStagePicks = function watchStagePicks() {
     state.pinned = shownId !== null;
   };
 
-  // 누른 뒤에 잇따라 오는 것들도 같은 기준으로 삼킨다. 멈춰 있는 작품 위에 덮인
-  // "눌러서 시작" 판은 click 으로 시작하므로, 이걸 막지 않으면 오브젝트를 살펴보려던
-  // 클릭이 작품을 시작시켜 버린다.
+  // Follow-up events of the press are swallowed by the same rule. The "click to start" overlay on a
+  // stopped work starts on click, so letting it through would start the work.
   const swallow = (event: any) => {
     if (!ours(event)) return;
     event.preventDefault();
     event.stopPropagation();
   };
 
-  // 도구를 켜 둔 채 무대를 벗어나면 따라가던 것을 그대로 열어 둔다 — 패널로 마우스를
-  // 가져가는 동안 골라 둔 것이 사라지면 살펴볼 수가 없다.
+  // Leaving the stage with the tool on keeps the followed object open, so it stays inspectable while
+  // the mouse moves to the panel.
   document.addEventListener("pointermove", onMove, true);
   document.addEventListener("mousemove", onMove, true);
-  // createjs 는 mousedown, PIXI 는 pointerdown 을 쓴다. 둘 다 듣는다.
+  // createjs uses mousedown and PIXI uses pointerdown; both are handled.
   document.addEventListener("pointerdown", onDown, true);
   document.addEventListener("mousedown", onDown, true);
   document.addEventListener("mouseup", swallow, true);
@@ -2044,7 +2030,7 @@ window.tessWatchStagePicks = function watchStagePicks() {
   });
 };
 
-/** value_of_index_from_list 의 "can not insert value to array" 를 리스트 이름·길이가 담긴 메시지로 바꾼다 */
+/** Rewrites value_of_index_from_list's "can not insert value to array" into a message with the list name and length. */
 window.tessDescribeListIndexError = function describeListIndexError(
   reportedBlockId,
   err,
@@ -2090,7 +2076,7 @@ window.tessDescribeListIndexError = function describeListIndexError(
   }
 };
 
-// --- 캔버스 배치 ------------------------------------------------------------
+// --- Canvas layout --------------------------------------------------------------
 let resolutionFixed = false;
 
 // Buffer size every hard-coded pixel offset inside entryjs assumes.
@@ -2142,7 +2128,7 @@ const scaleInputFieldToBuffer = (bufferW: any) => {
   };
 };
 
-/** 그리기 해상도는 처음 한 번만 정한다. 바꿀 때마다 캔버스가 지워지고 화면이 깜빡인다. */
+/** The drawing resolution is set only once; changing it clears the canvas and flickers. */
 const setCanvasResolution = () => {
   if (resolutionFixed) return;
   try {
@@ -2181,7 +2167,7 @@ const setCanvasResolution = () => {
     Entry.requestUpdate = true;
     resolutionFixed = true;
   } catch (e) {
-    /* 실패하면 엔트리 기본 해상도를 쓴다 */
+    /* falls back to Entry's default resolution */
   }
 };
 
@@ -2196,14 +2182,14 @@ const refreshBoundRect = () => {
     stage.updateBoundRect();
 };
 
-/** 남은 공간에 16:9 로 꽉 차도록 캔버스의 CSS 크기만 맞춘다 (엔트리 실행기) */
+/** Sizes only the canvas CSS to fill the remaining space at 16:9 (Entry runner). */
 const entryLayoutCanvas = function layoutCanvas() {
   const workspace = document.getElementById("workspace");
   const canvas = document.getElementById("entryCanvas");
   if (!workspace || !canvas) return;
   const engineBar = document.querySelector(".entryEngine");
   const engineHeight = engineBar ? engineBar.getBoundingClientRect().height : 0;
-  // clientWidth 는 padding(디버그 패널 자리)을 포함하므로 그만큼 뺀다
+  // clientWidth includes the padding (debug panel area), so it is subtracted.
   const panelWidth =
     parseFloat(
       getComputedStyle(document.documentElement).getPropertyValue(
@@ -2219,7 +2205,7 @@ const entryLayoutCanvas = function layoutCanvas() {
   setCanvasResolution();
   refreshBoundRect();
 };
-/** 무대를 다시 맞춘다 — 실행기마다 하는 일은 어댑터에 있다. */
+/** Refits the stage; runner-specific work lives in the adapter. */
 window.tessLayoutCanvas = function tessLayoutCanvas() {
   guard("무대 배치", undefined, () => rt().layoutCanvas());
 };

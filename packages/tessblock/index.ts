@@ -1,7 +1,5 @@
 /**
- * @fileoverview @tess/tessblock 패키지 진입점
- *
- * Blockly 로 조립한 블록을 Tess 소스로 옮기고, tessvm 으로 실행하는 에디터입니다.
+ * @fileoverview Entry point of @tess/tessblock: a Blockly editor that writes Tess source and runs it on tessvm.
  */
 export * from './src/model/types.ts';
 export * from './src/model/store.ts';

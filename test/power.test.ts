@@ -1,8 +1,6 @@
 /**
- * 거듭제곱 및 n제곱근 연산이 정확한 값을 반환하는지 검증합니다.
- * 
- * 엔트리에서 지원하는 수학 블록은 제곱(square), 제곱근(root), 자연로그(ln) 및 사칙연산뿐입니다.
- * 컴파일러가 생성한 블록 트리를 직접 계산하여 `Math.pow` 함수의 결과와 비교합니다.
+ * Checks powers and n-th roots built from Entry's square, root, ln and arithmetic blocks
+ * by evaluating the generated block tree against `Math.pow`.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,10 +8,10 @@ import { compileProject } from '@tess/compiler';
 import { verifyEntryProject } from '@tess/compiler';
 
 /**
- * 단일 수식을 컴파일하여 생성된 블록 트리와 프로젝트 데이터를 반환합니다.
- * 
- * @param expression - 컴파일할 수식 문자열
- * @returns 블록 트리 및 프로젝트 객체
+ * Compiles one expression and returns its block tree and project.
+ *
+ * @param expression - expression source
+ * @returns block tree and project
  */
 function build(expression: string) {
   const source = `scene "s":
@@ -29,11 +27,10 @@ end`;
 }
 
 /**
- * 엔트리 값 블록의 연산을 시뮬레이션하여 값을 계산합니다.
- * 수식 계산에 필요한 블록들만 제한적으로 지원합니다.
+ * Evaluates Entry value blocks, supporting only those expressions need.
  *
- * @param project - 프로젝트 객체
- * @returns 블록 연산 결과를 반환하는 실행기 함수
+ * @param project - project
+ * @returns evaluator for a block
  */
 function makeRunner(project: any) {
   const definitions = new Map(project.functions.map((fn: any) => [fn.id, JSON.parse(fn.content)[0][0]]));
@@ -94,8 +91,8 @@ const close = (expression: string, expected: number, tolerance = 1e-9) => test(`
   assert.ok(error < tolerance, `${result} 의 상대오차가 ${error.toExponential(1)} 입니다.`);
 });
 
-// --- 2의 거듭제곱꼴 지수는 오차 없이 딱 떨어진다 --------------------------------
-/** 2의 거듭제곱 형태인 지수는 부동소수점 오차 없이 정확한 값을 반환해야 합니다. */
+// --- power-of-two exponents are exact ---------------------------------------
+/** Power-of-two exponents give exact results. */
 exact('9 ** 0', 1);
 exact('7 ** 1', 7);
 exact('3 ** 2', 9);
@@ -109,8 +106,8 @@ exact('root(16, 2)', 4);
 exact('root(16, 4)', 2);
 exact('root(2, 2)', Math.SQRT2);
 
-// --- 무한소수 지수도 뉴턴 보정으로 사실상 정확해진다 -----------------------------
-/** 무한소수 형태의 지수 연산도 뉴턴 랩슨법 기반의 보정을 통해 매우 높은 정밀도로 계산되어야 합니다. */
+// --- repeating-decimal exponents are near exact after Newton correction ----------
+/** Repeating-decimal exponents reach high precision via Newton-Raphson correction. */
 close('27 ** (1/3)', 3);
 close('1000 ** 0.3', 1000 ** 0.3);
 close('2 ** 0.1', 2 ** 0.1);
@@ -121,7 +118,7 @@ close('5 ** 3.3', 5 ** 3.3);
 close('2 ** -0.7', 2 ** -0.7);
 
 test('식이 너무 커지지 않는다', () => {
-  /** 이진 전개 방식을 사용하여 수식을 전개하므로, 지수가 커지더라도 블록 개수의 증가는 자릿수에 비례하여 완만하게 이루어집니다. */
+  /** Binary expansion keeps block count growing with the digit count of the exponent. */
   assert.ok(value('2 ** 10').blocks <= 10, '정수 지수는 이진 전개로 짧아야 합니다.');
   assert.ok(value('27 ** (1/3)').blocks <= 60, '무한소수 지수도 60블록을 넘지 않아야 합니다.');
 });
@@ -156,7 +153,7 @@ end`;
 
   const thread = JSON.parse(result.project!.objects[0].script)[0];
   const run = makeRunner(result.project);
-  /** 변수 조회 블록(`get_variable`)이 실제 변수 값(27)을 반환한다고 가정하고 계산을 검증합니다. */
+  /** Assumes `get_variable` returns 27. */
   const patched = JSON.parse(JSON.stringify(thread[2].params[1])
     .replaceAll('"get_variable"', '"number"')
     .replace(/"params":\["[a-z0-9]{4}",null\]/g, '"params":["27"]'));

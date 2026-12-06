@@ -1,12 +1,6 @@
 /**
- * @fileoverview 소리 재생기입니다. WebAudio 로 직접 재생합니다.
- *
- * 소리 파일은 한 번만 받아서 디코딩해 두고 그 뒤로는 버퍼를 재사용합니다. 재생 속도
- * (`playbackRate`)와 소리 크기는 엔트리처럼 작품 전체에 하나씩만 있고, 이미 나고 있는
- * 소리에도 곧바로 적용됩니다.
- *
- * 배경음악은 소리와 따로 놉니다 — 엔트리가 `Entry.bgmInstances` 로 갈라 두어서
- * 소리 크기·재생 속도·소리 멈추기 블록이 닿지 않습니다. `AI/AI_TESSVM.md` 참고.
+ * @fileoverview WebAudio sound engine: files decoded once, one global speed and volume applied to
+ * playing sounds too. BGM is separate (`Entry.bgmInstances`); see `AI/AI_TESSVM.md`.
  */
 import type { AudioEngine, SpeechEngine } from '../runtime/engine.ts';
 import type { Sound, VoiceProps } from '../runtime/model.ts';
@@ -295,10 +289,7 @@ export class WebAudioEngine implements AudioEngine {
   }
 }
 
-/**
- * `읽어주기` 블록을 브라우저의 음성 합성으로 읽습니다. 엔트리의 목소리는 서버가 만든
- * mp3 이므로, 이쪽은 그 서버에 닿지 못할 때 대신 서는 자리입니다(`EntryTtsEngine`).
- */
+/** Reads `읽어주기` with browser speech synthesis, the fallback when Entry's server is unreachable. */
 /**
  * The voices entry's `읽어주기` offers. They are clova voices on entry's own
  * service and cannot be reproduced here, so each one is pinned to a korean
@@ -361,7 +352,7 @@ export class SpeechSynthesisEngine {
       utterance.voice = picked;
     }
     utterance.lang = picked?.lang ?? 'ko-KR';
-    // Entry's dropdowns run 5(느리게 · 낮게) … -5(빠르게 · 높게), so a positive
+    // Entry's dropdowns run 5 (slower, lower) … -5 (faster, higher), so a positive
     // value slows the reading down and takes it lower — the other way round.
     utterance.rate = Math.max(0.1, Math.min(10, speaker.rate * (1 - voice.speed * 0.1)));
     utterance.pitch = Math.max(0, Math.min(2, speaker.pitch * (1 - voice.pitch * 0.1)));

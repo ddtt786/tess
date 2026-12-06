@@ -1,4 +1,4 @@
-/** 소리 tab: sounds uploaded from the computer. */
+/** Sound tab: sounds uploaded from the computer. */
 import { useSignal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import { addSound, removeSound, selectedObject } from '../model/store.ts';

@@ -79,7 +79,7 @@ html.is-mobile body {
   text-align: center;
 }
 
-/* --- 머리줄 ------------------------------------------------------------- */
+/* --- Header ------------------------------------------------------------ */
 .brand {
   display: flex;
   align-items: center;
@@ -135,7 +135,7 @@ body.is-off .brand-word {
   stroke: var(--muted);
 }
 
-/* --- 켜고 끄는 단추 ------------------------------------------------------ */
+/* --- On/off button ------------------------------------------------------- */
 /* A pen-drawn ring that boils while idle; on, a highlighter circle is drawn round it. */
 .power {
   position: relative;
@@ -312,7 +312,7 @@ body.is-live .power[aria-checked="false"] .power-off path {
   }
 }
 
-/* --- 상태 줄 ------------------------------------------------------------ */
+/* --- Status line --------------------------------------------------------- */
 .state {
   margin: 12px 0 0;
 }
@@ -371,7 +371,7 @@ body.is-live.is-off .state-word {
   font-size: 12.5px;
 }
 
-/* --- 실행기 설정 -------------------------------------------------------- */
+/* --- Runner settings ----------------------------------------------------- */
 .card {
   margin-top: 10px;
   text-align: left;
@@ -464,7 +464,7 @@ body.is-keyed .row input:focus-visible + .switch {
   border-radius: 14px;
 }
 
-/* --- 저장된 데이터 ------------------------------------------------------- */
+/* --- Stored data --------------------------------------------------------- */
 .saves {
   margin-top: 18px;
   text-align: left;
@@ -595,7 +595,7 @@ body.is-keyed .row input:focus-visible + .switch {
   color: var(--ink);
 }
 
-/* 한 번 더 누르면 지웁니다 — 눌린 사이에는 붉은 형광펜이 그어집니다. */
+/* A second press deletes; a red highlight marks the armed state. */
 .save-drop.is-sure {
   color: var(--red);
   background: linear-gradient(transparent 50%, var(--red-hl) 50%, var(--red-hl) 92%, transparent 92%);

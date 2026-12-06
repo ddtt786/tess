@@ -1,13 +1,6 @@
 /**
- * @fileoverview Tess 시맨틱(의미론적) 검증 모듈입니다.
- * 
- * 구문(Syntax)만으로는 잡아낼 수 없는 언어 명세(spec)의 의미적 오류를 AST를 순회하며 검사합니다.
- * 주로 다음과 같은 항목을 검증합니다:
- * 1. 글상자(text) 전용 명령이나 속성을 일반 오브젝트(object)에서 사용했는지 여부
- * 2. 함수 내에서 잘못된 오브젝트 지역 변수를 참조했는지 여부
- * 3. 함수 외부에서 `return`을 사용했는지 여부
- * 4. 반복문 외부에서 `break`, `continue`, `skip`을 사용했는지 여부
- * 5. `project` 블록이 중복으로 선언되었는지 여부
+ * @fileoverview Semantic checks on the AST: text-only commands on objects, foreign object locals in
+ * functions, `return` outside functions, `break`/`continue`/`skip` outside loops, duplicate `project`.
  */
 import { didYouMean } from '@tess/core';
 import {
@@ -39,13 +32,8 @@ type AnyNode = Record<string, unknown>;
 const LOOP_TYPES = new Set(['Repeat', 'While', 'Until', 'Forever']);
 
 /**
- * 한 파일의 줄 찾기표를 만든다.
- *
- * `lineAndColumn` 은 파일 처음부터 훑기 때문에 한두 번 쓰기에는 괜찮지만 블록마다
- * 부르기에는 안 된다 — 컴파일러는 만드는 블록마다 소스 위치를 남기므로, 그때마다
- * 훑으면 비용이 (블록 수 × 파일 길이)로 늘어난다. 줄 시작 위치를 한 번만 모아 두고
- * 이분 탐색한다.
- *
+ * Line start table for one file, searched by bisection; per-block `lineAndColumn` scans
+ * would cost blocks × file length.
  */
 export function lineIndex(source: string): (offset: number) => { line: number; column: number } {
   const starts = [0];
@@ -65,7 +53,7 @@ export function lineIndex(source: string): (offset: number) => { line: number; c
   };
 }
 
-/** 오프셋을 사람이 읽는 줄/열로 변환 */
+/** Offset to readable line/column. */
 export function lineAndColumn(source: string, offset: number): { line: number; column: number } {
   let line = 1;
   let column = 1;
@@ -81,9 +69,9 @@ export function lineAndColumn(source: string, offset: number): { line: number; c
 }
 
 /**
- * @param program  ast() 로 만든 Program 노드
- * @param source   원본 소스 (에러 위치 계산용)
- * @param sources  use 로 불러온 파일들의 소스
+ * @param program  Program node from ast()
+ * @param source   source text, for error positions
+ * @param sources  sources of files brought in by use
  */
 export function validate(
   program: ProgramNode,
@@ -93,31 +81,37 @@ export function validate(
   const errors: Diagnostic[] = [];
   const warnings: Diagnostic[] = [];
 
+  // One line table per file, built on first use.
+  const lookups = new Map<string, ReturnType<typeof lineIndex>>();
   const report = (bucket: Diagnostic[], node: Node | null | undefined, message: string) => {
-    // `use` 로 불러온 노드는 자기 파일 기준으로 위치를 계산해야 한다
+    // Nodes from `use` files are located in their own file.
     const file = node?.loc?.file;
     const text = (file && sources?.get(file)) ?? source;
-    const { line, column } = lineAndColumn(text, node?.loc?.start ?? 0);
+    let locate = lookups.get(text);
+    if (!locate) {
+      locate = lineIndex(text);
+      lookups.set(text, locate);
+    }
+    const { line, column } = locate(node?.loc?.start ?? 0);
     bucket.push({ line, column, file, message, offset: node?.loc?.start ?? 0 });
   };
   const error = (node: Node, message: string) => report(errors, node, message);
   const warn = (node: Node, message: string) => report(warnings, node, message);
 
-  // --- 사전 수집 -----------------------------------------------------------
+  // --- pre-pass -------------------------------------------------------------
   const globals = declaredNames(program.body);
   const knownFunctions = new Set(collectFunctionNames(program.body));
   // name -> objects that declare it as a local. A global function may name one,
   // and then it means that object's variable (compiler/context.ts).
   const localOwners = collectLocalOwners(program.body, globals);
-  // `use` 로 다른 파일을 불러오는 프로그램은 이 파일만 봐서는 알 수 없는 이름이
-  // 생기므로, 이름 기반 경고는 끈다.
+  // Programs that `use` other files can name things this file cannot see, so name-based warnings are off.
   const hasUse = containsUse(program);
 
   let projectCount = 0;
 
   for (const item of program.body) visitTopLevel(item);
 
-  // --- 방문자 ---------------------------------------------------------------
+  // --- visitor --------------------------------------------------------------
   function visitTopLevel(item: TopLevelItem | SceneMember) {
     switch (item.type) {
       case 'Project':
@@ -186,9 +180,9 @@ export function validate(
   }
 
   function visitFunction(fn: FunctionDeclNode, objectLocals: Set<string>) {
-    // spec 14.2: 함수는 자신의 매개변수 · 지역 변수 · 전역 변수만 볼 수 있다.
+    // spec 14.2: functions see only their parameters, locals and globals.
     walkStatements(fn.body, {
-      isText: true, // 함수는 오브젝트 종류와 무관하므로 글상자 검사는 하지 않는다
+      isText: true, // functions are object-agnostic, so no text-box checks
       inFunction: true,
       loopDepth: 0,
       scope: new Set([...globals, ...fn.params]),
@@ -251,13 +245,13 @@ export function validate(
         break;
     }
 
-    // `hide chart` 는 열려 있는 테이블·차트 창을 닫는다 — chart 는 변수 이름이 아니다
+    // `hide chart` closes an open table/chart window; chart is not a variable name.
     if (statement.type === 'Hide' && (statement.target as Identifier | null)?.name === 'chart'
       && !ctx.scope.has('chart')) {
       return;
     }
 
-    // 자식 문장 블록
+    // Child statement blocks.
     const blocks = childBlocks(statement);
     const innerCtx = LOOP_TYPES.has(statement.type)
       ? { ...ctx, loopDepth: ctx.loopDepth + 1 }
@@ -295,7 +289,7 @@ export function validate(
   function checkIdentifier(identifier: Identifier, ctx: WalkContext) {
     const { name } = identifier;
     if (ctx.scope.has(name)) return;
-    // 상태 값 · 옵션 키워드 · 오브젝트 속성은 선언 없이 쓰는 이름이다.
+    // State values, option keywords and object properties need no declaration.
     if (STATE_VALUES.has(name) || OPTION_KEYWORDS.has(name)) return;
     if (OBJECT_PROPERTIES.has(name) || TEXT_ONLY_PROPERTIES.has(name)) return;
 
@@ -341,10 +335,10 @@ export function validate(
 }
 
 // ---------------------------------------------------------------------------
-//  헬퍼
+//  Helpers
 // ---------------------------------------------------------------------------
 
-/** 블록 목록에서 직접 선언된 var/list 이름 */
+/** var/list names declared directly in a block list. */
 function declaredNames(body: Array<ObjectMember | TopLevelItem | SceneMember>): Set<string> {
   const names = new Set<string>();
   for (const member of body) {
@@ -405,7 +399,7 @@ function collectFunctionNames(body: Array<TopLevelItem | SceneMember | ObjectMem
   return names;
 }
 
-/** 문장이 품고 있는 하위 문장 블록의 키 이름 */
+/** Keys of the nested statement blocks a statement holds. */
 function childBlocks(statement: Stmt): string[] {
   switch (statement.type) {
     case 'If':

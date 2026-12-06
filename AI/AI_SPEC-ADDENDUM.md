@@ -676,6 +676,26 @@ _if( boolean_basic_operator( func_<id>(3), EQUAL, text("") ) ) { }   // 몸통�
 프레임도 쓰지 않음). 디컴파일러는 이 모양(빈 몸통 · `== ""` · 값 함수 호출)을 다시 `두배(3)` 로
 읽습니다(`decompiler/src/stmt.ts` `discardedCall`). 테스트: `test/value-call-statement.test.ts`.
 
+## 5.2 음성 인식 (엔트리 `audio` 묶음)
+
+엔트리의 AI 활용 블록 `음성 인식` 은 확장 블록과 같은 표(`packages/core/src/expansion.ts`)에
+있고, 블록 타입 이름을 그대로 호출 이름으로 씁니다. 세 개는 **문장**입니다.
+
+```tess
+speech_to_text_convert("Kor")              # Kor · Eng · Jpn
+timed_speech_to_text_convert(5, "Eng")     # 초(1~60 으로 자름), 언어
+set_visible_speech_to_text("HIDE")         # SHOW · HIDE
+들은것 = speech_to_text_get_value()         # 마지막으로 알아들은 문장, 없으면 "-"
+소리 = get_microphone_volume()             # 0~100, 마이크가 없으면 -1
+if check_microphone() then ... end
+```
+
+- 표의 `kind: 'statement'` 는 문장 자리에서만, 값/판단 블록은 값 자리에서만 받습니다. 반대로
+  쓰면 컴파일 에러입니다(`compileExpansion(node, ctx, statement)`).
+- `indicator: true` 인 블록은 엔트리처럼 칸 뒤에 빈 아이콘 칸(`null`) 하나를 더 둡니다.
+- 이 블록을 쓰면 `aiUtilizeBlocks` 에 `audio` 가 들어갑니다. 엔트리는 이 목록을 보고 시작할 때부터
+  `음성 인식` 상자를 보여 줍니다.
+
 ## 6. 컴파일 결과물
 
 ```

@@ -1,18 +1,11 @@
 /**
- * @fileoverview 프레임을 넘기지 않는 숫자 함수를 골라 MoonBit 소스로 옮깁니다.
+ * @fileoverview Selects frame-free numeric functions (Entry's doubling "fast loop" idiom) and emits
+ * them as MoonBit for one wasm module. A function qualifies when:
  *
- * 엔트리의 `빠른 반복` 관용구 — 반복 블록 대신 함수를 두 배씩 불러 한 프레임 안에서
- * 수천 번을 도는 모양 — 은 프레임 경계가 없는 순수 숫자 코드입니다. 그런 함수는
- * 제너레이터로 둘 이유가 없으므로, 여기서 호출 그래프를 훑어 조건에 맞는 함수만
- * 뽑아 하나의 wasm 모듈로 내립니다.
- *
- * 고를 수 있는 조건은 네 가지입니다.
- *
- * 1. 쓰는 블록이 아래 `statement`·`value` 가 아는 것뿐일 것.
- * 2. 읽고 쓰는 변수·리스트가 전역이고, 슬라이드·공유·실시간이 아니며, 담긴 값이
- *    전부 숫자일 것.
- * 3. 부르는 함수도 모두 같은 조건을 만족할 것 (고정점으로 접는다).
- * 4. 호출 그래프에 순환이 없을 것 — 깊이가 컴파일 때 정해져야 한다.
+ * 1. it uses only blocks `statement` / `value` below know;
+ * 2. its variables and lists are global, not slide/shared/cloud, and hold only numbers;
+ * 3. every function it calls qualifies too (folded to a fixed point);
+ * 4. the call graph has no cycle, so depth is fixed at compile time.
  */
 import {
   collectParams,

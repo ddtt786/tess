@@ -10,10 +10,10 @@
 const CONTEXT = 2;
 
 /**
- * @param source 원본 소스 코드
- * @param line   1부터 세는 줄 번호
- * @param column 1부터 세는 칸 번호
- * @param message 캐럿 옆에 적을 말
+ * @param source source text
+ * @param line   1-based line
+ * @param column 1-based column
+ * @param message text written beside the caret
  */
 export function codeFrame(source: string, line: number, column: number, message: string): string {
   const lines = source.split('\n');

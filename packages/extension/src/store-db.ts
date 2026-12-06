@@ -98,7 +98,7 @@ export async function clearWorks(): Promise<void> {
 
 
 // ---------------------------------------------------------------------------
-//  파일로 내보내기 · 파일에서 가져오기
+//  Export to file / import from file
 // ---------------------------------------------------------------------------
 /**
  * Everything kept, as one json file's worth of bytes

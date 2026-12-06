@@ -569,7 +569,7 @@
   background: #000;
 }
 
-/* !important: other extensions force `.tessvm-bar` visible with their own. */
+/* !important: stays hidden over page-injected styles. */
 .tessvm-player:fullscreen .tessvm-bar,
 .tessvm-player.is-full .tessvm-bar {
   display: none !important;

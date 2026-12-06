@@ -300,7 +300,9 @@ z-index 90 — Blockly 툴박스가 70이다) 오른쪽 블록은 그대로 보�
 - `get_korea_area_code` 는 날씨 서비스가 쓰는 로마자 이름(`"Seoul"`, `"Jung-gu"`)을
   기본값으로 둔다. 이 값을 새 날씨 블록(`get_cur_weather` 등)의 값 칸에 꽂는다.
 - 쓰인 블록의 확장 묶음은 컴파일러가 `project.expansionBlocks` 에, 번역 두 블록은
-  `aiUtilizeBlocks` 에 자동으로 넣는다.
+  `aiUtilizeBlocks` 에(`translate`), 음성 인식 여섯 블록은 `audio` 로 자동으로 넣는다.
+- 음성 인식의 `speech_to_text_convert`·`timed_speech_to_text_convert`·
+  `set_visible_speech_to_text` 는 문장 블록이다(`call(..., "statement")`). 쓰는 글은 줄 하나다.
 
 ## 8.9 블록 찾기
 

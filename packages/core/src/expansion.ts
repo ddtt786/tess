@@ -1,39 +1,26 @@
 /**
- * @fileoverview 엔트리 확장 카테고리 블록(날씨, 축제, 재난문자, 국민행동요령 등)의 정의를 제공합니다.
- * 
- * 확장 블록들은 대부분 값 또는 판단 블록의 형태를 가지며, 필드(드롭다운)와 값 슬롯의 조합으로 이루어집니다.
- * 이 구조를 통해 각 블록의 컴파일과 역컴파일을 한 번에 처리할 수 있도록 돕습니다.
- * 식별자 이름은 엔트리 플랫폼 문서와의 일관성을 위해 원본 블록 타입을 유지합니다.
+ * @fileoverview Entry expansion blocks (weather, festival, disaster alerts, guidelines, ...) and AI
+ * blocks, as value/judgement/statement calls of fields and value slots. Names keep Entry's block types.
  */
 
-/**
- * 단일 확장 블록에 대한 메타데이터 정의입니다.
- * 어떤 엔트리 모듈에 속하는지, 그리고 슬롯 배열을 지정합니다.
- */
+/** Metadata of one expansion block: its Entry module and slots. */
 export interface ExpansionBlock {
-  /** 
-   * 엔트리가 이 블록을 초기화할 때 참조하는 모듈 이름 (예: 'weather', 'festival')
-   */
+  /** Module Entry loads for the block (e.g. 'weather', 'festival'). */
   module: string;
-  /** 
-   * 블록의 종류. 'value'는 값 블록, 'boolean'은 판단 블록을 나타냅니다.
-   */
+  /** Block shape: 'value', 'boolean', or 'statement' (written as a call statement). */
   kind: string;
-  /** 
-   * 순서대로 슬롯의 유형을 정의합니다. 
-   * 'field'는 텍스트(드롭다운) 값, 'value'는 표현식(식)이 들어가는 자리입니다.
-   */
+  /** Slot kinds in order: 'field' takes text (dropdown), 'value' takes an expression. */
   slots: string[];
   /**
-   * 엔트리가 확장이 아니라 인공지능 묶음에 두는 블록. 이런 블록은
-   * `project.aiUtilizeBlocks` 에 이름이 있어야 엔트리가 모듈을 불러옵니다.
+   * Blocks Entry files under AI rather than expansion; they need their module in
+   * `project.aiUtilizeBlocks`.
    */
   ai?: boolean;
+  /** Entry keeps one more empty param after the slots (the block's icon). */
+  indicator?: boolean;
 }
 
-/**
- * 모든 확장 블록에 대한 정의를 모아둔 객체입니다.
- */
+/** Every expansion block definition. */
 export const EXPANSION_BLOCKS = {
   count_disaster_behavior: {
     module: 'behaviorConductDisaster', kind: 'value',
@@ -179,13 +166,12 @@ export const EXPANSION_BLOCKS = {
     module: 'weather', kind: 'boolean',
     slots: ['value', 'field', 'field'], // LOCATION TIME WEATHER
   },
-  // 날씨 블록의 지역 선택 슬롯에서 시/도, 시/군/구를 선택하면
-  // 해당하는 지역 코드를 반환하는 값 블록의 정의입니다.
+  // Value block returning the area code for a province and district.
   get_korea_area_code: {
     module: 'weather', kind: 'value',
     slots: ['field', 'field'], // STATE SUB_LOC
   },
-  // 번역(파파고). 엔트리는 이 둘을 인공지능 묶음에 두므로 aiUtilizeBlocks 로 나갑니다.
+  // Translate (papago). Entry files these under AI, so they go to aiUtilizeBlocks.
   get_translated_string: {
     module: 'translate', kind: 'value', ai: true,
     slots: ['field', 'value', 'field'], // SOURCE TEXT TARGET
@@ -194,13 +180,38 @@ export const EXPANSION_BLOCKS = {
     module: 'translate', kind: 'value', ai: true,
     slots: ['value'], // TEXT
   },
+  // Speech recognition (`AI_UTILIZE_BLOCK.audio`).
+  check_microphone: {
+    module: 'audio', kind: 'boolean', ai: true,
+    slots: [],
+  },
+  get_microphone_volume: {
+    module: 'audio', kind: 'value', ai: true,
+    slots: [],
+  },
+  speech_to_text_convert: {
+    module: 'audio', kind: 'statement', ai: true, indicator: true,
+    slots: ['field'], // LANG
+  },
+  timed_speech_to_text_convert: {
+    module: 'audio', kind: 'statement', ai: true, indicator: true,
+    slots: ['value', 'field'], // TIME LANG
+  },
+  set_visible_speech_to_text: {
+    module: 'audio', kind: 'statement', ai: true, indicator: true,
+    slots: ['field'], // ACTION
+  },
+  speech_to_text_get_value: {
+    module: 'audio', kind: 'value', ai: true,
+    slots: [],
+  },
 };
 
 /**
- * 주어진 이름이 확장 블록 식별자인 경우 해당 정의를 반환합니다.
+ * Definition for an expansion block name, or null.
  *
- * @param name - 확인할 블록의 식별자 이름
- * @returns 확장 블록의 메타데이터 정의, 매칭되지 않으면 null
+ * @param name - block identifier
+ * @returns definition or null
  *
  * @example
  * expansionBlock("get_weather_data"); // { module: 'weather', kind: 'value', slots: ['field', 'field', 'field'] }

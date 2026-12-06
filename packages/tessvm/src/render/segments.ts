@@ -1,14 +1,6 @@
 /**
- * @fileoverview 점 두 개짜리 붓 획 무리를 사각형 메시 하나로 그립니다.
- *
- * `Graphics` 는 획을 받을 때마다 경로를 쌓고, 그릴 때 그 경로를 삼각형으로 다시
- * 자릅니다. 한 프레임에 선분 수천 개를 새로 긋는 작품에서는 그 자르기가 프레임의
- * 대부분을 차지합니다. 선분 하나는 자를 것이 없는 사각형 하나이므로, 여기서는 꼭짓점을
- * 직접 계산해 **다시 쓰는 버퍼**에 써 넣고 한 번에 넘깁니다.
- *
- * 끝은 각지고(`butt`) 이음매가 없으므로, **점이 정확히 두 개인 획**에만 씁니다 —
- * 그보다 긴 획은 모서리에서 엔트리의 `miter` 이음매를 따라야 하므로 `Graphics` 가
- * 계속 맡습니다.
+ * @fileoverview Draws two-point brush strokes as one quad mesh written into a reused buffer.
+ * Longer strokes stay with `Graphics` for Entry's miter joins.
  */
 import { Mesh, MeshGeometry, Texture, type Container } from 'pixi.js';
 import type { Stroke } from '../runtime/model.ts';

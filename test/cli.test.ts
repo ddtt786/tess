@@ -1,8 +1,6 @@
 /**
- * CLI 명령어 기능을 검사합니다.
- * 
- * check 명령어가 단순 파싱이 아닌 실제 컴파일 가능 여부를 검증하는지 확인합니다.
- * 
+ * Checks CLI commands; `check` verifies the work compiles, not just parses.
+ *
  * @example
  * const result = cli('check', 'main.tess');
  * assert.equal(result.code, 1);
@@ -18,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
- * CLI 환경에서 `node index.ts ...` 명령어를 실행하고 종료 코드와 출력을 반환합니다.
+ * Runs `node index.ts ...` and returns the exit code and output.
  *
  * @example
  * const result = cli('check', 'main.tess');
@@ -34,7 +32,7 @@ function cli(...args: string[]) {
 }
 
 /**
- * 다수의 파일을 포함하는 임시 프로젝트 폴더를 생성합니다.
+ * Creates a temporary project folder with the given files.
  *
  * @example
  * const dir = project(t, { 'main.tess': 'scene "s":\nend' });
@@ -51,7 +49,7 @@ function project(t: any, files: Record<string, string>) {
 }
 
 test('check 는 문법만 맞으면 통과하는 코드도 컴파일 단계까지 검사한다', (t) => {
-  // 문법은 완벽하다. 하지만 이 작품에는 "없는장면" 이라는 장면이 없다.
+  // Valid syntax, but the work has no scene named "없는장면".
   const dir = project(t, {
     'main.tess': `scene "s":
   object "주인공":
@@ -70,7 +68,7 @@ end`,
 });
 
 test('check 는 useobject 로 불러오는 조각 파일 안까지 검사한다', (t) => {
-  // 조각 파일은 펼쳐 봐야 검사할 수 있다. parse 만 해서는 아예 열어 보지도 않는다.
+  // Fragment files are checked only once expanded; parse alone never opens them.
   const dir = project(t, {
     'main.tess': 'scene "s":\n  useobject "objects/주인공.tess"\nend',
     'objects/주인공.tess': `default costume 기본 "a.png" size 10 10
@@ -82,7 +80,7 @@ end`,
 
   const result = cli('check', path.join(dir, 'main.tess'));
   assert.equal(result.code, 1);
-  // 에러 위치는 main.tess 가 아니라 진짜 그 코드가 있는 조각 파일로 알려 준다
+  // The error points at the fragment file holding the code, not main.tess.
   assert.match(result.output, /주인공\.tess:\d+:\d+/);
   assert.match(result.output, /없는장면/);
 });
@@ -100,7 +98,7 @@ test('문법 에러는 그대로 위치와 함께 알려 준다', (t) => {
   assert.match(result.output, /main\.tess:\d+:\d+/);
 });
 
-// --- 느슨한 실행 -------------------------------------------------------------
+// --- lenient run -------------------------------------------------------------
 const LOOSE_PROJECT = `scene "s":
   object "주인공":
     default costume 기본 "a.png" size 10 10
@@ -119,7 +117,7 @@ test('build 는 에러가 있어도 그 문장만 빼고 내보낸다', (t) => {
   assert.equal(result.code, 0);
   assert.match(result.output, /--strict 를 붙이면 여기서 멈춥니다/);
 
-  // 에러가 난 jump 만 빠지고 그 뒤의 move_x 는 남는다
+  // Only the failing jump is dropped; the move_x after it stays.
   const built = JSON.parse(fs.readFileSync(outPath, 'utf-8'));
   const types = JSON.parse(built.objects[0].script)[0].map((block: any) => block.type);
   assert.deepEqual(types, ['when_run_button_click', 'move_x']);
@@ -152,7 +150,7 @@ test('없는 모양은 주의로 알리고 check 를 통과시킨다', (t) => {
   assert.match(loose.output, /주의 1개/);
   assert.doesNotMatch(loose.output, /경고 1개/);
 
-  // --strict 는 같은 것을 경고로 올려 보여 준다 (에러는 아니므로 여전히 통과한다)
+  // --strict shows the same as a warning (not an error, so it still passes).
   const strict = cli('check', path.join(dir, 'main.tess'), '--strict');
   assert.equal(strict.code, 0);
   assert.match(strict.output, /경고 1개/);

@@ -1,12 +1,8 @@
-/**
- * 디컴파일러에서 다루는 자료 구조를 정의합니다.
- * 입력 프로젝트의 데이터는 느슨한 타입으로 읽히며, 디컴파일러가 내부적으로 생성하는 데이터는 엄격한 타입을 가집니다.
- */
+/** Decompiler data structures: input project data is typed loosely, generated data strictly. */
 
 /**
- * 외부 편집기에서 작성된 원시 블록 데이터를 나타냅니다.
- * 슬롯에 들어있는 값은 `any` 타입으로 읽어들이며 사용 시점에 타입을 검사합니다.
- * 
+ * Raw block data from an external editor; slot values are `any` and checked on use.
+ *
  * @example
  * const block: RawBlock = { type: "number", params: [10] };
  */
@@ -18,16 +14,16 @@ export interface RawBlock {
 }
 
 /**
- * 프로젝트 내의 임의의 엔티티를 나타냅니다.
- * 
+ * Any entity in the project.
+ *
  * @example
  * const entity: RawEntity = { name: "Object1", type: "sprite" };
  */
 export type RawEntity = Record<string, any>;
 
 /**
- * 아카이브(.ent) 파일에서 추출한 단일 파일 정보를 나타냅니다.
- * 
+ * One file extracted from an .ent archive.
+ *
  * @example
  * const entry: TarEntry = { name: "image.png", data: new Uint8Array([0, 1]) };
  */
@@ -37,8 +33,8 @@ export interface TarEntry {
 }
 
 /**
- * 디컴파일러가 소스 코드와 함께 출력하는 에셋 파일을 나타냅니다.
- * 
+ * Asset file written alongside the decompiled source.
+ *
  * @example
  * const asset: CollectedAsset = { path: "./assets/image.png", data: new Uint8Array([0, 1]) };
  */
@@ -48,8 +44,8 @@ export interface CollectedAsset {
 }
 
 /**
- * 변수 또는 리스트와 변환된 Tess 이름을 나타냅니다.
- * 
+ * A variable or list and its Tess name.
+ *
  * @example
  * const varInfo: VarInfo = { identifier: "myVar", isList: false, objectId: null, source: {} };
  */
@@ -63,8 +59,8 @@ export interface VarInfo {
 }
 
 /**
- * 모양(costume)이나 소리(sound)와 변환된 Tess 이름을 나타냅니다.
- * 
+ * A costume or sound and its Tess name.
+ *
  * @example
  * const resource: ResourceInfo = { identifier: "sound1", source: {}, owner: {} };
  */
@@ -73,15 +69,15 @@ export interface ResourceInfo {
   source: RawEntity;
   owner: RawEntity;
   /**
-   * 에셋 수집 후 파일이 기록된 상대 경로입니다.
-   * 
+   * Relative path the asset was written to.
+   *
    * @example
    * resource.relativePath = "sounds/jump.mp3";
    */
   relativePath?: string | null;
   /**
-   * 모양이 없는 오브젝트를 위한 1x1 크기의 자리표시자 이미지 여부입니다.
-   * 
+   * Whether this is the 1x1 placeholder for an object without costumes.
+   *
    * @example
    * resource.blankImage = true;
    */
@@ -106,22 +102,21 @@ export interface TableInfo {
 }
 
 /**
- * 지역 함수 변수와 변환된 Tess 이름을 나타냅니다.
- * 
+ * A function local and its Tess name.
+ *
  * @example
  * const local: FunctionLocal = { name: "localIndex", entryName: "지역 번호", value: 0 };
  */
 export interface FunctionLocal {
   name: string;
-  /** 엔트리에 적혀 있던 원래 이름. `name` 과 다르면 `as` 로 같이 적는다. */
+  /** Original Entry name, written with `as` when it differs from `name`. */
   entryName: string;
   value: string | number;
 }
 
 /**
- * 함수의 이름, 매개변수, 지역 변수 등 함수의 선언부(Head) 정보를 나타냅니다.
- * 논리형 매개변수는 원본 표기법과 동일하게 `?` 접미사를 유지합니다.
- * 
+ * Function head: name, parameters and locals; boolean parameters keep the `?` suffix.
+ *
  * @example
  * const funcInfo: FunctionInfo = { name: "jump", params: ["height"], locals: [], displayLabel: "Jump {height}" };
  */
@@ -139,8 +134,8 @@ export interface FunctionInfo {
 }
 
 /**
- * 함수 선언부를 구성하는 레이블 또는 매개변수 체인의 단일 항목입니다.
- * 
+ * One label or parameter in a function head.
+ *
  * @example
  * const field: FunctionField = { kind: 'label', text: '점프하기' };
  */
@@ -149,8 +144,8 @@ export type FunctionField =
   | { kind: 'param'; blockType: string | null; boolean: boolean };
 
 /**
- * 특정 오브젝트에 속하여 해당 오브젝트 내에 기록될 준비가 완료된 함수를 나타냅니다.
- * 
+ * A function owned by an object, ready to be written inside it.
+ *
  * @example
  * const func: OwnedFunction = { id: "func1", entry: funcInfo, createBlock: block };
  */
@@ -161,22 +156,22 @@ export interface OwnedFunction {
 }
 
 /**
- * 프로젝트 디컴파일 시 소스 코드 출력 방식을 설정하는 옵션입니다.
- * 
+ * Output options for decompiling a project.
+ *
  * @example
  * const options: DecompileOptions = { sizes: true, keepSvg: false };
  */
 export interface DecompileOptions {
   /**
-   * 크기를 측정할 수 없는 경우뿐만 아니라 모든 모양(costume)에 대해 `size W H` 정보를 기록할지 여부입니다.
-   * 
+   * Write `size W H` for every costume, not only unmeasurable ones.
+   *
    * @example
    * options.sizes = true;
    */
   sizes?: boolean;
   /**
-   * SVG 모양을 저장할 때 캡처된 PNG로 변환하지 않고 SVG 원본 형식으로 유지할지 여부입니다.
-   * 
+   * Keep SVG costumes as SVG rather than the captured PNG.
+   *
    * @example
    * options.keepSvg = true;
    */
@@ -211,9 +206,8 @@ export interface DecompileOptions {
 }
 
 /**
- * 디컴파일 과정에서 모든 출력 작성기가 공유하는 컨텍스트 정보입니다.
- * 식별자 매핑 테이블과 현재 작업 위치 등의 상태를 포함합니다.
- * 
+ * Context shared by all writers during decompile: name tables and current position.
+ *
  * @example
  * const ctx: DecompileContext = { ... };
  */
@@ -222,7 +216,7 @@ export interface DecompileContext {
   /** Names entry settles when the block runs — nothing is lost from the source. */
   notices: Set<string>;
   allSizes: boolean;
-  /** `at X Y` 를 선언에 적을지 — `DecompileOptions.positions`. */
+  /** Whether declarations carry `at X Y` (`DecompileOptions.positions`). */
   positions: boolean;
   keepSvg: boolean;
   varsById: Map<string, VarInfo>;
@@ -282,8 +276,8 @@ export interface DecompileContext {
 }
 
 /**
- * 프로젝트 디컴파일 결과를 나타냅니다.
- * 
+ * Result of decompiling a project.
+ *
  * @example
  * const result: DecompileResult = { source: "...", warnings: [], notices: [], assets: [], name: "Project" };
  */

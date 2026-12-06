@@ -1,12 +1,7 @@
 /**
- * 교체된 화면(확장이 엔트리 실행기 자리에 놓는 플레이어) 안에서 누른 키가 페이지로
- * 새어 나가지 않는지 확인합니다 — 작품 안에서 space 를 누르면 탭이 스크롤되던 문제.
- *
- * 기준은 엔트리의 `Entry.Utils.captureKeyEvent` 입니다: 작품이 도는 동안에는 키의
- * 기본 동작을 모두 막고, 입력칸에 들어간 키와 단축키 조합은 그대로 둡니다.
- *
- * 브라우저 모듈이라 노드 타입 검사에서 빠져 있으므로, 확장 테스트와 같은 방식으로
- * 타입만 지운 원본을 jsdom 위에 올립니다.
+ * Checks that keys pressed in the replaced player do not leak to the page (space scrolling the tab).
+ * Reference: `Entry.Utils.captureKeyEvent` blocks defaults while running, except in inputs and
+ * for shortcut combinations. Loaded type-stripped on jsdom.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +14,7 @@ import { JSDOM } from 'jsdom';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** 무대를 그리지 않는 렌더러. 키를 다루는 데는 이 자리만 있으면 된다. */
+/** Renderer that draws nothing; key handling needs only this. */
 const stubRenderer = () => ({
   canvasRect: () => ({ left: 0, top: 0, width: 640, height: 360 }),
   overlayView: null,
@@ -27,8 +22,8 @@ const stubRenderer = () => ({
 });
 
 /**
- * `bindInput` 을 jsdom 에 올리고, 확장이 만드는 것과 같은 화면을 꾸민다 —
- * 무대 · 대답 입력칸 · 아래 조작줄의 단추가 모두 한 뿌리(`root`) 안에 있다.
+ * Mounts `bindInput` on jsdom with the extension's layout: stage, answer input and
+ * control-bar buttons under one `root`.
  */
 function mountInput(t: any) {
   const dom = new JSDOM(
@@ -71,7 +66,7 @@ function mountInput(t: any) {
   const player = document_.getElementById('root')!;
   (sandbox.bind as any)(stage, stubRenderer(), view, player, []);
 
-  /** 키를 눌러 보고, 페이지가 그 키를 그대로 쓸 수 있었는지 돌려준다. */
+  /** Presses a key and returns whether the page could still use it. */
   const press = (on: string, init: Record<string, unknown>, type = 'keydown') => {
     let sawIt = false;
     const watch = () => { sawIt = true; };
@@ -87,11 +82,11 @@ function mountInput(t: any) {
 test('작품 안에서 누른 키는 페이지로 가지 않는다', (t) => {
   const { press } = mountInput(t);
 
-  // space 를 눌러도 탭이 내려가지 않는다
+  // Space does not scroll the tab.
   assert.deepEqual(press('root', { code: 'Space' }), { prevented: true, reachedPage: false });
   assert.deepEqual(press('root', { code: 'ArrowDown' }), { prevented: true, reachedPage: false });
   assert.deepEqual(press('root', { code: 'KeyA' }), { prevented: true, reachedPage: false });
-  // 뗄 때도 마찬가지다
+  // Same on release.
   assert.deepEqual(
     press('root', { code: 'Space' }, 'keyup'),
     { prevented: true, reachedPage: false },
@@ -113,7 +108,7 @@ test('브라우저 단축키 조합은 그대로 둔다', (t) => {
   assert.equal(press('root', { code: 'KeyR', ctrlKey: true }).prevented, false);
   assert.equal(press('root', { code: 'KeyC', metaKey: true }).prevented, false);
   assert.equal(press('root', { code: 'ArrowLeft', altKey: true }).prevented, false);
-  // ctrl 자체를 읽는 작품이 있으므로, 조합이 아니라 그 키 하나는 작품의 것이다
+  // Works read ctrl itself, so the key alone (not a combination) belongs to the work.
   assert.equal(press('root', { code: 'ControlLeft', ctrlKey: true }).prevented, true);
 });
 
@@ -127,9 +122,8 @@ test('작품이 돌지 않는 동안에는 페이지가 키를 그대로 쓴다'
 });
 
 /**
- * 키를 꾹 누르고 있으면 브라우저가 keydown 을 되풀이해 보내고, 엔트리는 그것을 하나하나
- * 이벤트로 올립니다(`Entry.Utils.captureKeyEvent` 는 눌린 키를 따로 세지 않습니다).
- * 첫 번째만 올리면 `키를 눌렀을 때 -> 이동하기` 가 한 칸만 움직이고 멈춥니다.
+ * Held keys repeat keydown, and Entry raises each as an event (`captureKeyEvent` does not
+ * dedupe), so a key-press move keeps going.
  */
 test('키를 누르고 있으면 되풀이되는 keydown 도 그대로 올라간다', (t) => {
   const { press, fired, stage } = mountInput(t);
@@ -144,7 +138,7 @@ test('키를 누르고 있으면 되풀이되는 keydown 도 그대로 올라간
   ]);
   assert.deepEqual([...stage.pressedKeys], [39], '눌린 키는 한 번만 담깁니다');
 
-  // 떼면 그 자리는 비고, 다시 누르면 또 올라갑니다.
+  // Release clears it; pressing again raises it again.
   press('root', { code: 'ArrowRight' }, 'keyup');
   assert.deepEqual([...stage.pressedKeys], []);
   press('root', { code: 'ArrowRight' });

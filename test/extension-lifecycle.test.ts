@@ -8,8 +8,8 @@ import { JSDOM } from 'jsdom';
 const source = (file: string) => stripTypeScriptTypes(fs.readFileSync(
   new URL(`../packages/extension/src/${file}`, import.meta.url), 'utf8',
 )).replace(/^import[^;]*;/gm, '').replace(/^export /gm, '');
-const A = '69b3ef8e0075070c7c1d0aca';
-const B = '6a8eaeb776461c96f3387684';
+const A = '0123456789abcdef01234567';
+const B = '89abcdef0123456789abcdef';
 
 async function setup() {
   const dom = new JSDOM(`<div id="a"><iframe src="/iframe/${A}"></iframe></div><div id="b"></div>`, {

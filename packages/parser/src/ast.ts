@@ -1,12 +1,11 @@
 /**
- * Tess AST 노드 구조를 정의합니다.
- * 방문자(visitor)가 이를 생성하고, 유효성 검사기, 컴파일러, 디컴파일러가 이를 읽습니다.
- * `type` 속성을 판별자로 사용하여 `switch` 문으로 안전하게 타입을 좁힐 수 있습니다.
+ * Tess AST node shapes, built by the visitor and read by validator, compiler and decompiler;
+ * `type` is the discriminant.
  */
 
 /**
- * 반개구간(half-open) 소스 코드 범위를 나타냅니다. `end` 값은 포함되지 않습니다.
- * 
+ * Half-open source range; `end` is excluded.
+ *
  * @example
  * const loc: Loc = { start: 0, end: 10 };
  */
@@ -14,8 +13,8 @@ export interface Loc {
   start: number;
   end: number;
   /**
-   * `use` 구문으로 가져온 파일에서 유래한 노드인 경우 파일 경로가 설정됩니다.
-   * 
+   * File path, set on nodes from files brought in by `use`.
+   *
    * @example
    * loc.file = "other.tess";
    */
@@ -59,8 +58,8 @@ export interface Identifier extends Base {
 }
 
 /**
- * 회전 방식과 같은 단일 옵션 키워드를 나타냅니다. 소스 범위(span) 없이 기록될 수 있습니다.
- * 
+ * A single option keyword such as a rotation method; may have no span.
+ *
  * @example
  * const kw: KeywordNode = { type: 'Keyword', name: 'left_right' };
  */
@@ -115,9 +114,7 @@ export type Expr =
   | IndexNode
   | ListLiteralNode;
 
-/**
- * 할당 또는 리스트 연산의 대상이 될 수 있는 좌변값(LValue) 타입입니다.
- */
+/** Targets of assignment or list operations. */
 export type LValue = Identifier | IndexNode;
 
 // ----------------------------------------------------------------------------
@@ -213,13 +210,11 @@ export interface TableDeclNode extends Base {
   charts: TableChartNode[];
 }
 
-/**
- * 일반 지역 스토리지가 아닌 경우, 변수나 리스트가 저장되는 스코프를 나타냅니다.
- */
+/** Storage scope of a variable or list other than plain local. */
 export type StorageScope = 'shared' | 'realtime' | 'store';
 
-/** 선언에 `visible` 이 붙으면 그 변수·리스트는 무대에 보인 채로 시작한다. */
-/** `chart line "제목" x 1 series 2, 3` — 표에 딸린 차트 한 벌. */
+/** `visible` declarations start shown on stage. */
+/** `chart line "제목" x 1 series 2, 3`: one chart of a table. */
 export interface TableChartNode {
   kind: string;
   title: string | null;
@@ -322,9 +317,7 @@ export interface ReturnNode extends Base {
   value: Expr;
 }
 
-/**
- * 추가적인 속성 없이 소스 범위(span)와 타입만을 가지는 문장의 종류입니다.
- */
+/** Statements with only a type and span. */
 export type NullaryStatementType =
   | 'Break'
   | 'Continue'
@@ -494,9 +487,7 @@ export interface ListRemoveNode extends Base {
   index: Expr;
 }
 
-/**
- * 테이블이 늘어나거나 줄어드는 방향을 나타냅니다.
- */
+/** Direction a table grows or shrinks in. */
 export type TableLine = 'row' | 'column';
 
 export interface TableAddLineNode extends Base {
@@ -619,9 +610,7 @@ export interface ProgramNode extends Base {
   body: TopLevelItem[];
 }
 
-/**
- * 방문자가 생성할 수 있는 모든 위치의 노드 타입입니다.
- */
+/** Every node type the visitor can produce. */
 export type Node =
   | ProgramNode
   | TopLevelItem
@@ -632,18 +621,15 @@ export type Node =
   | ProjectFieldNode
   | EventNode;
 
-/**
- * 구문 분석기(`parse`)가 시작 규칙에 따라 반환하는 결과 타입입니다.
- * `Program`은 전체 프로그램을, 단편(fragment) 규칙은 일치하는 멤버들을, 표현식과 문장 규칙은 단일 노드를 반환합니다.
- */
+/** What `parse` returns per start rule: Program, fragment members, or a single expression/statement node. */
 export type ParseRoot = ProgramNode | SceneMember[] | ObjectMember[] | Stmt | Expr;
 
 // ----------------------------------------------------------------------------
 //  Diagnostics
 // ----------------------------------------------------------------------------
 /**
- * 구문 분석 또는 유효성 검사 중에 발견된 소스 파일 내의 문제를 나타냅니다.
- * 
+ * A problem in a source file found while parsing or validating.
+ *
  * @example
  * const diag: Diagnostic = { line: 1, column: 1, offset: 0, message: "에러" };
  */
@@ -657,8 +643,8 @@ export interface Diagnostic {
 }
 
 /**
- * 단일 프로그램에 대해 `validate`가 보고하는 검사 결과입니다.
- * 
+ * What `validate` reports for one program.
+ *
  * @example
  * const result: ValidationResult = { errors: [], warnings: [] };
  */
@@ -668,8 +654,8 @@ export interface ValidationResult {
 }
 
 /**
- * 구문 분석기(`parse`)의 반환 결과입니다. 성공 시 생성된 트리와 진단 정보를 포함합니다.
- * 
+ * Result of `parse`: the tree on success, plus diagnostics.
+ *
  * @example
  * const result: ParseResult = { ok: true, ast: programNode, errors: [], warnings: [] };
  */

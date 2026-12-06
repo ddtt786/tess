@@ -1,13 +1,6 @@
 /**
- * @fileoverview 커널이 자바스크립트로 돌 때 쓰는 받침입니다.
- *
- * `runtime.mbt` 와 같은 일을 하되 wasm 선형 메모리 대신 `Float64Array` 하나를
- * 씁니다. 산술은 `runtime/cast.ts` 의 것을 그대로 부르므로, 블록 실행기와 커널이
- * 같은 한 벌의 10진 규칙을 씁니다 — 두 벌이 어긋날 자리가 없습니다.
- *
- * 남는 것은 상자와 이름 찾기입니다. 블록 실행기는 값 하나를 읽을 때마다
- * `Variable` 을 찾고 `{data}` 를 벗기고 형을 가리지만, 여기서는 칸 번호가
- * 컴파일 때 정해져 있어 `cells[i]` 한 번입니다.
+ * @fileoverview JavaScript backing for kernels: `runtime.mbt` on one `Float64Array`, sharing
+ * `runtime/cast.ts` arithmetic; slots are fixed at compile time (`cells[i]`).
  */
 import * as cast from '../runtime/cast.ts';
 import { BAIL_SLOT } from './plan.ts';

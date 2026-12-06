@@ -1,9 +1,7 @@
 /**
- * @fileoverview @tess/player 패키지 진입점
- * 
- * 컴파일된 Tess 작품을 브라우저에서 실행하고 테스트할 수 있는 로컬 서버 모듈입니다.
- * 
- * @note `debug-ui.ts` 파일은 클라이언트 사이드에서 사용하기 위해 타입만 제거한 후 브라우저로 제공되므로, 여기서는 임포트하지 않습니다.
+ * @fileoverview Entry point of @tess/player: local server that runs compiled Tess works in the browser.
+ *
+ * @note `debug-ui.ts` is served type-stripped to the browser, so it is not imported here.
  */
 export { serveProject, findLocalRuntime, findPreactDir, debugUiSource, DEFAULT_PORT } from "./src/server.ts";
 export type { RunningServer, ServeOptions } from "./src/server.ts";

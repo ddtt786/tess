@@ -337,7 +337,7 @@ export class PainterUI {
     this.syncers = [];
     const vector = this.painter.isVector;
 
-    // 채우기 ---------------------------------------------------------
+    // Fill ---------------------------------------------------------
     this.inspector.append(
       this.section(this.L.sectionFill, [
         this.colorRow(
@@ -347,7 +347,7 @@ export class PainterUI {
       ]),
     );
 
-    // 선 -------------------------------------------------------------
+    // Stroke -------------------------------------------------------
     const strokeRows: HTMLElement[] = [];
     if (vector) {
       strokeRows.push(
@@ -380,7 +380,7 @@ export class PainterUI {
     }
     this.inspector.append(this.section(this.L.sectionStroke, strokeRows));
 
-    // 붓 -------------------------------------------------------------
+    // Brush --------------------------------------------------------
     this.inspector.append(
       this.section(this.L.sectionBrush, [
         this.sliderRow(
@@ -394,7 +394,7 @@ export class PainterUI {
       ]),
     );
 
-    // 글자 -----------------------------------------------------------
+    // Text ---------------------------------------------------------
     this.inspector.append(
       this.section(this.L.sectionText, [
         this.sliderRow(
@@ -410,7 +410,7 @@ export class PainterUI {
       ]),
     );
 
-    // 채우기 도구 (벡터 / 비트맵) -----------------------------------
+    // Fill tool (vector / bitmap) ----------------------------------
     if (vector) {
       this.inspector.append(
         this.section(this.L.sectionBucket, [
@@ -465,7 +465,7 @@ export class PainterUI {
       );
     }
 
-    // 배치 -----------------------------------------------------------
+    // Arrange ------------------------------------------------------
     const arrange: HTMLElement[] = [];
     if (vector) {
       arrange.push(
@@ -520,7 +520,7 @@ export class PainterUI {
     );
     this.inspector.append(this.section(this.L.sectionArrange, arrange));
 
-    // 편집 -----------------------------------------------------------
+    // Edit ---------------------------------------------------------
     const edit: HTMLElement[] = [
       this.buttonGrid(
         vector ? 4 : 3,

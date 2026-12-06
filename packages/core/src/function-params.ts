@@ -1,23 +1,19 @@
 /**
- * @fileoverview 함수 매개변수 이름 생성 및 검증을 담당하는 유틸리티.
+ * @fileoverview Generates and checks automatic function parameter names.
  */
 
 import { BUILTIN_NAMES } from './builtins.ts';
 
-// x · y 는 좌표를 뜻하는 내장 이름이라 자동 이름에서 뺀다. 매개변수가 그 이름을
-// 가지면 함수 안에서 좌표를 가려 버린다.
+// `x` and `y` are coordinate builtins and would be shadowed, so they are skipped.
 const LETTERS = [...'abcdefghijklmnopqrstuvwxyz']
   .filter((letter) => !BUILTIN_NAMES.has(letter))
   .join('');
 
 /**
- * 인덱스에 해당하는 매개변수의 자동 생성 이름을 반환합니다.
- * 
- * 인덱스가 알파벳 갯수보다 작으면 알파벳 순서대로(a, b, ... z) 반환하고,
- * 그 이상이면 a1, a2 등의 형식으로 반환합니다.
+ * Automatic parameter name for an index: a..z, then a1, a2, ...
  *
- * @param index - 매개변수의 인덱스 (0부터 시작)
- * @returns 생성된 자동 매개변수 이름
+ * @param index - 0-based parameter index
+ * @returns generated name
  *
  * @example
  * autoParamName(0); // "a"
@@ -29,11 +25,11 @@ export function autoParamName(index: number): string {
 }
 
 /**
- * 주어진 이름이 해당 인덱스의 자동 생성 이름과 일치하는지 확인합니다.
+ * Whether a name equals the automatic name for its index.
  *
- * @param name - 확인할 매개변수 이름
- * @param index - 매개변수의 인덱스 (0부터 시작)
- * @returns 자동 생성 이름과 일치 여부
+ * @param name - parameter name
+ * @param index - 0-based parameter index
+ * @returns whether it matches
  *
  * @example
  * isAutoParamName("a", 0); // true

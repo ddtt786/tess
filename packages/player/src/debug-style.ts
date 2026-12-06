@@ -1,13 +1,8 @@
-/**
- * 디버그 패널의 스타일입니다. 실행 페이지가 자기 스타일과 함께 붙입니다.
- *
- * 엔트리 실행기 페이지와 tessvm 실행 페이지가 같은 패널을 쓰므로, 패널 스타일은
- * 어느 페이지에도 속하지 않는 여기 한 곳에만 둡니다.
- */
+/** Debug panel styles, shared by the Entry runner page and the tessvm run page. */
 
-/** 디버그 패널이 쓰는 CSS 규칙 전부. `<style>` 안에 그대로 넣습니다. */
+/** Every CSS rule of the debug panel, inserted into a `<style>` as is. */
 export const DEBUG_PANEL_STYLE = `
-  /* 패널이 차지한 폭. 패널이 열리고 닫힐 때 디버그 UI 가 값을 채운다. */
+  /* Width taken by the panel; the debug UI sets it when the panel opens or closes. */
   :root { --debug-panel-width: 0px; }
 
   .debug-toggle-btn {
@@ -31,15 +26,17 @@ export const DEBUG_PANEL_STYLE = `
     position: absolute; top: 0; left: -5px; width: 9px; height: 100%; cursor: col-resize; z-index: 1001;
   }
   #debug-resize-handle:hover, #debug-resize-handle.dragging { background: #4f80ff33; }
-  /* 패널도 끝까지 줄이면 딱 붙어서 폭이 0 이 된다. 손잡이만 화면 오른쪽 가장자리에
-     남아 있어서 다시 끌어내면 펴진다 (닫기 × 와 달리 사라지지는 않는다). */
+  /*
+   * The panel also snaps to zero width when shrunk fully. Only the handle remains at the right edge
+   * of the screen, and dragging it out opens the panel (unlike close ×, it does not disappear).
+   */
   #debug-panel.collapsed { box-shadow: none; overflow: visible; }
   #debug-panel.collapsed > :not(#debug-resize-handle) { display: none; }
   #debug-panel.collapsed > #debug-resize-handle { width: 11px; left: -11px; background: #4f80ff33; }
   .debug-header { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid #0002; flex: none; }
   .debug-header h2 { font-size: 15px; margin: 0; }
   .debug-header button { border: none; background: none; font-size: 18px; cursor: pointer; color: inherit; line-height: 1; }
-  /* 고르기 단추가 머리글 오른쪽 끝으로 붙고, 닫기가 그 뒤에 온다 */
+  /* The pick button sits at the right end of the header, followed by close. */
   .debug-header .debug-inspect { margin-left: auto; }
   .debug-header #debug-close { padding-left: 10px; }
   .debug-inspect {
@@ -47,27 +44,31 @@ export const DEBUG_PANEL_STYLE = `
   }
   .debug-inspect:hover { opacity: 1; background: #4f80ff22; }
   .debug-inspect.active { opacity: 1; color: #4f80ff; background: #4f80ff22; }
-  /* 도구를 켜 두면 무대 위에서 고를 자리를 겨눈다 */
+  /* With the tool on, the cursor aims at pick targets on the stage. */
   .debug-inspecting, .debug-inspecting canvas { cursor: crosshair !important; }
   .debug-section {
     position: relative; border-bottom: 1px solid #0001; padding: 10px 16px 14px;
     flex: 0 0 auto; box-sizing: border-box;
     display: flex; flex-direction: column; overflow: hidden;
   }
-  /* 내용만 스크롤한다 — 섹션 자체가 스크롤하면 접었을 때 손잡이까지 잘려 나간다 */
+  /* Only the content scrolls; a scrolling section would clip its handle when collapsed. */
   .debug-section-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
   .debug-section-last { flex: 1 1 auto; min-height: 120px; }
-  /* 끝까지 줄이면 창이 딱 붙어서 높이가 0 이 된다. 손잡이는 있던 자리에 그대로
-     남아서, 다시 끌어내면 딱 하고 펴진다. */
+  /*
+   * Shrunk fully, the pane snaps to zero height. The handle stays in place, and dragging it out
+   * snaps the pane open.
+   */
   .debug-section.collapsed { padding: 0; overflow: visible; border-bottom-color: #4f80ff66; }
   .debug-section.collapsed > h3, .debug-section.collapsed > .debug-section-body { display: none; }
-  /* 접히면 손잡이를 아래로 내건다. 위로 두면 접힌 섹션 위쪽 상자 밖으로 나가서
-     .debug-panelbody 의 overflow:hidden 에 잘려 다시 잡을 수 없다. */
+  /*
+   * Collapsed sections hang the handle below. Above, it would sit outside the collapsed section's box
+   * and be clipped by .debug-panelbody's overflow:hidden.
+   */
   .debug-section.collapsed > .debug-vresize {
     top: 0; bottom: auto; height: 9px; background: #4f80ff26;
   }
   .debug-section.collapsed > .debug-vresize:hover { background: #4f80ff55; }
-  /* 섹션 아래쪽 가장자리를 끌어서 높이를 조절한다 */
+  /* Drag the bottom edge of a section to resize its height. */
   .debug-vresize {
     position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: row-resize; z-index: 2;
   }
@@ -96,7 +97,7 @@ export const DEBUG_PANEL_STYLE = `
   .block-highlight > .block-type { background: #e5484d; color: #fff; padding: 1px 5px; border-radius: 4px; }
   .block-highlight-child > .block-type { background: #e5484d33; padding: 1px 5px; border-radius: 4px; }
 
-  /* --- 디버그 패널: 탭 --- */
+  /* --- Debug panel: tabs --- */
   .debug-tabs { display: flex; flex: none; border-bottom: 1px solid #0002; padding: 0 8px; gap: 2px; }
   .debug-tab {
     border: none; background: none; color: inherit; cursor: pointer;
@@ -109,7 +110,7 @@ export const DEBUG_PANEL_STYLE = `
   .debug-panelbody[hidden] { display: none; }
 
 
-  /* --- 실행 탭 --- */
+  /* --- Run tab --- */
   .debug-run-state { font-size: 13px; margin: 0 0 10px; }
   .debug-run-state .dot {
     display: inline-block; width: 8px; height: 8px; border-radius: 50%;
@@ -133,7 +134,7 @@ export const DEBUG_PANEL_STYLE = `
                        border: 1px solid #0003; background: none; color: inherit; width: 132px; }
   .debug-field-input::placeholder { color: inherit; opacity: .4; }
   .debug-note { font-size: 12px; opacity: .55; margin: 8px 0 0; line-height: 1.6; }
-  /* 고르기 도구가 켜져 있다는 표시 */
+  /* Indicator that the pick tool is on. */
   .debug-pick-hint {
     border-left: 2px solid transparent; padding-left: 8px; margin-left: -10px;
     transition: opacity .12s, border-color .12s, color .12s;
@@ -142,14 +143,16 @@ export const DEBUG_PANEL_STYLE = `
     opacity: 1; color: #4f80ff; border-left-color: #4f80ff; font-weight: 600;
   }
 
-  /* --- 자료 탭 --- */
+  /* --- Data tab --- */
   .debug-rows { list-style: none; margin: 0; padding: 0; font-size: 13px; }
-  /* 바로 아래 줄에만 건다 — 펼친 리스트 항목과 함수 블록 트리에도 flex 가 걸리면
-     항목이 이름 오른쪽으로 눕고 블록이 가로로 늘어선다. */
+  /*
+   * Applies only to direct children; flex on expanded list items and function block trees would lay
+   * items beside the name and blocks in a row.
+   */
   .debug-rows > li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; border-bottom: 1px solid #0001; }
-  /* display 를 정해 두면 브라우저 기본 스타일의 hidden(=display:none)을 이겨 버린다 */
+  /* Setting display would override the default hidden (display:none) style. */
   .debug-rows > li[hidden] { display: none; }
-  /* 펼친 내용은 이름 줄 다음 줄로 따로 나온다 — 가로로 눕으면 안 된다 */
+  /* Expanded content goes on the row below the name, never beside it. */
   .debug-rows > li.debug-items-row { display: block; border-bottom: none; padding: 0; }
   .debug-rows .key { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
   .debug-rows .val {
@@ -163,13 +166,13 @@ export const DEBUG_PANEL_STYLE = `
   }
   .debug-send-btn:hover { background: #4f80ff22; }
 
-  /* 값을 눌러서 바로 고쳐 쓰는 칸 (변수 · 리스트 항목 · 오브젝트 좌표) */
+  /* Click-to-edit fields (variables, list items, object coordinates). */
   .debug-edit {
     margin-left: auto; text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12px; overflow-wrap: anywhere; max-width: 60%;
     border: 1px solid transparent; border-radius: 4px; background: none; color: inherit;
     cursor: text; padding: 1px 5px;
-    /* 빈 값이어도 누를 수 있어야 한다 — 글자가 없으면 폭이 0 이 돼 버린다 */
+    /* Empty values must stay clickable; without text the width would be 0. */
     min-width: 3.5em; min-height: 18px;
   }
   .debug-edit:hover { border-color: #0003; background: #4f80ff11; }
@@ -180,13 +183,13 @@ export const DEBUG_PANEL_STYLE = `
     border: 1px solid #4f80ff; background: none; color: inherit;
   }
 
-  /* 골라 쓰는 칸 (모양 · 회전 방식) */
+  /* Choice fields (costume, rotation method). */
   .debug-select {
     margin-left: auto; flex: none; font: inherit; font-size: 12px; max-width: 60%;
     padding: 1px 4px; border-radius: 4px; border: 1px solid #0003; background: none; color: inherit;
   }
   .debug-select option { color: initial; }
-  /* 켜고 끄는 칸 (보이기 · 변수 보이기) */
+  /* Toggle fields (visibility, variable visibility). */
   .debug-toggle {
     flex: none; margin-left: 8px; font-size: 11px; line-height: 1; padding: 3px 9px;
     border-radius: 999px; border: 1px solid #0003; background: none; color: inherit;
@@ -195,7 +198,7 @@ export const DEBUG_PANEL_STYLE = `
   .debug-toggle.on { opacity: 1; border-color: #4f80ff88; background: #4f80ff1a; }
   .debug-toggle:hover { background: #4f80ff22; }
 
-  /* 펼치는 줄 (리스트 · 함수) */
+  /* Expandable rows (lists, functions). */
   .debug-list-head { display: flex; align-items: baseline; gap: 8px; }
   .debug-expand {
     border: none; background: none; color: inherit; font: inherit; cursor: pointer;
@@ -204,12 +207,12 @@ export const DEBUG_PANEL_STYLE = `
   .debug-expand::before { content: '▸'; display: inline-block; width: 12px; opacity: .5; }
   .debug-expand.open::before { content: '▾'; }
   .debug-expand:hover { color: #4f80ff; }
-  /* 항목이 100개여도 패널을 다 잡아먹지 않도록 여기서 스크롤한다 */
+  /* Scrolls here so 100 items do not take over the panel. */
   .debug-list-items { max-height: 190px; overflow: auto; margin: 4px 0 8px 12px; }
   .debug-list-ol { list-style: none; margin: 0; padding: 0; }
   .debug-list-ol > li { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
   .debug-list-index { flex: none; font-size: 11px; opacity: .45; min-width: 22px; text-align: right; }
-  /* 항목 값은 남는 폭을 다 쓴다. 오른쪽으로 밀어 놓으면 글이 긴 항목이 몇 글자만 보인다. */
+  /* Item values use the remaining width; pushed right, long items would show only a few characters. */
   .debug-list-ol .debug-edit,
   .debug-list-ol .debug-edit-input {
     flex: 1 1 auto; width: auto; max-width: none; margin-left: 0; text-align: left; min-width: 0;
@@ -225,7 +228,7 @@ export const DEBUG_PANEL_STYLE = `
   .debug-func-code ul { list-style: none; margin: 0; padding-left: 12px; border-left: 1px dashed #0002; }
   .debug-func-code > ul { padding-left: 0; border-left: none; }
 
-  /* --- 오브젝트 정보 --- */
+  /* --- Object info --- */
   #object-info .key { opacity: .7; }
   #object-info .val { margin-left: auto; text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 `;

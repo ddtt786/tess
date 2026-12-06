@@ -1,13 +1,11 @@
 /**
- * @fileoverview Tess 언어를 처리하는 커맨드 라인 인터페이스(CLI) 도구입니다.
- *
- * 엔트리 작품을 컴파일하거나, 구문 오류를 검사하고, 서버를 열어 테스트하는 등 다양한 명령을 지원합니다.
+ * @fileoverview Tess command line: compile, check and serve works.
  *
  * @example
- * // 문법 및 의미 검사 (컴파일 테스트 포함)
+ * // syntax and semantic check (includes a compile)
  * node index.ts check examples/tour.tess
  *
- * // 엔트리 작품으로 컴파일하여 출력
+ * // compile to an Entry work
  * node index.ts build examples/all_blocks.tess -o build/blocks.ent
  * node index.ts build examples/all_blocks.tess -o build/project.json
  */
@@ -37,10 +35,7 @@ import type {
 import type { RunningServer as EntryServer } from "@tess/player";
 import type { RunningServer as VmServer } from "@tess/vm";
 
-/**
- * 서버 하나로 보는 두 실행기. `run` 은 tessvm 으로 띄우고, `--entry` 면 엔트리
- * 실행기로 띄운다 — 지켜보다 다시 불러오는 쪽에서는 이 둘을 구분할 필요가 없다.
- */
+/** Both runners behind one server: `run` uses tessvm, `--entry` the Entry runner; watch/reload need not tell them apart. */
 type RunningServer = (EntryServer | VmServer) & {
   update(next: {
     project: EntryProject;
@@ -58,9 +53,9 @@ interface CliOptions {
   noOpen?: boolean;
   noReload?: boolean;
   boost?: boolean;
-  /** `run` 을 엔트리 실행기(entryjs)로 돌린다. 기본은 tessvm 이다. */
+  /** Runs `run` on the Entry runner (entryjs) instead of tessvm. */
   entry?: boolean;
-  /** tessvm 으로 돌릴 때의 화질 배수 · 무대 크기 · 틱 속도. */
+  /** tessvm sharpness, stage size and tick rate. */
   quality?: number;
   stage?: { width: number; height: number };
   fps?: number;
@@ -149,7 +144,7 @@ function parseArgs(argv: string[]) {
   return { options, rest };
 }
 
-/** build 와 똑같이 끝까지 컴파일해 보고 결과만 버린다. use 로 불러오는 파일까지 검사된다. */
+/** Compiles fully like build and discards the result; files brought in by use are checked too. */
 function runCheck(file: string, options: CliOptions = { assets: [] }): number {
   const source = fs.readFileSync(file, "utf-8");
   const label = path.basename(file);
@@ -176,7 +171,7 @@ function runCheck(file: string, options: CliOptions = { assets: [] }): number {
   return 0;
 }
 
-/** 모양·소리를 찾을 폴더. --assets 가 없으면 소스 파일 옆이다. */
+/** Asset folder; next to the source file without --assets. */
 function assetDirsFor(file: string, options: CliOptions): string[] {
   return (options.assets?.length ?? 0) > 0
     ? options.assets.map((dir) => path.resolve(dir))
@@ -190,7 +185,7 @@ function runAst(file: string): number {
     out.report(path.basename(file), result.errors, "에러");
     return 1;
   }
-  // AST 는 다른 도구로 넘겨 쓰는 것이라 꾸미지 않고 그대로 낸다.
+  // The AST is for other tools, so it is printed as is.
   console.log(JSON.stringify(result.ast, null, 2));
   return 0;
 }
@@ -213,7 +208,7 @@ async function runBuild(file: string, options: CliOptions): Promise<number> {
   out.report(label, result.notices, "주의");
   if (!result.ok) {
     out.report(label, result.errors, "에러");
-    // 문법 에러면 작품 자체가 없으므로(project 가 null) 느슨한 실행으로도 내보낼 게 없다
+    // A syntax error leaves no project (null), so a lenient run has nothing to emit.
     if (options.strict || !result.project) {
       out.outro(
         out.red(
@@ -270,10 +265,8 @@ async function runBuild(file: string, options: CliOptions): Promise<number> {
 }
 
 /**
- * 작품을 띄울 서버를 연다. 기본은 tessvm 이고, `--entry` 면 엔트리 실행기다.
- *
- * 둘은 같은 컴파일 결과(project·assets·sourceMap)를 받아 같은 디버그 패널을 단다.
- * 다른 것은 그 작품을 무엇이 돌리는가 하나뿐이다.
+ * Opens the server for a work: tessvm by default, the Entry runner with `--entry`.
+ * Both take the same compile result and debug panel; only the runner differs.
  */
 function openServer(
   file: string,
@@ -304,7 +297,7 @@ function openServer(
   });
 }
 
-/** 컴파일해서 브라우저에서 열어 본다 */
+/** Compiles and opens in the browser. */
 async function runProject(
   file: string,
   options: CliOptions,
@@ -354,8 +347,7 @@ async function runProject(
       reload ? "켜짐  " + out.dim("--no-reload 로 끌 수 있습니다") : "꺼짐",
     ],
   ];
-  // 부스트로 렌더러가 갈리는 것은 엔트리 실행기뿐이다 — tessvm 은 늘 WebGL 이라
-  // 지금 켜졌는지 꺼졌는지 알릴 것이 없다.
+  // Boost switches renderers only in the Entry runner; tessvm is always WebGL, so there is nothing to report.
   if (options.boost && options.entry) {
     rows.push(["부스트", "켜짐  " + out.dim("WebGL 렌더러")]);
   }
@@ -370,17 +362,16 @@ async function runProject(
 
   process.on("SIGINT", () => {
     stopWatching?.();
-    // 서버가 어떤 이유로든 안 닫히면(예: 소켓이 안 끊김) Ctrl+C 가 먹통이 된
-    // 것처럼 보이니, 잠깐 기다려도 안 끝나면 그냥 강제로 끝낸다.
+    // Force exit if the server does not close shortly (e.g. sockets left open), so Ctrl+C never looks stuck.
     const forceExit = setTimeout(() => process.exit(0), 2000);
     forceExit.unref();
     server.close().then(() => process.exit(0));
   });
-  return null; // 서버가 떠 있는 동안 프로세스를 유지한다
+  return null; // keeps the process alive while the server runs
 }
 
 /**
- * 소스와 리소스 폴더를 지켜보다가 바뀌면 다시 컴파일해서 서버에 반영한다.
+ * Watches source and asset folders and recompiles into the server on change.
  *
  * Rebuilds share one compile cache, so an edit only re-parses the files it
  * touched — the rest of the `use` graph is reused from the previous build.
@@ -451,7 +442,7 @@ function watchAndReload(
       try {
         watchers.push(fs.watch(dir, onChange)); // where recursive is unsupported
       } catch {
-        // 폴더를 지켜볼 수 없어도 (예: 없는 폴더) 조용히 넘어간다
+        // Unwatchable folders (e.g. missing ones) are skipped quietly.
       }
     }
   }
@@ -461,7 +452,7 @@ function watchAndReload(
   };
 }
 
-/** 웹 브라우저로 열기 (열 수 없으면 조용히 넘어간다) */
+/** Opens a web browser, silently skipping when it cannot. */
 function openBrowser(url: string) {
   const command =
     process.platform === "darwin"
@@ -478,7 +469,7 @@ function openBrowser(url: string) {
     child.on("error", () => {});
     child.unref();
   } catch {
-    // 브라우저를 못 열어도 주소를 찍어 뒀으니 괜찮다
+    // The url is printed already, so failing to open is fine.
   }
 }
 
@@ -492,8 +483,8 @@ function countBlocks(node: any): number {
 }
 
 /**
- * 되돌리면서 남긴 경고와 주의를 보여 준다. 소스에는 '# [decompile]' 주석으로도
- * 남아 있어서, 목록 전체는 --warnings 를 붙였을 때만 펼친다.
+ * Shows decompile warnings and notes; they also stay as '# [decompile]' comments in the source,
+ * so the full list appears only with --warnings.
  */
 function showDecompileNotes(
   warnings: string[],
@@ -517,7 +508,7 @@ function showDecompileNotes(
   }
 }
 
-/** 이미 있는 .ent(엔트리 작품)를 Tess 소스로 되돌린다 */
+/** Decompiles an existing .ent to Tess source. */
 async function runDecompile(
   file: string,
   options: CliOptions,
@@ -572,7 +563,7 @@ async function runDecompile(
 
   showDecompileNotes(result.warnings, result.notices, options);
 
-  // 되돌린 소스가 실제로 다시 컴파일되는지 확인해 준다 (참고용)
+  // Checks, for reference, that the decompiled source compiles again.
   try {
     const recheck = compileProject(result.source, {
       path: mainFile,
@@ -588,7 +579,7 @@ async function runDecompile(
       );
     }
   } catch {
-    // 다시 컴파일해 보는 건 참고용이라, 실패해도 결과물은 그대로 둔다
+    // The recompile is only a reference, so failure keeps the output.
   }
 
   out.outro(`${out.green("완료")}  ${label} ${out.dim("->")} ${mainFile}`);

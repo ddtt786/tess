@@ -1,6 +1,4 @@
-/**
- * tree-sitter 파서가 Chevrotain 파서와 똑같은 AST 를 만드는지 확인합니다.
- */
+/** Checks that the tree-sitter parser builds the same AST as the Chevrotain parser. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

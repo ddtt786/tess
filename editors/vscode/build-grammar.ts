@@ -1,8 +1,7 @@
 // ============================================================================
-//  파서의 키워드 목록과 builtins.ts 를 읽어 VS Code 문법 강조 파일을 만든다.
-//  (손으로 키워드를 옮겨 적지 않도록 — 언어가 바뀌면 다시 돌리면 된다)
+//  Builds the VS Code grammar from the parser keywords and builtins.ts.
 //
-//  실행:  node editors/vscode/build-grammar.mjs
+//  Run:  node editors/vscode/build-grammar.mjs
 // ============================================================================
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,10 +12,10 @@ import { KEYWORDS } from '@tess/parser';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-/** 렉서가 쓰는 키워드 목록이 그대로 강조 대상이 된다 */
+/** Lexer keywords are highlighted as is. */
 const keywords = new Set(KEYWORDS);
 
-/** 낱말 경계 (Tess 식별자는 _ 와 한글도 쓴다) */
+/** Word boundary; Tess identifiers include `_` and Hangul. */
 const word = (list: Iterable<string>) => `(?<![A-Za-z0-9_])(?:${[...list].sort((a, b) => b.length - a.length).join('|')})(?![A-Za-z0-9_])`;
 
 const DECLARATION = ['project', 'scene', 'object', 'text', 'table', 'function', 'use', 'useobject', 'usetext', 'var', 'list'];
@@ -38,7 +37,7 @@ const PROPERTIES = [...new Set([...OBJECT_PROPERTIES, ...TEXT_ONLY_PROPERTIES])]
 const COLOR_NAMES = Object.keys(NAMED_COLORS).sort((a, b) => b.length - a.length).join('|');
 const COLOR_BODY = `(?:[0-9a-fA-F]+|(?i:${COLOR_NAMES}))(?![\\p{L}0-9_])`;
 
-// 위 갈래에 넣지 않은 나머지 키워드는 전부 "명령"으로 본다
+// Remaining keywords count as commands.
 // Keywords that double as property names (`x`, `size`, `costume`) go to PROPERTIES.
 const claimed = new Set([...DECLARATION, ...STORAGE, ...MODIFIER, ...CONTROL, ...EVENT,
   ...OPERATOR_WORDS, ...CONSTANTS, ...PROPERTIES]);
@@ -62,7 +61,7 @@ const grammar = {
         3: { name: 'keyword.other.command.tess' },
       },
     },
-    // `#` 은 주석이지만 `#ff0000` 은 색이다 (문법의 comment 규칙과 같은 판단)
+    // `#` starts a comment, but `#ff0000` is a colour (same rule as the comment grammar).
     comment: {
       name: 'comment.line.number-sign.tess',
       match: `#(?!${COLOR_BODY}).*$`,
@@ -81,7 +80,7 @@ const grammar = {
       name: 'constant.numeric.tess',
       match: '(?<![A-Za-z0-9_])[0-9]+(\\.[0-9]+)?',
     },
-    // 선언 뒤에 오는 이름을 따로 칠한다
+    // Names after declarations get their own scope.
     declaration: {
       patterns: [
         {

@@ -1,9 +1,6 @@
 /**
- * @fileoverview `tessvm run` 이 띄우는 정적 서버입니다.
- *
- * 번들 단계가 없습니다 — 브라우저 쪽 소스는 `.ts` 그대로 두고 내보낼 때 타입만
- * 지웁니다(`stripTypeScriptTypes`). 줄과 열이 그대로라 개발자 도구에서 본 위치가
- * 저장소의 위치와 같습니다.
+ * @fileoverview Static server for `tessvm run`. Browser sources are served as `.ts` with types
+ * stripped, so devtools line numbers match the repository.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -118,6 +115,33 @@ function isOwnOrigin(request: http.IncomingMessage): boolean {
  */
 const PAPAGO_PREFIX = '/api/expansionBlock/papago/';
 const ENTRY_ORIGIN = 'https://playentry.org';
+/** The papago endpoints the translate blocks call, after the prefix. */
+const PAPAGO_ENDPOINTS = new Set(['translate/n2mt', 'translate/nsmt', 'dect/langs']);
+
+/** The entry url a translate request goes to, or null for any other path. */
+export function papagoTarget(raw: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw, ENTRY_ORIGIN);
+  } catch {
+    return null;
+  }
+  if (parsed.origin !== ENTRY_ORIGIN || !parsed.pathname.startsWith(PAPAGO_PREFIX)) {
+    return null;
+  }
+  return PAPAGO_ENDPOINTS.has(parsed.pathname.slice(PAPAGO_PREFIX.length))
+    ? `${ENTRY_ORIGIN}${parsed.pathname}${parsed.search}`
+    : null;
+}
+
+/** The request path with its escapes decoded, or null when they are malformed. */
+export function requestPath(raw: string | undefined): string | null {
+  try {
+    return decodeURIComponent((raw ?? '/').split('?')[0] ?? '/');
+  } catch {
+    return null;
+  }
+}
 /** Entry gives the api this long before it takes the default answer (`callApi`). */
 const API_TIMEOUT_MS = 3000;
 
@@ -147,7 +171,10 @@ export async function serveVm(options: ServeOptions): Promise<RunningServer> {
   const listeners = new Set<http.ServerResponse>();
 
   const server = http.createServer((request, response) => {
-    const url = decodeURIComponent((request.url ?? '/').split('?')[0] ?? '/');
+    const url = requestPath(request.url);
+    if (url === null) {
+      return send(response, 400, 'text/plain', 'bad request');
+    }
 
     // The work being run is served here, and so is every file under `/vm/`.
     // A page that reached this port under a name of its own is not the run page.
@@ -195,8 +222,9 @@ export async function serveVm(options: ServeOptions): Promise<RunningServer> {
       return send(response, 200, MIME['.json']!, sourceMapJson);
     }
 
-    if (request.method === 'GET' && url.startsWith(PAPAGO_PREFIX) && !url.includes('..')) {
-      return void passToEntry(request, response);
+    const papago = request.method === 'GET' ? papagoTarget(request.url ?? '') : null;
+    if (papago) {
+      return void passToEntry(papago, response);
     }
 
     if (request.method === 'POST' && url === '/__log') {
@@ -290,9 +318,9 @@ export async function serveVm(options: ServeOptions): Promise<RunningServer> {
  * Hands one papago request to entry and the answer back, unchanged. Only the
  * path the translate blocks use is passed on, and only to entry's own host.
  */
-async function passToEntry(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+async function passToEntry(target: string, response: http.ServerResponse): Promise<void> {
   try {
-    const answer = await fetch(`${ENTRY_ORIGIN}${request.url ?? ''}`, {
+    const answer = await fetch(target, {
       // Entry answers this api for its own pages only, and the page it is
       // standing in for here is the work's — the referer says so.
       headers: { accept: 'application/json', referer: `${ENTRY_ORIGIN}/` },

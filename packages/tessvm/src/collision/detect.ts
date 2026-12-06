@@ -1,11 +1,6 @@
 /**
- * @fileoverview 엔트리의 픽셀 단위 충돌 판정을 그대로, 훨씬 빠르게 계산합니다.
- *
- * 엔트리(`ndgmr.checkPixelCollision`)는 겹치는 사각형만큼 캔버스를 두 장 만들어 두
- * 스프라이트를 다시 그린 뒤 알파를 비교합니다. 여기서는 같은 사각형을 같은 좌표계
- * (640×360 무대 픽셀)에서 훑되, 그림을 다시 그리지 않고 미리 만들어 둔 알파 마스크를
- * 역변환으로 찾아봅니다. 판정 결과는 프레임 안에서 재사용하고, 서로 멀리 있는 것은
- * 격자로 먼저 걸러 냅니다.
+ * @fileoverview Entry's pixel collision (`ndgmr.checkPixelCollision`) in 640×360 stage pixels, using
+ * prebuilt alpha masks by inverse transform, a per-frame cache and a grid broad phase.
  */
 import { COLLISION, stage, type Entity, type Target } from '../runtime/model.ts';
 import type { AlphaMask, MaskStore } from './mask.ts';

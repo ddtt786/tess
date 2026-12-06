@@ -1,9 +1,6 @@
 /**
- * @fileoverview 작품을 실제로 돌리는 실행 엔진입니다.
- *
- * 엔트리의 `Entry.engine.update` 한 틱과 같은 일을 합니다 — 지금 장면의 오브젝트를
- * 순서대로 훑으면서 그 오브젝트에 붙은 스레드를 한 번씩 진행시킵니다. 다른 점은 각
- * 스레드가 블록 트리를 해석하는 대신 미리 컴파일해 둔 제너레이터라는 것뿐입니다.
+ * @fileoverview Execution engine: one tick like Entry's `Entry.engine.update`, stepping each object's
+ * threads in order, with threads as precompiled generators.
  */
 import { Codegen, type CompileInput, type FunctionEntry, type RawBlock, type ScriptPlan } from '../compile/codegen.ts';
 import { attachJsKernel, attachKernel, CALL_DEPTH_LIMIT, type KernelHandle } from '../kernel/bridge.ts';
@@ -53,6 +50,8 @@ export interface EntryProjectLike {
   tables?: Array<Record<string, unknown>>;
   speed?: number;
   name?: string;
+  /** AI modules the work uses; `audio` shows the speech box from the start. */
+  aiUtilizeBlocks?: string[];
 }
 
 /** Reads text aloud for the TTS blocks; resolves when the reading ends. */
@@ -73,6 +72,21 @@ export interface Translator {
   translate(text: string, source: string, target: string): Promise<string>;
   /** The language code the text was written in, or an empty string. */
   detect(text: string): Promise<string>;
+}
+
+/** Answers the speech recognition blocks. */
+export interface SpeechRecognizer {
+  /**
+   * The sentence heard, '' when nothing was recognized. A timed recording keeps
+   * the full `ms` before asking; otherwise the server's end-point detection
+   * decides and `ms` is the limit. Rejects when the microphone cannot be used.
+   */
+  recognize(language: string, ms: number, timed: boolean): Promise<string>;
+  hasMicrophone(): Promise<boolean>;
+  /** Average input level, 0 to 255. Rejects when the microphone cannot be used. */
+  volume(): Promise<number>;
+  /** Ends any recording and releases the microphone. */
+  stop(): void;
 }
 
 /** Measures a text box exactly the way the renderer will draw it. */
@@ -107,7 +121,7 @@ export interface Renderer extends RendererLike, Partial<TextMeasurer> {
   textInkAt?(entity: Entity, x: number, y: number): boolean | null;
   reset?(): void;
   setScene?(sceneId: string): void;
-  /** 부스트 모드가 바뀌었다 — 그리는 방식이 달라지므로 다시 그려야 한다. */
+  /** Boost mode changed; rendering rules differ, so redraw. */
   setBoost?(on: boolean): void;
 }
 
@@ -164,6 +178,8 @@ export interface VmOptions {
   speech?: SpeechEngine | null;
   /** Answers the `번역` blocks; without one they answer as entry does offline. */
   translator?: Translator | null;
+  /** Answers the speech recognition blocks; without one they hear nothing. */
+  recognizer?: SpeechRecognizer | null;
   /** Overrides the project's own `speed`. Leave unset to follow the project. */
   fps?: number;
   /** Stage size in entry units; entry's own stage is 480×270. */
@@ -238,6 +254,7 @@ export class Vm implements Project {
   tables: Table[] = [];
   speech: SpeechEngine | null;
   translator: Translator | null;
+  recognizer: SpeechRecognizer | null;
   renderer: Renderer | null;
   audio: AudioEngine | null;
   cast: typeof cast = cast;
@@ -252,7 +269,7 @@ export class Vm implements Project {
   private plainListOps!: ListOps;
   private packedOps!: ListOps;
 
-  /** `Entry.FPS` — drives the tick step and every `초` → 프레임 conversion. */
+  /** `Entry.FPS` — drives the tick step and every seconds-to-frames conversion. */
   frameRate: number;
   private boostOn: boolean;
   deviceType: 'desktop' | 'tablet' | 'mobile';
@@ -269,6 +286,13 @@ export class Vm implements Project {
   frame = 0;
   answer: string | number = '';
   answerVisible = true;
+  /** `Entry.container.sttValue`: the last sentence heard, its box label and visibility. */
+  sttValue = '-';
+  sttLabel = '음성 인식';
+  sttVisible = false;
+  /** `AudioUtils.isRecording` — a second recognition block returns at once while set. */
+  sttListening = false;
+  private sttVisibleAtLoad = false;
   question: string | null = null;
   /** Set by the renderer when the viewer submits an answer. */
   pendingAnswer: string | null = null;
@@ -332,6 +356,7 @@ export class Vm implements Project {
     this.audio = options.audio ?? null;
     this.speech = options.speech ?? null;
     this.translator = options.translator ?? null;
+    this.recognizer = options.recognizer ?? null;
     this.requestedFps = options.fps;
     this.frameRate = options.fps ?? DEFAULT_FPS;
     if (options.stageWidth && options.stageHeight) {
@@ -380,6 +405,8 @@ export class Vm implements Project {
 
     this.answerVisible = false;
     this.timerVisible = false;
+    this.sttVisibleAtLoad = (project.aiUtilizeBlocks ?? []).includes('audio');
+    this.resetStt();
     this.variables = project.variables.map((raw) => {
       const type = String(raw.variableType ?? 'variable') as VariableKind;
       const variable = new Variable(
@@ -471,7 +498,7 @@ export class Vm implements Project {
     this.snapshot();
     this.renderer?.attach?.(this.targets, this.scenes);
     for (const target of this.targets) {
-      // 작품이 담고 있던 높이는 그대로 씁니다 — 엔트리도 `setText` 로 폭만 다시 잽니다.
+      // The stored height stays; Entry's `setText` re-measures only the width.
       target.entity.measure(false);
       this.renderer?.addEntity(target.entity);
     }
@@ -943,6 +970,8 @@ export class Vm implements Project {
     this.audio?.stopAll();
     this.audio?.stopBgm();
     this.speech?.stop();
+    this.recognizer?.stop();
+    this.sttListening = false;
     // Stopping out of a pause has to lift the pause as well: nothing is being
     // held any more, and an audio context left suspended makes the next run
     // silent all the way through.
@@ -976,6 +1005,7 @@ export class Vm implements Project {
       variable.loadSnapshot();
     }
     this.answer = '';
+    this.resetStt();
     this.errors = [];
     this.pendingMessages = [];
     this.openTable(null);
@@ -987,6 +1017,14 @@ export class Vm implements Project {
     this.clearQuestion();
   }
 
+  /** The speech box as a run starts: `sttValue.loadSnapshot`. */
+  private resetStt(): void {
+    this.sttValue = '-';
+    this.sttLabel = '음성 인식';
+    this.sttVisible = this.sttVisibleAtLoad;
+    this.sttListening = false;
+  }
+
   /** Drives the engine from a real timestamp, keeping a fixed 60 Hz tick. */
   advance(timestamp: number): void {
     if (this.state !== 'run') {
@@ -994,10 +1032,9 @@ export class Vm implements Project {
       return;
     }
     const step = 1000 / this.frameRate;
-    if (!this.lastTime) {
-      this.lastTime = timestamp - step;
-    }
-    this.accumulator += Math.min(timestamp - this.lastTime, step * this.maxCatchUp);
+    // The first frame of a run owes exactly one tick; `timestamp - (timestamp - step)` can round below it.
+    const elapsed = this.lastTime ? timestamp - this.lastTime : step;
+    this.accumulator += Math.min(elapsed, step * this.maxCatchUp);
     this.lastTime = timestamp;
     let ticks = 0;
     const began = this.fastPaths ? performance.now() : 0;
@@ -1103,9 +1140,8 @@ export class Vm implements Project {
   // -------------------------------------------------------------------------
   /** Starts every matching script on every entity of the current scene. */
   /**
-   * `부스트 모드인가?` 가 돌려주는 값이자, 엔트리에서는 **어느 렌더러로 그릴지를 고르는
-   * 스위치**입니다(`Entry.setBasicPaint` 의 `GEHelper.isWebGL`). 값만 바꾸고 그리는 쪽을
-   * 그대로 두면 켜고 꺼도 같은 그림이 나오므로, 바뀔 때 렌더러에게도 알립니다.
+   * What `부스트 모드인가?` returns, and in Entry the renderer switch (`GEHelper.isWebGL` in
+   * `setBasicPaint`), so the renderer is told on change too.
    */
   get boost(): boolean {
     return this.boostOn;
@@ -1453,7 +1489,7 @@ function loadEntitySnapshot(entity: Entity): void {
     return;
   }
   Object.assign(entity, saved);
-  // 되돌린 글은 그대로이므로 폭만 다시 잽니다 — 높이는 작품이 담고 있던 값입니다.
+  // The text is unchanged, so only the width is re-measured; the height is the stored value.
   entity.measure(false);
   entity.scaleOriginX = saved.scaleX;
   entity.scaleOriginY = saved.scaleY;

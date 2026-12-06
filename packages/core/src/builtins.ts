@@ -1,14 +1,14 @@
 import { EXPANSION_BLOCKS } from "./expansion.ts";
 
 /**
- * @fileoverview 사양서(spec)에 정의된 내장 식별자 목록을 정의합니다.
+ * @fileoverview Builtin identifiers defined by the spec.
  */
 
 /**
- * 읽기 전용 상태 값을 나타내는 집합입니다.
- * 
+ * Read-only state values.
+ *
  * @type {Set<string>}
- * 
+ *
  * @example
  * STATE_VALUES.has("mouse_down"); // true
  * STATE_VALUES.has("costume"); // false
@@ -29,10 +29,10 @@ export const STATE_VALUES = new Set([
 ]);
 
 /**
- * 내장 함수 이름들을 나타내는 집합입니다.
- * 
+ * Builtin function names.
+ *
  * @type {Set<string>}
- * 
+ *
  * @example
  * BUILTIN_FUNCTIONS.has("sin"); // true
  * BUILTIN_FUNCTIONS.has("random_color"); // true
@@ -97,20 +97,20 @@ export const BUILTIN_FUNCTIONS = new Set([
 ]);
 
 /**
- * 옵션 식별자를 나타내는 집합입니다.
- * 
+ * Option identifiers.
+ *
  * @type {Set<string>}
- * 
+ *
  * @example
  * OPTION_KEYWORDS.has("red"); // true
  */
 export const OPTION_KEYWORDS = new Set(["red", "green", "blue"]);
 
 /**
- * 글상자 전용 속성을 나타내는 집합입니다.
- * 
+ * Text-box-only properties.
+ *
  * @type {Set<string>}
- * 
+ *
  * @example
  * TEXT_ONLY_PROPERTIES.has("font_size"); // true
  */
@@ -129,10 +129,10 @@ export const TEXT_ONLY_PROPERTIES = new Set([
 ]);
 
 /**
- * 객체가 가질 수 있는 쓰기 가능한 속성을 나타내는 집합입니다.
- * 
+ * Writable object properties.
+ *
  * @type {Set<string>}
- * 
+ *
  * @example
  * OBJECT_PROPERTIES.has("x"); // true
  * OBJECT_PROPERTIES.has("effect_color"); // true
@@ -158,10 +158,7 @@ export const OBJECT_PROPERTIES = new Set([
   "sound_speed",
 ]);
 
-/**
- * 선언 없이도 이미 뜻이 있는 이름들. 이름 찾기는 변수를 먼저 보므로, 이 중 하나를
- * 변수 · 매개변수 · 함수 이름으로 선언하면 내장 이름이 가려진다.
- */
+/** Names with meaning without a declaration; declaring one as a variable, parameter or function shadows it. */
 export const BUILTIN_NAMES = new Set([
   ...STATE_VALUES,
   ...BUILTIN_FUNCTIONS,

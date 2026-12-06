@@ -1,9 +1,7 @@
 /**
- * @fileoverview Tess 표현식을 엔트리 값(value) 블록으로 변환하는 모듈입니다.
- * 
- * 주요 차이점 주의:
- * - 리스트/문자열 인덱스, slice, index_of: Tess와 엔트리 모두 1부터 시작합니다.
- *   따라서 위치값을 변경 없이 그대로 변환합니다. (검색 실패 시 0, slice는 양끝 포함)
+ * @fileoverview Compiles Tess expressions to Entry value blocks.
+ * List/string indices, slice and index_of are 1-based in both, so positions pass through
+ * (0 when not found; slice includes both ends).
  */
 import { KEY_CODES, keyCodeOf } from '@tess/core';
 import { didYouMean, orHint } from '@tess/core';
@@ -18,8 +16,8 @@ import type {
   CompiledFunction, EntryBlock, EntryParam, EntryVariable,
 } from './types.ts';
 
-/** 
- * `resolveTarget` 함수가 오브젝트의 고유 이름 외에 추가로 허용하는 대상 옵션들입니다. 
+/**
+ * Targets `resolveTarget` accepts besides object names.
  * @example
  * const options: TargetOptions = { mouse: true, wall: true };
  */
@@ -30,7 +28,7 @@ interface TargetOptions {
   mouse?: boolean;
 }
 
-/** 변환 결과가 엔트리의 "판단(boolean)" 블록 형태가 되는 블록 타입들의 집합입니다. */
+/** Block types that compile to Entry judgement (boolean) blocks. */
 const BOOLEAN_TYPES = new Set([
   'True', 'False',
   'boolean_basic_operator', 'boolean_and_or', 'boolean_not',
@@ -39,15 +37,13 @@ const BOOLEAN_TYPES = new Set([
   'is_included_in_list',
 ]);
 
-// 계산할 필요 없이 값이 정해지는 리터럴들이다. 판단 자리에 오면 참으로 본다.
+// Literals whose value needs no computation; true in a judgement slot.
 const LITERAL_TYPES = new Set(['Number', 'String', 'Color', 'Transparent']);
 
 /**
- * Tess의 참/거짓(true/false) 값을 엔트리 블록 시스템에서 사용하는 문자열("TRUE"/"FALSE")로 매핑합니다.
- * 
- * 엔트리의 `(<판단>의 값)`(get_boolean_value) 블록은 판단 결과를 이 문자열로 반환하기 때문에,
- * 리터럴이든 비교 연산의 결과든 일관성 있게 같은 문자열이 나오도록 맞추는 데 사용됩니다.
- * 
+ * Tess true/false as Entry's "TRUE"/"FALSE" text, which `(<판단>의 값)` (get_boolean_value)
+ * returns, so literals and comparisons yield the same text.
+ *
  * @example
  * const trueString = BOOLEAN_TEXT.true; // "TRUE"
  */
@@ -61,7 +57,7 @@ const COMPARE_OPERATORS: Record<string, string> = {
 
 const ARITHMETIC_OPERATORS: Record<string, string> = { '+': 'PLUS', '-': 'MINUS', '*': 'MULTI', '/': 'DIVIDE' };
 
-/** 엔트리의 `calc_operation` 블록으로 일대일 변환이 가능한 단항 수학 함수들의 매핑입니다. */
+/** Unary math functions that map one-to-one to `calc_operation`. */
 const MATH_OPERATIONS: Record<string, string> = {
   sin: 'sin', cos: 'cos', tan: 'tan',
   asin: 'asin_radian', acos: 'acos_radian', atan: 'atan_radian',
@@ -71,17 +67,15 @@ const MATH_OPERATIONS: Record<string, string> = {
 };
 
 /**
- * 특정 오브젝트의 정보를 조회할 때 `coordinate_object` 블록의 조회 속성(COORDINATE)으로 사용할 값들의 매핑입니다.
- * 
- * X, Y, 방향, 이동방향, 크기 외에도 모양 번호(picture_index)와 모양 이름(picture_name)을 
- * 지원하여 다른 오브젝트의 모양 정보도 쉽게 읽어올 수 있도록 매핑합니다.
+ * `coordinate_object` COORDINATE values for reading another object's properties, including
+ * costume number (picture_index) and name (picture_name).
  */
 const OBJECT_COORDINATES: Record<string, string> = {
   x: 'x', y: 'y', angle: 'rotation', way: 'direction', size: 'size',
   costume: 'picture_name', costume_number: 'picture_index',
 };
 
-/** 괄호 없이 식별자만으로 조회할 수 있는 읽기 전용 전역 상태 값들의 매핑입니다. */
+/** Read-only global state values usable as bare identifiers. */
 const STATE_BLOCKS: Record<string, string> = {
   mouse_down: 'is_clicked',
   clicked: 'is_object_clicked',
@@ -93,7 +87,7 @@ const STATE_BLOCKS: Record<string, string> = {
   answer: 'get_canvas_input_value',
 };
 
-/** 자신(self)의 속성을 괄호 없이 조회할 때 사용되는 `coordinate_object`의 속성 매핑입니다. */
+/** `coordinate_object` properties for reading the object's own values as bare identifiers. */
 const PROPERTY_COORDINATES: Record<string, string> = {
   x: 'x', y: 'y', angle: 'rotation', way: 'direction', size: 'size',
   costume: 'picture_name', costume_number: 'picture_index',
@@ -103,19 +97,17 @@ export function isBooleanBlock(node: EntryParam): boolean {
   if (!node || typeof node !== 'object') return false;
   const { type } = node as EntryBlock;
   if (expansionBlock(type)?.kind === 'boolean') return true;
-  // 판단 매개변수(`이름?`)를 가리키는 블록은 함수마다 타입 이름이 다르므로 접두사로 가린다
+  // Boolean parameter blocks (`name?`) have per-function type names, so match by prefix.
   return BOOLEAN_TYPES.has(type) || String(type).startsWith('booleanParam_');
 }
 
 /**
- * 주어진 표현식을 엔트리의 판단(boolean) 자리에 들어갈 수 있는 블록으로 컴파일합니다.
- * 
- * true/false 리터럴은 참/거짓 블록으로, 그 외의 리터럴은 참으로 처리합니다.
- * 실행 전까지 결과를 알 수 없는 일반 값 표현식은 `== "TRUE"` 형태의 비교 블록으로 감싸 판단 블록으로 만듭니다.
+ * Compiles an expression for a judgement slot: true/false become their blocks, other literals true,
+ * and runtime values are wrapped as `== "TRUE"`.
  *
- * @param node - 컴파일할 AST 노드
- * @param ctx - 현재 컴파일 컨텍스트
- * @returns 판단 타입의 엔트리 블록 객체
+ * @param node - AST node
+ * @param ctx - compile context
+ * @returns judgement block
  * @example
  * const block = compileBoolean(exprNode, ctx);
  */
@@ -130,14 +122,12 @@ export function compileBoolean(node: Expr | null | undefined, ctx: Context): Ent
 }
 
 /**
- * 주어진 표현식을 일반 값(value) 자리에 들어갈 수 있는 엔트리 블록으로 컴파일합니다.
- * 
- * 컴파일 결과가 판단(boolean) 블록인 경우, 이를 엔트리의 `(<판단>의 값)` 블록으로
- * 감싸서 최종적으로 "TRUE" 또는 "FALSE" 문자열 값이 반환되도록 변환합니다.
+ * Compiles an expression for a value slot; judgement results are wrapped in `(<판단>의 값)`,
+ * yielding "TRUE" or "FALSE".
  *
- * @param node - 컴파일할 AST 노드
- * @param ctx - 현재 컴파일 컨텍스트
- * @returns 값 타입의 엔트리 블록 객체
+ * @param node - AST node
+ * @param ctx - compile context
+ * @returns value block
  * @example
  * const valueBlock = compileValue(exprNode, ctx);
  */
@@ -148,14 +138,12 @@ export function compileValue(node: Expr | null | undefined, ctx: Context): Entry
 }
 
 /**
- * 표현식을 가장 원형에 가까운 엔트리 블록으로 컴파일하여 반환합니다.
- * 
- * 결과가 값 블록일지 판단(boolean) 블록일지 확정되지 않은 상태로 반환합니다.
- * 값이나 판단이 모두 올 수 있는 위치(예: `wait` 블록 등)에서 내부적으로 직접 호출됩니다.
+ * Compiles an expression to its rawest block, value or judgement undecided; used where both fit
+ * (e.g. `wait`).
  *
- * @param node - 컴파일할 AST 노드
- * @param ctx - 현재 컴파일 컨텍스트
- * @returns 변환된 엔트리 블록 객체
+ * @param node - AST node
+ * @param ctx - compile context
+ * @returns Entry block
  * @example
  * const rawBlock = compileAnyValue(exprNode, ctx);
  */
@@ -180,7 +168,7 @@ export function compileAnyValue(node: Expr | null | undefined, ctx: Context): En
 }
 
 // ---------------------------------------------------------------------------
-//  식별자
+//  Identifiers
 // ---------------------------------------------------------------------------
 function compileIdentifier(node: Node & { name: string }, ctx: Context): EntryBlock | null {
   const { name } = node;
@@ -190,7 +178,7 @@ function compileIdentifier(node: Node & { name: string }, ctx: Context): EntryBl
     if (found.kind === 'ambiguousLocal') return ambiguousLocalError(node, found, ctx);
     if (found.kind === 'param') {
       const type = ctx.funcScope!.params.get(name)!;
-      // 판단 칸 매개변수 블록은 엔트리가 만든 원본에서도 빈 자리를 하나 갖는다
+      // Boolean parameter blocks carry one empty param in Entry's own output too.
       return ctx.block(type, type.startsWith('booleanParam_') ? [null] : []);
     }
     if (found.kind === 'funcLocal') return ctx.block('get_func_variable', [found.id, null]);
@@ -205,7 +193,7 @@ function compileIdentifier(node: Node & { name: string }, ctx: Context): EntryBl
   }
 
   if (name === 'block_count') return ctx.block('get_block_count', ['all']);
-  // 세이브 매니저가 있으면 `@확장프로그램` 을 1 로 둔다. 값이 아니라 판단으로 읽는다.
+  // The save manager sets `@확장프로그램` to 1; read as a judgement, not a value.
   if (name === 'can_save') {
     const flag = requireStoreFlag(ctx);
     return ctx.block('boolean_basic_operator', [
@@ -215,7 +203,7 @@ function compileIdentifier(node: Node & { name: string }, ctx: Context): EntryBl
     ]);
   }
   if (STATE_BLOCKS[name]) {
-    // 블록마다 파라미터 자리 개수가 다르다 (엔트리 블록 스키마 기준)
+    // Param counts differ per block (Entry block schema).
     const slots: Record<string, number> = { get_nickname: 0, get_user_name: 0, get_project_timer_value: 2 };
     const count = slots[STATE_BLOCKS[name]!] ?? 1;
     return ctx.block(STATE_BLOCKS[name]!, new Array(count).fill(null));
@@ -235,12 +223,12 @@ function compileIdentifier(node: Node & { name: string }, ctx: Context): EntryBl
 }
 
 /**
- * 여러 오브젝트에서 동일한 이름으로 선언된 지역 변수를 모호한 위치에서 사용할 때 발생하는 오류를 보고합니다.
- * 
- * @param node - 오류가 발생한 AST 노드
- * @param found - 찾은 변수명과 해당 변수를 소유한 오브젝트 이름 목록
- * @param ctx - 현재 컴파일 컨텍스트
- * @returns 항상 null을 반환하며 컨텍스트에 오류를 기록합니다.
+ * Reports an ambiguous use of a local declared under the same name in several objects.
+ *
+ * @param node - failing AST node
+ * @param found - variable name and owning object names
+ * @param ctx - compile context
+ * @returns always null; the error goes to the context
  */
 export function ambiguousLocalError(node: Node, found: { name: string; owners: string[] }, ctx: Context): null {
   return ctx.error(
@@ -251,7 +239,7 @@ export function ambiguousLocalError(node: Node, found: { name: string; owners: s
 }
 
 // ---------------------------------------------------------------------------
-//  연산자
+//  Operators
 // ---------------------------------------------------------------------------
 function compileBinary(node: BinaryNode, ctx: Context): EntryBlock | null {
   const { operator } = node;
@@ -286,15 +274,13 @@ function compileBinary(node: BinaryNode, ctx: Context): EntryBlock | null {
 }
 
 /**
- * 표현식이 상수들로만 이루어져 있는 경우 미리 계산(Fold)하여 그 값을 반환합니다.
- * 변수나 런타임에 결정되는 값이 포함되어 있으면 null을 반환합니다.
- * 
- * (예: `x ** (1/3)` 같은 수식에서 지수 부분을 미리 계산해 두기 위한 용도로 사용됩니다.)
+ * Folds an all-constant expression to its value, or null when it has runtime parts
+ * (e.g. the exponent in `x ** (1/3)`).
  *
- * @param node - 평가할 표현식 AST 노드
- * @returns 상수 값, 미리 계산할 수 없으면 null
+ * @param node - expression node
+ * @returns constant, or null
  * @example
- * const result = foldConstant(exprNode); // 1.5 또는 null
+ * const result = foldConstant(exprNode); // 1.5 or null
  */
 export function foldConstant(node: Expr | null | undefined): number | null {
   if (!node) return null;
@@ -324,27 +310,18 @@ export function foldConstant(node: Expr | null | undefined): number | null {
   }
 }
 
-/** 
- * 소수부 계산 시 이진 전개할 최대 비트 수입니다. (20비트는 약 0.000001의 정밀도입니다.) 
- */
+/** Maximum bits of the fractional binary expansion (20 bits ≈ 0.000001). */
 const FRACTION_BITS = 20;
 
 /**
- * 거듭제곱 연산을 제곱(square)과 제곱근(root) 연산의 조합으로 변환합니다.
- * 
- * 엔트리에는 임의의 거듭제곱을 수행하는 내장 블록이 없으므로, 모든 실수 지수를
- * 제곱과 제곱근 블록을 중첩하여 계산하는 구조로 펼쳐서 컴파일합니다.
- * 
- * - 정수부: 자릿수만큼 제곱과 곱셈을 반복하여 전개합니다.
- * - 소수부: 이진 소수로 전개한 뒤, 제곱근을 겹쳐서 전개합니다. 
- *   (예: 0.5, 0.25 등은 정확히 떨어지며 무한소수는 20자리에서 절사하여 오차를 줄입니다.)
+ * Expands powers into nested square and root blocks, since Entry has no general power block:
+ * the integer part by squaring and multiplying, the fraction by binary expansion into nested roots
+ * (0.5, 0.25 exact; repeating fractions cut at 20 bits). Expanded at compile time because Entry loops
+ * spend frames.
  *
- * 컴파일 시점에 블록 트리로 모두 펼치는 이유는, 엔트리의 반복 블록이 프레임을 소모하기 때문에
- * 하나의 표현식이 여러 프레임에 걸쳐 계산되는 것을 방지하기 위함입니다.
- *
- * @param node - 거듭제곱 이항 연산 노드
- * @param ctx - 현재 컴파일 컨텍스트
- * @returns 전개된 거듭제곱 엔트리 블록
+ * @param node - power binary node
+ * @param ctx - compile context
+ * @returns expanded power block
  */
 function compilePower(node: BinaryNode, ctx: Context): EntryBlock | null {
   const exponent = foldConstant(node.right);
@@ -358,16 +335,14 @@ function compilePower(node: BinaryNode, ctx: Context): EntryBlock | null {
 }
 
 /**
- * 밑(base)과 지수(exponent)를 바탕으로 거듭제곱을 수행하는 블록 트리를 생성합니다.
- * 
- * 지수 계산 과정에서 밑에 해당하는 블록이 여러 번 복제되어 사용되므로,
- * `random()`과 같이 호출할 때마다 값이 달라지는 표현식은 사용할 수 없도록 검증합니다.
+ * Builds the power block tree; the base is duplicated, so values that change per evaluation
+ * (e.g. `random()`) are rejected.
  *
- * @param baseNode - 밑에 해당하는 AST 노드
- * @param exponent - 지수 값 (숫자)
- * @param node - 오류 보고용 원본 AST 노드
- * @param ctx - 현재 컴파일 컨텍스트
- * @returns 거듭제곱 처리가 완료된 엔트리 블록
+ * @param baseNode - base node
+ * @param exponent - exponent value
+ * @param node - original node for errors
+ * @param ctx - compile context
+ * @returns power block
  */
 export function buildPower(
   baseNode: Expr,
@@ -403,7 +378,7 @@ export function buildPower(
 
   let result = wholePart && fractionPart ? multiply(wholePart, fractionPart) : wholePart ?? fractionPart;
 
-  // 이진 전개가 딱 떨어지지 않았으면 남은 오차를 뉴턴 보정으로 지운다
+  // If the binary expansion is inexact, Newton correction removes the remainder.
   if (result && !exact) {
     const refiner = requirePowerRefiner(ctx);
     result = ctx.block(`func_${refiner.id}`, [result, base(), ctx.number(exponent)]);
@@ -420,7 +395,7 @@ export function buildPower(
   return result ?? ctx.number(1);
 }
 
-/** 정수부를 제곱과 곱셈으로 전개합니다. 지수가 0이면 null(결과적으로 1)을 반환합니다. */
+/** Integer part as squares and products; null (i.e. 1) for exponent 0. */
 function integerPower(
   n: number,
   base: () => EntryBlock,
@@ -434,7 +409,7 @@ function integerPower(
   return n % 2 === 1 ? multiply(squared, base()) : squared;
 }
 
-/** 소수부를 이진 전개하여 제곱근(√) 중첩으로 전개합니다. 남은 자리가 모두 0이면 null(=1)을 반환합니다. */
+/** Fraction as nested square roots from its binary expansion; null (= 1) when all bits are 0. */
 function fractionPower(
   bits: number[],
   index: number,
@@ -450,11 +425,11 @@ function fractionPower(
 }
 
 /**
- * 0 이상 1 미만의 소수값을 이진 소수 배열로 변환합니다. 끝에 남는 0은 제거합니다.
- * 계산 범위 내에서 정확하게 떨어지는 경우(예: 0.5, 0.25) `exact` 플래그가 true가 됩니다.
- * 
- * @param fraction - 변환할 0 이상 1 미만의 실수
- * @returns 이진 전개된 비트 배열과 정확도 여부를 포함하는 객체
+ * Binary digits of a fraction in [0, 1), trailing zeros dropped; `exact` when it terminates in range
+ * (e.g. 0.5, 0.25).
+ *
+ * @param fraction - value in [0, 1)
+ * @returns bits and exactness
  * @example
  * const { bits, exact } = fractionBits(0.625); // bits: [1, 0, 1], exact: true
  */
@@ -474,7 +449,7 @@ function fractionBits(fraction: number): { bits: number[]; exact: boolean } {
   return { bits, exact: rest === 0 };
 }
 
-/** 표현식 내부에 평가할 때마다 값이 달라지는 요소(예: random)가 포함되어 있는지 확인합니다. */
+/** Whether an expression contains parts that differ per evaluation (e.g. random). */
 function containsRandom(node: unknown): boolean {
   if (node === null || typeof node !== 'object') return false;
   if (Array.isArray(node)) return node.some(containsRandom);
@@ -513,7 +488,7 @@ function compileComparison(node: BinaryNode, ctx: Context): EntryBlock | null {
     return node.operator === '==' ? check : ctx.block('boolean_not', [null, check, null]);
   }
 
-  // device == "mobile" -> "~ 기기인가?" 판단 블록
+  // device == "mobile" -> device judgement block
   const deviceCheck = matchDeviceCheck(node);
   if (deviceCheck) {
     if (!['desktop', 'tablet', 'mobile'].includes(deviceCheck)) {
@@ -552,14 +527,14 @@ function compileUnary(node: UnaryNode, ctx: Context): EntryBlock | null {
     const value = compileBoolean(node.argument, ctx);
     return value && ctx.block('boolean_not', [null, value, null]);
   }
-  // -x : 숫자 리터럴이면 그대로 접어버리고, 아니면 0 - x
+  // -x: folded for number literals, else 0 - x
   if (node.argument.type === 'Number') return ctx.number(-node.argument.value);
   const value = compileValue(node.argument, ctx);
   return value && ctx.block('calc_basic', [ctx.number(0), 'MINUS', value]);
 }
 
 // ---------------------------------------------------------------------------
-//  인덱스 (리스트 · 문자열)
+//  Indexing (lists, strings)
 // ---------------------------------------------------------------------------
 function compileIndex(node: IndexNode, ctx: Context): EntryBlock | null {
   // On a table, `표[2, "점수"]` reads one cell by row and column, and
@@ -588,15 +563,13 @@ function compileIndex(node: IndexNode, ctx: Context): EntryBlock | null {
 }
 
 /**
- * 사용자 정의 함수 호출 시 전달할 매개변수 블록들을 컴파일합니다.
- * 
- * `이름?`과 같이 판단 칸으로 선언된 자리는 판단(boolean) 블록만 들어갈 수 있으므로
- * `compileBoolean`을 사용하고, 나머지 자리는 일반 값으로 변환하여 채웁니다.
+ * Compiles user function arguments; boolean slots (`name?`) take only judgement blocks via
+ * `compileBoolean`, the rest values.
  *
- * @param fn - 대상 사용자 정의 함수의 메타데이터
- * @param args - 전달할 인자 표현식 목록
- * @param ctx - 현재 컴파일 컨텍스트
- * @returns 컴파일된 매개변수 엔트리 블록들의 배열
+ * @param fn - function metadata
+ * @param args - argument expressions
+ * @param ctx - compile context
+ * @returns param blocks
  */
 export function compileCallArguments(
   fn: CompiledFunction,
@@ -609,12 +582,12 @@ export function compileCallArguments(
 }
 
 /**
- * 소리 이름을 엔트리의 고유 리소스 ID로 변환합니다. (블록이 아니라 드롭다운 필드 값으로 사용됨)
- * `play sound` 블록과 달리 `get_sound_duration` 블록의 값은 필드 형태이므로 ID를 직접 주입합니다.
- * 
- * @param node - 소리 이름이 담긴 문자열 노드
- * @param ctx - 현재 컴파일 컨텍스트
- * @returns 소리의 엔트리 ID, 없으면 원본 이름 또는 null
+ * Sound name to Entry id, used as a dropdown field value (unlike play sound, `get_sound_duration`
+ * takes a field).
+ *
+ * @param node - string node with the sound name
+ * @param ctx - compile context
+ * @returns Entry id, the original name, or null
  */
 function resolveSoundValue(node: Expr, ctx: Context): string | null {
   if (node.type !== 'String') {
@@ -622,9 +595,9 @@ function resolveSoundValue(node: Expr, ctx: Context): string | null {
   }
   const sound = ctx.object?.sounds.get(node.value);
   if (sound) return sound.id;
-  // force id 로 고정해 둔 진짜 엔트리 id 면 그대로 흘려보낸다 (resolveSound 와 같은 이유)
+  // Real ids pinned by force id pass through (same reason as resolveSound).
   if (ctx.forcedResourceIds.has(node.value)) return node.value;
-  // 전역 함수는 기준 오브젝트가 없다 — 이 이름을 가진 오브젝트가 하나뿐이면 그대로 가리킨다.
+  // A global function has no owner; if only one object has this name, it refers to that sound.
   // A global function has no one object to resolve against. Entry reads this
   // field as id, then name, then index, so leaving the name is what works when
   // several objects — or none yet — carry a sound by that name.
@@ -642,7 +615,7 @@ function resolveSoundValue(node: Expr, ctx: Context): string | null {
   return node.value;
 }
 
-/** 식별자가 리스트를 가리키고 있을 경우 해당 리스트의 엔트리 변수 항목을 반환합니다. */
+/** Entry variable entry of the list an identifier names. */
 export function resolveList(node: Expr | null | undefined, ctx: Context): EntryVariable | null {
   if (!node || node.type !== 'Identifier') return null;
   const found = ctx.lookupVariable(node.name);
@@ -651,15 +624,15 @@ export function resolveList(node: Expr | null | undefined, ctx: Context): EntryV
 }
 
 // ---------------------------------------------------------------------------
-//  내장 함수 호출
+//  Builtin function calls
 // ---------------------------------------------------------------------------
-/** 엔트리의 "테이블의 () 값" 블록이 계산할 수 있는 테이블 열 요약 연산들의 매핑입니다. */
+/** Column summaries Entry's table value block can compute. */
 const TABLE_CALCULATIONS: Record<string, string> = {
   sum: 'SUM', average: 'AVG', maximum: 'MAX', minimum: 'MIN',
   stdev: 'STDEV', median: 'MEDIAN',
 };
 
-/** 연산 함수가 호출된 대상 테이블을 반환하거나, 테이블이 아닐 경우 오류를 보고합니다. */
+/** The table a summary call targets, or an error when it is not a table. */
 function tableArgument(node: Expr, callee: string, ctx: Context) {
   const table = node.type === 'Identifier' && ctx.tableByName.get(node.name);
   return table || ctx.error(node, `${callee}() 의 첫 번째 인자는 테이블이어야 합니다.`
@@ -667,19 +640,21 @@ function tableArgument(node: Expr, callee: string, ctx: Context) {
 }
 
 /**
- * 확장 블록 호출을 컴파일합니다.
- * 
- * 드롭다운 슬롯은 고정된 값이 들어가야 하므로 문자열 리터럴로 직접 작성해야 하며,
- * 값 슬롯만 일반 표현식을 받습니다. 사용된 확장 모듈은 `project.expansionBlocks`에
- * 기록되어 런타임에 엔트리가 해당 모듈을 불러오도록 합니다.
- * 
- * @param node - 컴파일할 확장 블록 호출 노드
- * @param ctx - 현재 컴파일 컨텍스트
- * @returns 컴파일된 확장 엔트리 블록
+ * Compiles an expansion block call: dropdown slots take string literals, value slots expressions.
+ * The module goes to `project.expansionBlocks` so Entry loads it.
+ *
+ * @param node - call node
+ * @param ctx - compile context
+ * @returns Entry block
  */
-function compileExpansion(node: CallNode, ctx: Context): EntryBlock | null {
+export function compileExpansion(node: CallNode, ctx: Context, statement = false): EntryBlock | null {
   const { callee, arguments: args } = node;
-  const { module, slots, ai } = expansionBlock(callee)!;
+  const { module, slots, ai, kind, indicator } = expansionBlock(callee)!;
+  if ((kind === 'statement') !== statement) {
+    return ctx.error(node, statement
+      ? `${callee}() 는 값을 돌려주는 블록이라 문장으로 쓸 수 없습니다.`
+      : `${callee}() 는 문장 블록이라 값 자리에 쓸 수 없습니다.`);
+  }
   if (args.length !== slots.length) {
     return ctx.error(node, `${callee}() 는 인자가 ${slots.length}개여야 합니다. (${args.length}개를 받았습니다)`);
   }
@@ -694,7 +669,7 @@ function compileExpansion(node: CallNode, ctx: Context): EntryBlock | null {
   if (params.some((param) => param === null)) return null;
 
   (ai ? ctx.aiUtilizeBlocks : ctx.expansionBlocks).add(module);
-  return ctx.block(callee, params);
+  return ctx.block(callee, indicator ? [...params, null] : params);
 }
 
 function compileCall(node: CallNode, ctx: Context): EntryBlock | null {
@@ -706,13 +681,12 @@ function compileCall(node: CallNode, ctx: Context): EntryBlock | null {
   };
   const value = (index: number) => compileValue(args[index], ctx);
 
-  // 사용자 정의 함수
+  // User functions
   const fn = ctx.functionByName.get(callee);
   if (fn) {
     if (!fn.isValue) {
-      // 엔트리는 블록을 돌리기 전에 값 자리부터 읽으므로, return 이 없는 함수도 값
-      // 자리에서 돕니다 — 한 프레임을 값 자리 안에서 쓰는 치트가 이 모양입니다.
-      // 자리에 남는 값은 없고, 엔트리도 그 자리에 아무것도 넘기지 않습니다.
+      // Entry reads value slots before running a block, so functions without return run there too
+      // (the cheat of spending a frame inside a value slot); no value is left in the slot.
       ctx.notice(
         node,
         `함수 '${callee}' 는 값을 돌려주지 않습니다. 값 자리에서도 돌기는 하지만 자리에는 아무 값도 남지 않습니다.`,
@@ -735,7 +709,7 @@ function compileCall(node: CallNode, ctx: Context): EntryBlock | null {
 
   switch (callee) {
     case 'log2': {
-      // 엔트리에는 밑이 2인 로그가 없다 -> ln(x) / ln(2)
+      // No base-2 log in Entry: ln(x) / ln(2)
       if (!arity(1)) return null;
       const argument = value(0);
       if (!argument) return null;
@@ -754,7 +728,7 @@ function compileCall(node: CallNode, ctx: Context): EntryBlock | null {
     }
 
     case 'root': {
-      // n제곱근 = x ^ (1/n). 지수 규칙은 ** 와 같다.
+      // n-th root = x ^ (1/n), with the same exponent rules as **.
       if (!arity(2)) return null;
       const degree = foldConstant(args[1]);
       if (degree === null || degree === 0) {
@@ -810,8 +784,7 @@ function compileCall(node: CallNode, ctx: Context): EntryBlock | null {
       return target === null ? null : ctx.block('get_block_count', [target]);
     }
 
-    // 이 오브젝트가 가진 소리의 재생 길이(초). 모양·소리 이름을 받는 다른 자리와
-    // 똑같이 이름을 그 소리로 풀어 준다.
+    // Duration (s) of this object's sound, resolving the name as other costume/sound slots do.
     case 'sound_duration': {
       if (!arity(1)) return null;
       const sound = resolveSoundValue(args[0], ctx);
@@ -835,7 +808,7 @@ function compileCall(node: CallNode, ctx: Context): EntryBlock | null {
     }
 
     case 'slice': {
-      // 1부터, 양끝 포함 — 엔트리 substring 그대로다.
+      // 1-based, both ends included, as Entry substring.
       if (!arity(3)) return null;
       const string = value(0);
       const start = compileValue(args[1], ctx);
@@ -858,7 +831,7 @@ function compileCall(node: CallNode, ctx: Context): EntryBlock | null {
     }
 
     case 'index_of': {
-      // 1부터, 못 찾으면 0 — 엔트리 index_of_string 그대로다.
+      // 1-based, 0 when not found, as Entry index_of_string.
       if (!arity(2)) return null;
       const string = value(0);
       const target = value(1);
@@ -920,7 +893,7 @@ function compileCall(node: CallNode, ctx: Context): EntryBlock | null {
     case 'random_color':
       return ctx.error(node, 'random_color() 는 draw_color = random_color() 형태로만 쓸 수 있습니다.');
 
-    // --- 테이블 -----------------------------------------------------------
+    // --- tables ---------------------------------------------------------------
     case 'row_count':
     case 'column_count': {
       if (!arity(1)) return null;
@@ -974,10 +947,7 @@ function literalKeyCode(node: Expr, ctx: Context, at: Node): string | null {
 /** The name a decompile writes for an object slot the work no longer has. */
 const MISSING_OBJECT = /^_missing_object_(.+)$/;
 
-/**
- * 오브젝트를 가리키는 인자를 엔트리 id 로 바꾼다.
- * "mouse"/"wall" 같은 특수 대상은 옵션으로 허용한다.
- */
+/** Object argument to Entry id; special targets like "mouse"/"wall" allowed by option. */
 export function resolveTarget(
   node: Expr | null | undefined,
   ctx: Context,

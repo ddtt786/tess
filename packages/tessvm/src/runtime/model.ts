@@ -1,9 +1,6 @@
 /**
- * @fileoverview 실행 중인 작품의 상태 모델입니다.
- *
- * 엔트리의 `Entry.EntityObject` · `Entry.EntryObject` · `Entry.Variable` 이 담고 있는
- * 값과 그 값을 바꾸는 규칙을 그대로 옮기되, 화면 갱신은 하지 않습니다. 좌표를 바꾸면
- * `dirty` 표시만 남기고 렌더러가 프레임 끝에 한 번만 반영합니다.
+ * @fileoverview State model of a running work, after Entry's `EntityObject`, `EntryObject` and
+ * `Variable`. Changes only mark `dirty`; the renderer applies them once per frame.
  */
 import { clamp, mod, num, parseNumber } from './cast.ts';
 
@@ -414,7 +411,7 @@ export class Entity {
   /**
    * `Entry.EntityObject.updateTextbox` — a text box that does not wrap keeps
    * its width in step with the text it holds, and other blocks read that
-   * (`크기`, 충돌). Entry measures inside `setText`, so this has to be immediate
+   * (size, collision). Entry measures inside `setText`, so this has to be immediate
    * rather than something the renderer fixes up next frame.
    *
    * The height is not part of that: `updateTextbox` only calls `setWidth`, so a

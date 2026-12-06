@@ -11,6 +11,8 @@ import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { compileProject } from '@tess/compiler';
 import { Codegen, Vm, serveVm } from '@tess/vm';
+import { serveProject } from '@tess/player';
+import { papagoTarget } from '../packages/tessvm/src/node/server.ts';
 import { decompileEnt, decompileProject } from '@tess/decompiler';
 import { parse } from '@tess/parser';
 import { tessComment, tessCommentLines, tessString, tessToken } from '../packages/decompiler/src/ident.ts';
@@ -661,5 +663,60 @@ test('번역 호출은 정해진 자리와 방법으로만 넘어간다', async 
       })).status,
       403,
     );
+  });
+});
+
+test('잘못된 % 가 든 주소는 400 으로 거절하고 서버는 계속 돈다', async () => {
+  await withVmServer(async ({ port }) => {
+    assert.equal((await request(port, { path: '/%E0%A4%A' })).status, 400);
+    assert.equal((await request(port, { path: '/%' })).status, 400);
+    assert.equal((await request(port, { path: '/project.json' })).status, 200);
+  });
+});
+
+test('번역 주소는 정해진 끝점만 playentry 로 넘어간다', () => {
+  assert.equal(
+    papagoTarget('/api/expansionBlock/papago/translate/n2mt?text=a&source=ko'),
+    'https://playentry.org/api/expansionBlock/papago/translate/n2mt?text=a&source=ko',
+  );
+  assert.equal(papagoTarget('/api/expansionBlock/papago/dect/langs?query=a'), 'https://playentry.org/api/expansionBlock/papago/dect/langs?query=a');
+  assert.equal(papagoTarget('/api/expansionBlock/papago/%2e%2e/%2e%2e/graphql'), null);
+  assert.equal(papagoTarget('/api/expansionBlock/papago/translate/../../../graphql'), null);
+  assert.equal(papagoTarget('/api/expansionBlock/papago/translate/n2mt/extra'), null);
+  assert.equal(papagoTarget('//evil.example/api/expansionBlock/papago/translate/n2mt'), null);
+  assert.equal(papagoTarget('/api/expansionBlock/papago/'), null);
+});
+
+async function withPlayerServer(body: (port: number) => Promise<void>) {
+  const result = compileProject('scene "s":\n  text "t":\n    text_content = "x"\n  end\nend', {
+    path: 'main.tess',
+  });
+  const server = await serveProject({
+    project: result.project!,
+    assets: result.assets,
+    name: 'security',
+    port: 0,
+    reload: false,
+  });
+  try {
+    await body(Number(new URL(server.url).port));
+  } finally {
+    await server.close();
+  }
+}
+
+test('player 서버도 잘못된 주소·다른 이름·다른 페이지의 기록을 거절한다', async () => {
+  await withPlayerServer(async (port) => {
+    assert.equal((await request(port, { path: '/%E0%A4%A' })).status, 400);
+    assert.equal((await request(port, { path: '/project.json' })).status, 200);
+    assert.equal((await request(port, { path: '/project.json', headers: { host: 'work.example' } })).status, 403);
+    const log = JSON.stringify({ kind: 'k', message: 'm' });
+    const sent = await request(port, {
+      path: '/__log',
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', origin: 'https://work.example' },
+      body: log,
+    });
+    assert.equal(sent.status, 403);
   });
 });

@@ -1,9 +1,6 @@
 /**
- * @fileoverview 커널 MoonBit 소스를 wasm 으로 빌드합니다 (노드 쪽에서만 돕니다).
- *
- * `moon` 이 있으면 소스를 임시 모듈로 써서 `moon build --target wasm --release` 를
- * 돌리고, 결과를 소스 해시로 캐시합니다. `moon` 이 없으면 null 을 돌려주고 작품은
- * 평소의 자바스크립트 경로로 돕니다.
+ * @fileoverview Builds kernel MoonBit source to wasm with `moon`, cached by source hash.
+ * Returns null without `moon`, and the work runs on the JavaScript path.
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';

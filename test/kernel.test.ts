@@ -1,12 +1,6 @@
 /**
- * wasm 커널이 자바스크립트 경로와 같은 답을 내는지 검증합니다.
- *
- * 커널은 프레임을 넘기지 않는 숫자 함수만 가져가므로, 확인할 것은 두 가지입니다 —
- * 무엇을 가져가고 무엇을 두고 가는가(`planKernel`), 그리고 가져간 것이 두고 간 것과
- * **똑같은 값**을 내는가. 마지막 하나는 같은 작품을 커널 있이·없이 돌린 뒤 변수와
- * 리스트를 통째로 맞춰 봅니다.
- *
- * moonbit 툴체인이 없는 곳에서는 빌드가 필요한 항목만 건너뜁니다.
+ * Checks that the wasm kernel matches the JavaScript path: what `planKernel` takes, and that
+ * variables and lists match after running with and without it. Build-only cases skip without moonbit.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -78,7 +72,7 @@ function assertSameAsJavascript(source: string, ticks: number): Vm {
 }
 
 // ---------------------------------------------------------------------------
-//  무엇을 가져가는가
+//  What is taken
 // ---------------------------------------------------------------------------
 const NUMERIC = `
 var ret = 0
@@ -112,7 +106,7 @@ end`;
 test('프레임을 넘기지 않는 숫자 함수는 커널이 가져간다', () => {
   const plan = planOf(NUMERIC);
   assert.ok(plan, '계획이 없습니다');
-  // `four` 만 바깥에서 부르므로 진입점은 하나다. `step` 은 커널 안에서 불린다.
+  // Only `four` is called from outside, so there is one entry; `step` is called inside the kernel.
   assert.equal(plan.roots.size, 1);
   assert.equal(plan.rejected.size, 0);
 });
@@ -237,7 +231,7 @@ end`);
 });
 
 // ---------------------------------------------------------------------------
-//  같은 답을 내는가
+//  Same answers
 // ---------------------------------------------------------------------------
 test('지문은 같은 소스에 같은 값을 준다', () => {
   assert.equal(fingerprint('abc'), fingerprint('abc'));
@@ -381,7 +375,7 @@ scene "s":
     end
   end
 end`, 3);
-  // `변수 바꾸기` 는 `toFixed` 가 쓴 글자를 담으므로 0.02 가 아니라 "0.020" 이다.
+  // `변수 바꾸기` stores `toFixed` text, so "0.020" rather than 0.02.
   const clock = vm.variables.find((variable) => variable.name === 'clock');
   assert.equal(clock?.getValue(), '0.020');
 });
@@ -432,7 +426,7 @@ end`;
 });
 
 // ---------------------------------------------------------------------------
-//  판단을 담는 리스트
+//  Lists holding judgements
 // ---------------------------------------------------------------------------
 const JUDGED = `
 var ret = 0
@@ -481,10 +475,8 @@ test('판단 리스트는 엔트리처럼 TRUE·FALSE 글자로 남는다', { sk
 });
 
 /**
- * 길이가 0인 리스트는 자리를 차지하지 않으므로 다음 리스트가 같은 번지에서
- * 시작합니다. 넘길 것이 없는지 보는 표시를 번지로 걸어 두면 빈 리스트가 뒤에 오는
- * 표를 대신 답해 버려, 그 표가 영영 건너오지 않고 0 으로 읽힙니다 — `3D portal.ent`
- * 의 화면이 검게만 나오던 까닭입니다.
+ * Empty lists take no space, so the next list starts at the same address; a sync marker keyed
+ * by address must not let an empty list answer for the table after it.
  */
 test('빈 리스트 뒤에 오는 표도 제대로 건너온다', { skip: !hasMoon }, () => {
   const source = `
@@ -519,6 +511,6 @@ scene "s":
   end
 end`;
   const vm = assertSameAsJavascript(source, 4);
-  // 표가 건너오지 않았다면 0 + 0 + 0 이 된다.
+  // Without the table synced this would be 0 + 0 + 0.
   assert.equal(Number(vm.variables.find((v) => v.name === 'total')!.getValue()), 14);
 });

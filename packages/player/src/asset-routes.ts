@@ -1,16 +1,12 @@
 /**
- * `run` 명령어가 리소스를 제공할 주소를 결정합니다.
- *
- * 엔트리 실행기는 내부적으로 리소스를 특정 해시 기반 경로(`temp/...`)에 두지만,
- * `run` 모드에서는 브라우저에서 확인할 수 있도록 직관적인 경로(`/assets/...`)를 함께 제공합니다.
- * 원본 경로와 직관적인 경로 모두로 파일을 제공하며, `project.json`의 URL이 직관적인 경로를 가리키도록 수정합니다.
- * 경로 충돌이나 외부 파일 등 주소를 변환할 수 없는 경우에는 원래 주소를 유지합니다.
+ * Decides where `run` serves assets: both the hashed `temp/...` path and a readable `/assets/...`
+ * path, with `project.json` urls rewritten to the readable one. Conflicting or external paths keep their url.
  */
 import path from 'node:path';
 import type { AssetFile, EntryProject } from '@tess/compiler';
 
-/** 
- * 각 리소스가 제공되는 경로 및 `project.json`이 가리켜야 할 URL 정보를 담고 있습니다. 
+/**
+ * Serving paths of assets and the urls `project.json` should use.
  *
  * @example
  * ```typescript
@@ -21,8 +17,8 @@ import type { AssetFile, EntryProject } from '@tess/compiler';
  * ```
  */
 export interface AssetRoutes {
-  /** 
-   * 서비스되는 URL과 디스크의 실제 파일 경로를 매핑합니다.
+  /**
+   * Served url -> file on disk.
    *
    * @example
    * ```typescript
@@ -30,8 +26,8 @@ export interface AssetRoutes {
    * ```
    */
   files: Map<string, string>;
-  /** 
-   * 엔트리의 기존 파일 URL을 새롭게 가리켜야 할 URL로 매핑합니다.
+  /**
+   * Entry file url -> url it should point to.
    *
    * @example
    * ```typescript
@@ -41,8 +37,8 @@ export interface AssetRoutes {
   rewrites: Map<string, string>;
 }
 
-/** 
- * 서버가 내부적으로 사용하여 리소스 이름으로 쓸 수 없는 예약된 주소 목록입니다.
+/**
+ * Urls the server uses itself, unavailable for assets.
  *
  * @example
  * ```typescript
@@ -54,8 +50,8 @@ const RESERVED = new Set([
   '/__reload', '/__log',
 ]);
 
-/** 
- * 서버가 내부적으로 사용하는 예약된 경로 접두사 목록입니다.
+/**
+ * Path prefixes the server uses itself.
  *
  * @example
  * ```typescript
@@ -64,12 +60,12 @@ const RESERVED = new Set([
  */
 const RESERVED_PREFIXES = ['/lib/', '/arrow/', '/temp/', '/api/'];
 
-/** 
- * 리소스 폴더를 기준으로 한 상대 경로를 반환합니다. 폴더 외부에 있는 경우 `null`을 반환합니다.
+/**
+ * Path relative to an asset folder, or `null` outside them.
  *
- * @param source 원본 파일 경로
- * @param assetDirs 리소스 폴더 경로 목록
- * @returns 상대 경로 문자열 또는 `null`
+ * @param source file path
+ * @param assetDirs asset folders
+ * @returns relative path or `null`
  *
  * @example
  * ```typescript
@@ -86,11 +82,11 @@ function publicPath(source: string, assetDirs: string[]): string | null {
 }
 
 /**
- * 주어진 주소가 예약되어 있거나 이미 사용 중인지 확인합니다.
+ * Whether a url is reserved or taken.
  *
- * @param url 확인할 주소
- * @param taken 이미 사용 중인 주소 목록
- * @returns 예약되었거나 사용 중이면 `true`
+ * @param url url to check
+ * @param taken urls in use
+ * @returns `true` when reserved or taken
  *
  * @example
  * ```typescript
@@ -102,12 +98,12 @@ const isReserved = (url: string, taken: Set<string>) => RESERVED.has(url)
   || RESERVED_PREFIXES.some((prefix) => url.startsWith(prefix));
 
 /**
- * 리소스가 제공될 경로 및 재작성 규칙을 생성합니다.
+ * Builds serving paths and rewrite rules for assets.
  *
- * @param assets 처리할 리소스 파일 목록
- * @param assetDirs 리소스를 검색한 폴더 목록
- * @param taken 서버가 이미 사용 중인 주소 목록
- * @returns 생성된 라우팅 정보 객체
+ * @param assets asset files
+ * @param assetDirs folders searched
+ * @param taken urls the server already uses
+ * @returns routes
  *
  * @example
  * ```typescript
@@ -123,7 +119,7 @@ export function assetRoutes(
   const files = new Map<string, string>();
   for (const { source, target } of assets) files.set(`/${target}`, source);
 
-  // 두 폴더가 같은 이름을 주장하면 어느 쪽도 그 주소를 쓰지 않는다.
+  // If two folders claim the same name, neither gets the url.
   const claims = new Map<string, Set<string>>();
   for (const { source } of assets) {
     const url = publicPath(source, assetDirs);
@@ -142,12 +138,12 @@ export function assetRoutes(
   return { files, rewrites };
 }
 
-/** 
- * 작품 사본을 생성하여 내부 파일 URL을 서버 제공 주소로 변경합니다. 원본 객체는 수정하지 않습니다.
+/**
+ * Copy of the work with file urls rewritten to served ones; the original is untouched.
  *
- * @param project 원본 작품 객체
- * @param rewrites 경로 재작성 규칙 맵
- * @returns 파일 URL이 수정된 새로운 작품 객체
+ * @param project original work
+ * @param rewrites rewrite rules
+ * @returns rewritten copy
  *
  * @example
  * ```typescript
@@ -159,15 +155,15 @@ export function withServedAssets(project: EntryProject, rewrites: Map<string, st
   return rewriteUrls(project, rewrites) as EntryProject;
 }
 
-/** 작품 안에서 파일을 가리키는 키. `pngurl` 은 벡터 모양의 그림판 사본이다. */
+/** Keys that point at files; `pngurl` is the raster copy of a vector costume. */
 const URL_KEYS = new Set(['fileurl', 'pngurl']);
 
 /**
- * 객체 내의 모든 파일 URL을 순회하며 재작성 규칙에 따라 변환합니다.
+ * Rewrites every file url in a value by the rules.
  *
- * @param value 변환할 객체 또는 배열
- * @param rewrites 경로 재작성 규칙 맵
- * @returns 변환된 새로운 객체 또는 배열
+ * @param value object or array
+ * @param rewrites rewrite rules
+ * @returns rewritten copy
  *
  * @example
  * ```typescript

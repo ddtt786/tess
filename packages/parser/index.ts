@@ -1,7 +1,5 @@
 /**
- * @fileoverview @tess/parser 패키지 진입점
- * 
- * Tess 소스 코드를 토큰(Token)으로 분해하고, 구문 트리(CST, AST)를 생성하며, 의미론적(Semantic) 검사를 수행하는 모듈입니다.
+ * @fileoverview Entry point of @tess/parser: lexing, CST/AST building and semantic checks.
  */
 export { parse, parseOrThrow, check, validate, lineAndColumn } from "./src/parse.ts";
 export { lineIndex } from "./src/validate.ts";

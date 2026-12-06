@@ -1,8 +1,5 @@
 /**
- * @fileoverview 선분 하나를 사각형 네 점으로 펴는 계산입니다.
- *
- * PIXI 를 쓰지 않으므로 화면 없이도 확인할 수 있습니다. `segments.ts` 가 이 결과를
- * 그대로 메시 버퍼에 담습니다.
+ * @fileoverview Expands a line segment into a four-point quad; PIXI-free, so testable headless.
  */
 import type { Stroke } from '../runtime/model.ts';
 

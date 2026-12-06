@@ -1,9 +1,7 @@
 /**
- * @fileoverview Tess 구문 분석기 (Chevrotain 기반 문법)
- * 
- * 언어 명세서의 규칙을 일대일로 반영하되, 원활한 파싱을 위해 다음과 같이 조정되었습니다:
- * 1. 공통된 접두사를 가진 대체 규칙들은 선택적 꼬리를 갖는 하나의 규칙으로 병합되었습니다 (예: `say Expr (for Expr)?`).
- * 2. 순서가 중요한 선택 규칙의 경우 명시적인 게이트를 두어, PEG 파서처럼 처음 매칭되는 대안이 반드시 선택되도록 보장합니다.
+ * @fileoverview Tess parser (Chevrotain), following the spec with two adjustments:
+ * 1. Alternatives sharing a prefix merge into one rule with an optional tail (e.g. `say Expr (for Expr)?`).
+ * 2. Order-sensitive choices use explicit gates so the first match wins, as in PEG.
  */
 import { CstParser, EOF, tokenLabel } from 'chevrotain';
 import type {
@@ -195,7 +193,7 @@ export class TessParser extends CstParser {
       ]);
     });
 
-    // A table (엔트리 "테이블") — a named grid with one header row.
+    // A table (Entry `테이블`): a named grid with one header row.
     $.RULE('tableDecl', () => {
       $.CONSUME(kw.table);
       $.SUBRULE($.identifier, { LABEL: 'name' });
@@ -208,8 +206,8 @@ export class TessParser extends CstParser {
     });
 
     /**
-     * `chart line "제목" x 1 series 2, 3` — 엔트리의 차트 한 벌. 가로축(x)과
-     * 세로축(y)·계열(series)은 열 번호로 적고, 안 쓰는 자리는 비운다.
+     * `chart line "제목" x 1 series 2, 3`: one Entry chart; x, y and series are column numbers,
+     * unused ones left out.
      */
     $.RULE('tableChart', () => {
       $.CONSUME(kw.chart);
@@ -511,10 +509,10 @@ export class TessParser extends CstParser {
         $.CONSUME(kw.to);
         $.SUBRULE3($.expr, { LABEL: 'max' });
       });
-      // 무대에 상자를 띄운 채로 시작하는 변수 — 엔트리의 '변수 보이기' 체크다.
+      // Variable shown on stage from the start (Entry's show-variable check).
       $.OPTION4(() => $.CONSUME(kw.visible, { LABEL: 'shown' }));
-      // 상자가 놓인 자리. 안 적으면 엔트리처럼 알아서 자리를 잡는다. `go x y` 와
-      // 같은 자리 표현이라, 앞의 값이 뒤의 값을 빼앗지 않도록 posExpr 을 쓴다.
+      // Monitor position; omitted means Entry's automatic placement. Uses posExpr like `go x y`
+      // so the first value does not swallow the second.
       $.OPTION5(() => {
         $.CONSUME(kw.at);
         $.SUBRULE($.posExpr, { LABEL: 'atX' });
@@ -535,7 +533,7 @@ export class TessParser extends CstParser {
         $.SUBRULE($.posExpr, { LABEL: 'atX' });
         $.SUBRULE2($.posExpr, { LABEL: 'atY' });
       });
-      // 상자의 크기(가로 세로). 안 적으면 엔트리의 100 × 120 이다.
+      // Monitor size (width height); defaults to Entry's 100 × 120.
       $.OPTION5(() => {
         $.CONSUME(kw.size);
         $.SUBRULE3($.posExpr, { LABEL: 'sizeW' });
@@ -727,7 +725,7 @@ export class TessParser extends CstParser {
           { ALT: () => $.CONSUME(kw.project, { LABEL: 'what' }) },
           { ALT: () => $.CONSUME(kw.other, { LABEL: 'scope' }) },
           { ALT: () => $.CONSUME(kw.me, { LABEL: 'scope' }) },
-          // 이 오브젝트의 모든 코드 — 복제본까지. 엔트리의 옛 `thisObject` 자리다.
+          // All code of this object, clones included (Entry's legacy `thisObject`).
           { ALT: () => $.CONSUME(kw.object, { LABEL: 'scope' }) },
           { ALT: () => $.CONSUME(kw.them, { LABEL: 'scope' }) },
           { ALT: () => $.CONSUME2(kw.all, { LABEL: 'scope' }) },

@@ -1,12 +1,6 @@
 /**
- * 툴바 단추 뒤의 설정 창(`packages/extension/src/popup`)을 확인합니다.
- *
- * 실행기는 단추 하나입니다 — 누르면 켜지고 다시 누르면 꺼지며, 그때마다 저장소에
- * 그 값을 씁니다(열려 있는 작품 페이지가 같은 키를 보고 있습니다). 나머지 스위치는
- * 그 실행기의 설정입니다.
- *
- * 브라우저 모듈이라 노드 타입 검사에서 빠져 있어, 다른 확장 테스트와 같은 방식으로
- * 타입만 지운 원본을 jsdom 위에 올립니다.
+ * Checks the toolbar popup (`packages/extension/src/popup`): one on/off runner button stored in
+ * storage, plus runner settings. Loaded type-stripped on jsdom like other extension tests.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +14,7 @@ import { JSDOM } from 'jsdom';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const POPUP = path.join(root, 'packages/extension/src/popup');
 
-/** 설정 창을 jsdom 에 올린다. 저장소 대신 받아 적는 자리를 놓아 둔다. */
+/** Loads the popup on jsdom with a recording storage stub. */
 async function mountPopup(t: any, stored: Record<string, boolean>, saved: unknown[] = []) {
   const html = fs.readFileSync(path.join(POPUP, 'popup.html'), 'utf-8');
   const dom = new JSDOM(html, { pretendToBeVisual: true });
@@ -45,7 +39,7 @@ async function mountPopup(t: any, stored: Record<string, boolean>, saved: unknow
     MASK_KEY: 'mask',
     NOTICE_KEY: 'notice', LIKES_KEY: 'skipLikes',
     Intl: globalThis.Intl,
-    // 저장된 데이터는 확장 자신의 IndexedDB 에 있다 (`src/store-db.ts`).
+    // Stored data lives in the extension's own IndexedDB (`src/store-db.ts`).
     listWorks: () => Promise.resolve(rows.slice()),
     exportName: () => 'tessvm-save-2026-09-14.json',
     exportAll: () => Promise.resolve({ size: 884 }),
@@ -64,7 +58,7 @@ async function mountPopup(t: any, stored: Record<string, boolean>, saved: unknow
       return Promise.resolve();
     },
   };
-  // jsdom 에는 blob 주소가 없다 — 내보내기가 만든 것을 여기서 받아 적는다.
+  // jsdom has no blob urls; exports are recorded here.
   const downloads: string[] = [];
   sandbox.URL = { createObjectURL: () => 'blob:tessvm', revokeObjectURL: () => undefined };
   sandbox.setTimeout = (run: () => void, delay: number) =>
@@ -74,9 +68,9 @@ async function mountPopup(t: any, stored: Record<string, boolean>, saved: unknow
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  // `import` 으로 시작하는 이름(importButton)까지 지우지 않도록 뒤에 공백을 요구한다.
+  // A trailing space keeps names that start with `import` (importButton).
   vm.runInContext(source.replace(/^import\s[\s\S]*?;$/gm, ''), sandbox);
-  // 저장소를 읽고 화면을 칠하는 일은 프로미스 뒤에 있습니다.
+  // Reading storage and painting happen after a promise.
   await new Promise((done) => setTimeout(done, 0));
 
   const find = (id: string) => dom.window.document.getElementById(id)!;
@@ -85,7 +79,7 @@ async function mountPopup(t: any, stored: Record<string, boolean>, saved: unknow
     dropped,
     downloads,
     find,
-    /** 파일 칸에 하나 고른 것처럼 만들고 알린다. */
+    /** Simulates choosing one file in a file input. */
     pick(name: string) {
       const input = find('file') as HTMLInputElement;
       Object.defineProperty(input, 'files', { value: [{ name }], configurable: true });
@@ -95,7 +89,7 @@ async function mountPopup(t: any, stored: Record<string, boolean>, saved: unknow
       const line = find('saves-note');
       return { text: line.textContent ?? '', hidden: line.hidden, bad: line.classList.contains('is-bad') };
     },
-    /** 목록의 줄들 — 제목과 그 아래 한 줄. */
+    /** List rows: title and the line under it. */
     saves: () =>
       [...dom.window.document.querySelectorAll('.save')].map((row) => ({
         title: row.querySelector('.save-title')?.textContent ?? '',
@@ -162,7 +156,7 @@ test('나머지 스위치는 저장된 값을 보여 주고, 바꾸면 그대로
 });
 
 // ---------------------------------------------------------------------------
-//  저장된 데이터
+//  Stored data
 // ---------------------------------------------------------------------------
 const WORKS = [
   { work: '60a1', title: '마법사 키우기', names: 3, bytes: 2048, updated: Date.UTC(2026, 8, 1, 3) },

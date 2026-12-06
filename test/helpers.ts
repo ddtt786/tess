@@ -3,11 +3,11 @@ import { parse } from '@tess/parser';
 import type { Expr, ParseRoot, StartRule, Stmt } from '@tess/parser';
 
 /**
- * 문장 목록을 오브젝트의 when 블록으로 감쌉니다.
+ * Wraps statements in an object's when block.
  *
- * @param code 감쌀 문장 목록
- * @param kind 선언 종류 (기본값: 'object')
- * @returns 감싸진 코드 문자열
+ * @param code statements to wrap
+ * @param kind declaration kind (default 'object')
+ * @returns wrapped source
  */
 export function inObject(code: string, kind = 'object'): string {
   const indented = code.split('\n').map((line) => `    ${line}`).join('\n');
@@ -17,10 +17,10 @@ export function inObject(code: string, kind = 'object'): string {
 const attempt = (source: string, startRule?: StartRule) => parse(source, { startRule, validate: false });
 
 /**
- * 코드가 문법에 맞는지 확인합니다. 시맨틱 검증은 수행하지 않습니다.
+ * Asserts the source parses; no semantic checks.
  *
- * @param source 파싱할 소스 코드
- * @param label 테스트 식별을 위한 레이블
+ * @param source source to parse
+ * @param label test label
  */
 export function assertParses(source: string, label = source.slice(0, 40)) {
   const result = attempt(source);
@@ -28,20 +28,20 @@ export function assertParses(source: string, label = source.slice(0, 40)) {
 }
 
 /**
- * 코드가 문법적으로 올바르지 않아 파싱에 실패하는지 확인합니다.
+ * Asserts the source fails to parse.
  *
- * @param source 파싱할 소스 코드
- * @param label 테스트 식별을 위한 레이블
+ * @param source source to parse
+ * @param label test label
  */
 export function assertRejects(source: string, label = source.slice(0, 40)) {
   assert.ok(!attempt(source).ok, `파싱에 성공하면 안 됩니다 [${label}]`);
 }
 
 /**
- * 표현식 하나를 파싱하여 AST로 반환합니다.
+ * Parses one expression to an AST.
  *
- * @param source 파싱할 표현식 소스 코드
- * @returns 파싱된 AST 노드
+ * @param source expression source
+ * @returns AST node
  */
 export function expr(source: string): any {
   const result = attempt(source, 'Expr');
@@ -50,10 +50,10 @@ export function expr(source: string): any {
 }
 
 /**
- * 문장 하나를 파싱하여 AST로 반환합니다.
+ * Parses one statement to an AST.
  *
- * @param source 파싱할 문장 소스 코드
- * @returns 파싱된 AST 노드
+ * @param source statement source
+ * @returns AST node
  */
 export function stmt(source: string): any {
   const result = attempt(source, 'Statement');
@@ -62,10 +62,10 @@ export function stmt(source: string): any {
 }
 
 /**
- * AST 노드에서 위치 정보(loc)를 제거하여 구조 비교를 용이하게 합니다.
+ * Strips `loc` from an AST for structural comparison.
  *
- * @param node 위치 정보를 제거할 AST 노드
- * @returns 위치 정보가 제거된 AST 노드
+ * @param node AST node
+ * @returns node without locations
  */
 export function strip(node: unknown): any {
   return JSON.parse(JSON.stringify(node, (key, value) => (key === 'loc' ? undefined : value)));

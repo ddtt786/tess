@@ -1,9 +1,5 @@
 /**
- * @fileoverview 실행할 작품을 읽어들이는 곳입니다.
- *
- * tessvm 이 실제로 돌리는 것은 Tess 소스입니다. `.tess` 는 그대로 컴파일하고,
- * `.ent` 는 먼저 Tess 로 되돌린 뒤 같은 길을 지나갑니다 — 어느 쪽이든 실행기가 받는
- * 것은 같은 컴파일 결과입니다.
+ * @fileoverview Loads a work to run: `.tess` compiles directly, `.ent` is decompiled to Tess first.
  */
 import fs from 'node:fs';
 import os from 'node:os';

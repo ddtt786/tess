@@ -1,7 +1,6 @@
 /**
- * @fileoverview 무대 위에 얹히는 것들 — 말풍선, 변수·리스트 상자, 초시계, 대답 —
- * 을 그립니다. 위치와 크기는 엔트리(`Entry.Dialog`, `Entry.Variable.generateView`)가
- * 쓰는 값을 그대로 따릅니다.
+ * @fileoverview Stage overlays (speech bubbles, variable/list monitors, timer, answer) at the positions
+ * and sizes Entry uses (`Entry.Dialog`, `Entry.Variable.generateView`).
  */
 import { Container, Graphics, Text } from 'pixi.js';
 import { entityBounds, type Rect } from '../collision/detect.ts';
@@ -15,6 +14,8 @@ const DIALOG_BG = '#ffffff';
 const MONITOR_VARIABLE = '#4f80ff';
 const MONITOR_ANSWER = '#F57DF1';
 const MONITOR_TIMER = '#f4af18';
+/** `SttVariable` box colour. */
+const MONITOR_STT = '#8222ff';
 const MONITOR_FAMILY = 'Nanum Gothic, sans-serif';
 const MONITOR_BORDER = '#aac5d5';
 const MONITOR_BG = '#ffffff';
@@ -37,14 +38,14 @@ const LIST_TITLE_HEIGHT = 23;
 const STRIP_TOP = 4;
 const STRIP_HEIGHT = 17;
 /**
- * `stage_list_resize_handle.png` — 목록 상자 오른쪽 아래의 크기 조절 손잡이.
- * 14x14 그림을 0.7 로 줄여 쓰고, 자리는 `(width - 10, height + 6)` 이다.
+ * `stage_list_resize_handle.png`: the list monitor's resize handle, 14x14 at 0.7,
+ * placed at `(width - 10, height + 6)`.
  */
 const LIST_HANDLE_SIZE = 14 * 0.7;
 const LIST_HANDLE_X = 10;
 const LIST_HANDLE_Y = 6;
 const LIST_HANDLE_COLOR = '#4f80ff';
-/** `setWidth`·`setHeight` — 엔트리가 허락하는 가장 작은 상자. */
+/** `setWidth` / `setHeight`: the smallest box Entry allows. */
 export const LIST_MIN_SIZE = 100;
 
 /** Where the scroll bar starts and how tall it is (`scrollButton_`). */
@@ -67,40 +68,22 @@ const SLIDE_KNOB_HEIGHT = 20 * 0.8;
 const SLIDE_KNOB_RADIUS = 1 * 0.8;
 const SLIDE_KNOB_COLOR = '#4f80ff';
 /**
- * 손잡이는 단색이 아니다 — `stage_variable_slider.png` 의 9x20 그림은 파란 바탕
- * 가운데에 짙은 파랑 세로 두 줄(x=2·5 에서 2픽셀 너비, y=4 부터 12픽셀)을 쥠자리로
- * 두고 있다.
+ * The slider handle `stage_variable_slider.png` (9x20) is blue with two dark blue grip lines
+ * (2px wide at x=2 and 5, 12px from y=4).
  */
 const SLIDE_GRIP_COLOR = '#3759b2';
 const SLIDE_GRIP_X = [2 * 0.8, 5 * 0.8];
 const SLIDE_GRIP_WIDTH = 2 * 0.8;
 const SLIDE_GRIP_Y = 4 * 0.8;
 const SLIDE_GRIP_HEIGHT = 12 * 0.8;
-/**
- * `DataTable.showTable` — 표 창. 엔트리는 무대 위에 표를 모달로 띄웁니다. 여기서는
- * 같은 자리에 같은 것을 그립니다: 이름줄과 닫기 단추, 열 이름줄, 그리고 자료 줄들.
- */
-const TABLE_MARGIN = 24;
-const TABLE_TITLE_HEIGHT = 22;
-const TABLE_HEAD_HEIGHT = 18;
-const TABLE_ROW_HEIGHT = 16;
-/** 줄 번호가 들어가는 맨 왼쪽 칸. */
-const TABLE_INDEX_WIDTH = 26;
-const TABLE_BG = '#ffffff';
-const TABLE_BORDER = '#c0c5cc';
-const TABLE_TITLE_BG = '#4f80ff';
-const TABLE_TITLE_COLOR = '#ffffff';
-const TABLE_HEAD_BG = '#eef1f5';
-const TABLE_LINE = '#dfe3e8';
-const TABLE_TEXT = '#16161a';
-const TABLE_FONT = 11;
-const TABLE_CLOSE = 14;
 
 /** The narrowest a monitor box gets — `Math.max(width, 90)` in entry. */
 const MONITOR_MIN_WIDTH = 90;
 /** Where entry puts the built-in monitors when the work does not say. */
 const ANSWER_HOME = { x: 150, y: -100 };
 const TIMER_HOME = { x: 134, y: -70 };
+/** First free spot of entry's variable packing: the stage's top left corner. */
+const STT_HOME = { x: -230, y: -105 };
 
 interface DialogView {
   root: Container;
@@ -122,31 +105,23 @@ interface RowView {
   stripWidth: number;
 }
 
-/** 표 창과 차트 창이 그리는 데 필요한 만큼의 표. */
+/** The part of a table the table and chart windows need. */
 export interface TableLike {
   name: string;
   fields: string[];
   rows: Array<Array<string | number>>;
   charts?: ChartLike[];
-  /** 담긴 것이 바뀔 때마다 오르는 수 — 열려 있는 창이 이것을 보고 다시 그립니다. */
+  /** Bumped on every change; open windows redraw on it. */
   revision?: number;
 }
 
-/** 표에 딸린 차트 한 벌 — 엔트리가 저장하는 그대로, 열 번호는 0부터. */
+/** One chart of a table as Entry saves it, columns 0-based. */
 export interface ChartLike {
   type: string;
   title: string;
   xIndex: number;
   yIndex: number;
   categoryIndexes: number[];
-}
-
-/** The table window's own display objects. */
-interface TableView {
-  root: Container;
-  frame: Graphics;
-  title: Text;
-  cells: Text[];
 }
 
 interface MonitorView {
@@ -188,6 +163,8 @@ export class Overlay {
   private readonly scrolled = new Map<Variable, number>();
   private answerMonitor: MonitorView | null = null;
   private timerMonitor: MonitorView | null = null;
+  private sttMonitor: MonitorView | null = null;
+  private stt: () => { label: string; value: string; visible: boolean } = () => ({ label: '', value: '', visible: false });
   private answerValue: () => string | number = () => '';
   private answerShown: () => boolean = () => false;
   private timerValue: () => number = () => 0;
@@ -197,8 +174,6 @@ export class Overlay {
   private ownerScene: (objectId: string) => string | null = () => null;
   /** The table window, while one is open. */
   private readonly tableLayer = new Container();
-  private tableView: TableView | null = null;
-  private openTable: TableLike | null = null;
 
   /**
    * Texture pixels per text pixel for every box, bubble and table: what one
@@ -232,7 +207,7 @@ export class Overlay {
 
   bind(options: {
     variables: Variable[];
-    /** `Entry.container.getObject(...)` — 오브젝트 변수 이름 앞에 붙는 이름. */
+    /** `Entry.container.getObject(...)`: the name prefixed to object variable names. */
     ownerName?: (objectId: string) => string | null;
     /** The scene an object variable's owner is in; its box shows only there. */
     ownerScene?: (objectId: string) => string | null;
@@ -240,8 +215,11 @@ export class Overlay {
     answerVisible: () => boolean;
     timer: () => number;
     timerVisible: () => boolean;
+    /** The speech recognition box. */
+    stt?: () => { label: string; value: string; visible: boolean };
     scene: () => string;
   }): void {
+    if (options.stt) this.stt = options.stt;
     this.variables = options.variables;
     this.ownerName = options.ownerName ?? (() => null);
     this.ownerScene = options.ownerScene ?? (() => null);
@@ -252,175 +230,7 @@ export class Overlay {
     this.currentScene = options.scene;
   }
 
-  /**
-   * `DataTable.showTable` · `closeModal` — 어느 표를 띄워 둘지 정합니다. null 이면
-   * 창을 닫습니다. 차트는 캔버스가 아니라 HTML 로 띄우므로(`web/chart-view.ts`)
-   * 차트 번호가 붙은 창은 여기서 그리지 않습니다.
-   */
-  showTable(table: TableLike | null, chart: number | null = null): void {
-    this.openTable = chart === null ? table : null;
-  }
-
-  /** Whether a point falls inside the open table window — its close button aside. */
-  tableAt(x: number, y: number): 'close' | 'window' | null {
-    if (!this.openTable) {
-      return null;
-    }
-    const box = Overlay.tableBox();
-    if (x < box.left || x > box.left + box.width || y < box.top || y > box.top + box.height) {
-      return null;
-    }
-    const closeLeft = box.left + box.width - TABLE_TITLE_HEIGHT;
-    const onClose = x >= closeLeft && y <= box.top + TABLE_TITLE_HEIGHT;
-    return onClose ? 'close' : 'window';
-  }
-
-  /** Where the window sits — the stage, less a margin on every side. */
-  private static tableBox(): { left: number; top: number; width: number; height: number } {
-    return {
-      left: -stage.width / 2 + TABLE_MARGIN,
-      top: -stage.height / 2 + TABLE_MARGIN,
-      width: stage.width - TABLE_MARGIN * 2,
-      height: stage.height - TABLE_MARGIN * 2,
-    };
-  }
-
-  /** Draws the open table, or takes the window down when none is open. */
-  private drawTable(): void {
-    const table = this.openTable;
-    if (!table) {
-      if (this.tableView) {
-        this.tableView.root.destroy({ children: true });
-        this.tableView = null;
-      }
-      return;
-    }
-    if (!this.tableView) {
-      const root = new Container();
-      const frame = new Graphics();
-      const title = new Text({
-        text: '',
-        style: { fontFamily: MONITOR_FAMILY, fontSize: TABLE_FONT + 1, fill: TABLE_TITLE_COLOR },
-        resolution: Overlay.textResolution,
-      });
-      root.addChild(frame, title);
-      this.tableLayer.addChild(root);
-      this.tableView = { root, frame, title, cells: [] };
-    }
-    const view = this.tableView;
-    const box = Overlay.tableBox();
-    view.root.position.set(box.left, box.top);
-    view.title.text = table.name;
-    view.title.position.set(8, (TABLE_TITLE_HEIGHT - view.title.height) / 2);
-
-    const columns = Math.max(table.fields.length, 1);
-    const cellWidth = (box.width - TABLE_INDEX_WIDTH) / columns;
-    const room = box.height - TABLE_TITLE_HEIGHT - TABLE_HEAD_HEIGHT;
-    const shown = Math.max(0, Math.min(table.rows.length, Math.floor(room / TABLE_ROW_HEIGHT)));
-
-    view.frame.clear();
-    this.drawWindowFrame(view, box);
-    view.frame
-      .rect(0, TABLE_TITLE_HEIGHT, box.width, TABLE_HEAD_HEIGHT)
-      .fill({ color: TABLE_HEAD_BG });
-    // 칸을 가르는 선들.
-    const gridTop = TABLE_TITLE_HEIGHT;
-    for (let column = 0; column <= columns; column += 1) {
-      const x = TABLE_INDEX_WIDTH + column * cellWidth;
-      view.frame.moveTo(x, gridTop).lineTo(x, gridTop + TABLE_HEAD_HEIGHT + shown * TABLE_ROW_HEIGHT);
-    }
-    view.frame.moveTo(TABLE_INDEX_WIDTH - TABLE_INDEX_WIDTH, gridTop + TABLE_HEAD_HEIGHT)
-      .lineTo(box.width, gridTop + TABLE_HEAD_HEIGHT);
-    for (let row = 1; row <= shown; row += 1) {
-      const y = gridTop + TABLE_HEAD_HEIGHT + row * TABLE_ROW_HEIGHT;
-      view.frame.moveTo(0, y).lineTo(box.width, y);
-    }
-    view.frame.stroke({ width: 1, color: TABLE_LINE });
-
-    // 글자는 칸마다 하나씩, 있는 것을 다시 쓴다.
-    const texts: Array<{ text: string; x: number; y: number; head: boolean }> = [];
-    table.fields.forEach((field, column) => {
-      texts.push({
-        text: String(field ?? ''),
-        x: TABLE_INDEX_WIDTH + column * cellWidth + 4,
-        y: gridTop + (TABLE_HEAD_HEIGHT - TABLE_FONT) / 2,
-        head: true,
-      });
-    });
-    for (let row = 0; row < shown; row += 1) {
-      const top = gridTop + TABLE_HEAD_HEIGHT + row * TABLE_ROW_HEIGHT + (TABLE_ROW_HEIGHT - TABLE_FONT) / 2;
-      texts.push({ text: String(row + 1), x: 6, y: top, head: true });
-      for (let column = 0; column < columns; column += 1) {
-        texts.push({
-          text: String(table.rows[row]?.[column] ?? ''),
-          x: TABLE_INDEX_WIDTH + column * cellWidth + 4,
-          y: top,
-          head: false,
-        });
-      }
-    }
-    Overlay.placeCells(view, texts);
-  }
-
-  /** 창의 테두리와 이름줄, 닫기 단추. */
-  private drawWindowFrame(
-    view: TableView,
-    box: { width: number; height: number },
-  ): void {
-    view.frame
-      .roundRect(0, 0, box.width, box.height, 6)
-      .fill({ color: TABLE_BG })
-      .stroke({ width: 1, color: TABLE_BORDER })
-      .roundRect(0, 0, box.width, TABLE_TITLE_HEIGHT, 6)
-      .fill({ color: TABLE_TITLE_BG })
-      .rect(0, TABLE_TITLE_HEIGHT - 6, box.width, 6)
-      .fill({ color: TABLE_TITLE_BG });
-    const closeX = box.width - TABLE_TITLE_HEIGHT / 2;
-    const closeY = TABLE_TITLE_HEIGHT / 2;
-    const arm = TABLE_CLOSE / 4;
-    view.frame
-      .moveTo(closeX - arm, closeY - arm).lineTo(closeX + arm, closeY + arm)
-      .moveTo(closeX + arm, closeY - arm).lineTo(closeX - arm, closeY + arm)
-      .stroke({ width: 1.5, color: TABLE_TITLE_COLOR });
-  }
-
-  /**
-   * 창 안의 글자들을 자리에 놓습니다. 만들어 둔 것을 다시 쓰고, 남는 것은 숨깁니다 —
-   * 창은 프레임마다 그려지므로 글자를 새로 만들면 그때마다 재고 굽습니다.
-   */
-  private static placeCells(
-    view: TableView,
-    texts: Array<{ text: string; x: number; y: number; color?: string }>,
-  ): void {
-    while (view.cells.length < texts.length) {
-      const cell = new Text({
-        text: '',
-        style: { fontFamily: MONITOR_FAMILY, fontSize: TABLE_FONT, fill: TABLE_TEXT },
-        resolution: Overlay.textResolution,
-      });
-      view.root.addChild(cell);
-      view.cells.push(cell);
-    }
-    view.cells.forEach((cell, index) => {
-      const wanted = texts[index];
-      cell.visible = Boolean(wanted);
-      if (!wanted) {
-        return;
-      }
-      if (cell.text !== wanted.text) {
-        cell.text = wanted.text;
-      }
-      const color = wanted.color ?? TABLE_TEXT;
-      if (cell.style.fill !== color) {
-        cell.style.fill = color;
-      }
-      cell.position.set(wanted.x, wanted.y);
-    });
-  }
-
   clear(): void {
-    this.showTable(null);
-    this.drawTable();
     this.scrolled.clear();
     for (const view of this.dialogs.values()) {
       view.root.destroy({ children: true });
@@ -432,6 +242,8 @@ export class Overlay {
     this.monitors.clear();
     this.answerMonitor?.root.destroy({ children: true });
     this.answerMonitor = null;
+    this.sttMonitor?.root.destroy({ children: true });
+    this.sttMonitor = null;
     this.timerMonitor?.root.destroy({ children: true });
     this.timerMonitor = null;
   }
@@ -598,10 +410,7 @@ export class Overlay {
    * a coloured box holding the value, 24 units tall, hanging 14 above the point
    * the work stores as the variable's position.
    */
-  /**
-   * `updateView` — 오브젝트에 딸린 변수는 상자에 `오브젝트명:변수명` 으로 선다.
-   * 이름이 겹치는 변수가 여러 오브젝트에 있을 때 어느 것인지 알려 주는 자리다.
-   */
+  /** `updateView`: object variables show as `오브젝트명:변수명` to tell same-named ones apart. */
   private monitorName(variable: Variable): string {
     if (!variable.objectId) {
       return variable.name;
@@ -630,8 +439,7 @@ export class Overlay {
     view.value.text = text;
     const nameWidth = view.label.width;
     const valueWidth = view.value.width;
-    // `_adjustSingleViewBox` — 보통 변수 상자는 이름과 값이 차지하는 만큼이다.
-    // 최소 너비(90)는 슬라이더 달린 상자에만 있다.
+    // `_adjustSingleViewBox`: plain monitors fit name and value; the minimum width (90) applies only with a slider.
     view.frame
       .clear()
       .roundRect(0, -14, nameWidth + valueWidth + 35, 24, 4)
@@ -752,7 +560,7 @@ export class Overlay {
           .roundRect(width - 9, run.top + (run.span * first) / run.room, 6, LIST_BAR_HEIGHT, 3)
           .fill({ color: MONITOR_BORDER });
       }
-      // 오른쪽 아래 모서리의 크기 조절 손잡이 — 엔트리 그림과 같은 삼각형이다.
+      // Resize handle at the bottom right, the same triangle as Entry's image.
       const handleX = width - LIST_HANDLE_X;
       const handleY = height + LIST_HANDLE_Y;
       view.frame
@@ -995,7 +803,6 @@ export class Overlay {
   }
 
   flush(): void {
-    this.drawTable();
     for (const [entity, view] of this.dialogs) {
       this.placeDialog(entity, view);
     }
@@ -1100,6 +907,16 @@ export class Overlay {
       );
     } else if (this.timerMonitor) {
       this.timerMonitor.root.visible = false;
+    }
+    const stt = this.stt();
+    if (stt.visible) {
+      if (!this.sttMonitor) {
+        this.sttMonitor = this.makeMonitor();
+      }
+      this.sttMonitor.root.visible = true;
+      this.drawValueMonitor(this.sttMonitor, stt.label, stt.value, STT_HOME.x, STT_HOME.y, MONITOR_STT);
+    } else if (this.sttMonitor) {
+      this.sttMonitor.root.visible = false;
     }
   }
 

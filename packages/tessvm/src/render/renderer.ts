@@ -1,12 +1,7 @@
 /**
- * @fileoverview PixiJS 로 무대를 그리는 렌더러입니다.
- *
- * 무대 좌표계는 엔트리와 같습니다 — 640×360 컨테이너를 (320,180) 에 두고 4/3 배로
- * 키운 것이라, 엔트리가 픽셀 값으로 박아 둔 위치들이 그대로 맞습니다. 화질은 그 위에
- * `renderer.resolution` 으로만 올리므로 좌표는 건드리지 않고 선명해집니다.
- *
- * 상태 반영은 프레임 끝에 한 번만 합니다. VM 은 좌표를 바꿀 때 `entity.dirty` 만
- * 세우고, `flush()` 가 그 프레임에 실제로 달라진 것만 PIXI 에 옮깁니다.
+ * @fileoverview PixiJS stage renderer. Coordinates match Entry (a 640×360 container at (320,180),
+ * scaled 4/3); sharpness comes only from `renderer.resolution`. `flush()` applies `entity.dirty` changes
+ * once per frame.
  */
 import {
   Application,
@@ -203,33 +198,22 @@ function svgSize(head: string): { width: number; height: number } | null {
 }
 
 /**
- * 벡터 모양을 구울 때 PIXI 에 넘기는 값. `loadSvg` 는 `data` 의 나머지를 그대로
- * `ImageSource` 로 흘려보내므로 여기서 밉맵을 켤 수 있습니다.
- *
- * 벡터는 이름 크기의 2~4배로 구워지므로 **언제나 축소되어 그려집니다.** 밉맵이 없으면
- * 축소는 원본 픽셀을 띄엄띄엄 집는 일이라 가장자리가 어긋나고, 작게 그리거나 회전하는
- * 동안에는 프레임마다 다른 픽셀을 집어 지글거립니다. png 모양은 제 크기로 그려지므로
- * 이 문제가 없습니다.
+ * Options for baking vector costumes; `loadSvg` passes the rest of `data` to `ImageSource`, enabling mipmaps.
+ * Vectors bake at 2–4× and are always drawn downscaled, so without mipmaps edges alias and shimmer.
  */
 function vectorTextureData(
   width: number,
   height: number,
   resolution: number,
 ): Record<string, unknown> {
-  // `width`·`height` 를 함께 주면 `loadSvg` 가 그림 자신의 크기가 아니라 이 크기로
-  // 캔버스를 잡습니다 — `sizedVector` 가 마크업에 박아 둔 크기와 짝이 맞아 1:1 이 됩니다.
+  // Passing `width`/`height` makes `loadSvg` size the canvas to them, matching the size
+  // `sizedVector` writes into the markup (1:1).
   return { width, height, resolution, autoGenerateMipmaps: true };
 }
 
 /**
- * 뿌리 `<svg>` 에 목표 픽셀 크기를 박은 사본의 주소.
- *
- * PIXI 의 `loadSvg` 는 svg 를 `<img>` 로 불러와 `drawImage` 로 옮겨 그립니다. 그런데
- * `<img>` 는 **그림이 말하는 자기 크기**로 먼저 래스터화되고, 엔트리 벡터에는
- * `width`·`height` 가 없고 `viewBox` 만 있어서 그 크기가 그림의 원래 크기입니다. 그래서
- * 3배로 구우라고 해도 실제로는 원래 크기로 그린 그림을 3배로 늘린 것이 나오고, 가장자리가
- * 계단처럼 남습니다(`play.ent` 의 단추). 크기를 박아 두면 브라우저가 처음부터 그 크기로
- * 그리므로 진짜 벡터 화질이 나옵니다 — `viewBox` 는 그대로라 그림은 달라지지 않습니다.
+ * Url of a copy whose root `<svg>` carries the target pixel size, so `<img>` rasterises
+ * at that size instead of the viewBox size.
  */
 /** Monitor and dialog text: as fine as one stage pixel is drawn, in half steps, 2× to 8×. */
 function overlayTextResolution(displayScale: number): number {
@@ -260,8 +244,8 @@ export function sizedVector(text: string, width: number, height: number): string
   const sized = `${head} width="${Math.round(width)}" height="${Math.round(height)}">`;
   const body = text.slice(open.index + open[0].length);
   const whole = `${text.slice(0, open.index)}${sized}${body}`;
-  // 데이터 URL 이어야 합니다 — PIXI 는 확장자나 `data:image/svg+xml` 로만 svg 로더를
-  // 고르므로(`loadSvg.test`), blob 주소로 주면 다른 로더로 새서 빈 텍스처가 됩니다.
+  // Must be a data URL: PIXI picks the svg loader only by extension or `data:image/svg+xml`
+  // (`loadSvg.test`); a blob url falls to another loader and yields an empty texture.
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(whole)}`;
 }
 
@@ -287,9 +271,8 @@ export interface RendererOptions {
   /** Take the vector costume where one exists. On unless turned off. */
   svg?: boolean;
   /**
-   * 부스트 모드 — 엔트리에서 이것은 **WebGL 렌더러를 고르는 스위치**입니다
-   * (`Entry.setBasicPaint` 의 `GEHelper.isWebGL`). 켜면 채우기가 PIXI 로 가고,
-   * 끄면 캔버스로 가는데 둘은 자기교차 경로를 다르게 칠합니다. VM 과 같이 기본은 끔입니다.
+   * Boost mode: Entry's WebGL renderer switch (`GEHelper.isWebGL` in `Entry.setBasicPaint`). On, fills go
+   * through PIXI; off, through canvas, which paint self-crossing paths differently. Off by default, like the VM.
    */
   boost?: boolean;
 }
@@ -308,12 +291,7 @@ const SVG_REBAKE_RATIO = 1.25;
 const BUDGET_PASSES = 8;
 /** Only the head of the file is read to decide what is in it. */
 const SVG_PEEK = 4096;
-/**
- * 벡터의 제 크기와 작품이 그리는 크기가 이만큼까지 어긋나도 같은 그림으로 봅니다.
- * 편집기가 화면을 다시 잡은 그림은 수십~수백 픽셀이 어긋나지만(실제 작품 59개), 한 픽셀
- * 차이는 저장할 때의 반올림입니다(8개) — 그걸 막으면 멀쩡한 벡터가 png 로 떨어집니다
- * (`play.ent` 의 단추는 svg 가 278×109, 작품이 278×110 입니다).
- */
+/** Size mismatch (px) between a vector and its costume still taken as the same picture. */
 const SIZE_SLACK = 1;
 
 export class PixiRenderer implements Renderer {
@@ -329,7 +307,7 @@ export class PixiRenderer implements Renderer {
   private readonly loading = new Map<string, Promise<void>>();
   /** Vector costumes that were rasterised, and the sharpness each was given. */
   private readonly svgBaked = new Map<string, Baked>();
-  /** 한 번 받은 svg 마크업. 크기를 박은 사본을 만들 때마다 다시 받지 않습니다. */
+  /** Fetched svg markup, reused for every sized copy. */
   private readonly svgTexts = new Map<string, string>();
   /** Every costume a texture was asked for, so one can be baked again. */
   private readonly pictures = new Map<string, Picture>();
@@ -347,9 +325,9 @@ export class PixiRenderer implements Renderer {
   private readonly syncFailed = new WeakSet<Entity>();
   private fontsWait: Promise<void> | null = null;
   private readonly svgPicks = new Map<string, boolean>();
-  /** 작품이 각 벡터 모양을 그리는 가장 큰 배율. 한 번 오른 값은 내리지 않습니다. */
+  /** Largest scale each vector costume is drawn at; never lowered. */
   private readonly svgScales = new Map<string, number>();
-  /** 그 배율이 커져서 다시 구울 것이 있는가 — `flush` 끝에서 한 번만 봅니다. */
+  /** Whether a raised scale needs a rebake; checked once at the end of `flush`. */
   private svgScaleGrew = false;
   private readonly measureStyle = new TextStyle();
   /** `middleToAlphabetic` per font string. */
@@ -359,15 +337,14 @@ export class PixiRenderer implements Renderer {
   /** Text styles shared by look; see `sharedTextStyle`. */
   private readonly textStyles = new Map<string, TextStyle>();
   /**
-   * 이미 그어 끝난 획을 잘라 둔 결과. 한 번 `strokes` 에 들어간 획은 다시 바뀌지 않으므로
-   * 프레임마다 다시 자를 이유가 없습니다 — 그리는 중인 획만 매번 새로 잽니다(그 획은
-   * `redrawPen` 이 프레임마다 새 객체로 만들므로 여기에 걸리지 않습니다).
+   * Split results of finished strokes; strokes in `strokes` never change, so only the stroke in progress
+   * is measured each frame (`redrawPen` makes it a new object every frame).
    */
   private fillCache = new WeakMap<Stroke, { boost: boolean; parts: number[][] | null }>();
   /** Set for works written for this runner (`VmOptions.fastPaths`). */
   private fastPaths = false;
 
-  /** `measureWhole` 이 쓰는 2D 컨텍스트. 처음 필요할 때 만듭니다. */
+  /** 2D context for `measureWhole`, created on first use. */
   private measureCanvas: CanvasRenderingContext2D | null | undefined;
 
   constructor(options: RendererOptions = {}) {
@@ -432,9 +409,8 @@ export class PixiRenderer implements Renderer {
   }
 
   /**
-   * 이 모양이 이만큼 크게 그려진다고 적어 둡니다. 텍스처는 모양의 이름 크기에서 구워지므로
-   * 키워서 그리는 모양은 그만큼 더 촘촘히 구워야 합니다. 0.5 단위로 올려 두어, 크기가
-   * 변하는 오브젝트가 프레임마다 다시 굽게 하지 않습니다.
+   * Records that this costume is drawn this large; textures bake at nominal size, so enlarged ones need
+   * denser baking. Rounded up to 0.5 so resizing objects do not rebake every frame.
    */
   private noteSvgScale(entity: Entity): void {
     const id = entity.picture?.id;
@@ -792,19 +768,19 @@ export class PixiRenderer implements Renderer {
   }
 
   /**
-   * 부스트 모드를 켜고 끕니다. 엔트리에서 이 스위치는 렌더러를 고르는 것이라, 이미 그려
-   * 둔 채우기(감김 규칙)와 글상자(세로 정렬 · 폭)를 다시 그려야 달라집니다.
+   * Turns boost mode on or off; it selects the renderer in Entry, so fills (winding) and text boxes
+   * (vertical alignment, width) already drawn are redrawn.
    */
   setBoost(on: boolean): void {
     if (this.options.boost === on) {
       return;
     }
     this.options.boost = on;
-    // 자르는 규칙 자체가 달라지므로 붙들어 둔 결과는 버립니다.
+    // The split rule changes, so cached results are dropped.
     this.fillCache = new WeakMap();
     for (const [entity, view] of this.views) {
       for (const which of PAINT_FIRST) {
-        // 무리가 들고 있는 "이미 이렇게 그렸다" 표시를 지워 다시 그리게 합니다.
+        // Clear the groups' drawn markers so they redraw.
         for (const group of view[which]?.groups ?? []) {
           group.drawn = "";
         }
@@ -1026,10 +1002,7 @@ export class PixiRenderer implements Renderer {
     let better = false;
     try {
       const svg = await this.svgText(url);
-      // 크기는 `<svg>` 여는 태그에 있으니 앞머리로 족하지만, `<image>`·`<text>` 는
-      // 파일 어디에나 있을 수 있어 전체를 봅니다 — `ovenpark.ent` 의 무대 크기 모양은
-      // `<image>` 가 29955 바이트에서 시작해서, 앞머리만 보면 png 사본을 두고 521KB
-      // 껍데기를 골라 버립니다.
+      // Size comes from the head; `<image>` and `<text>` may appear anywhere, so the whole file is scanned.
       const size = svgSize(svg.slice(0, SVG_PEEK));
       better =
         size !== null &&
@@ -1046,7 +1019,7 @@ export class PixiRenderer implements Renderer {
     return better;
   }
 
-  /** 이 주소의 svg 마크업. 한 번만 받아 둡니다. */
+  /** svg markup for a url, fetched once. */
   private async svgText(url: string): Promise<string> {
     const known = this.svgTexts.get(url);
     if (known !== undefined) {
@@ -1057,10 +1030,7 @@ export class PixiRenderer implements Renderer {
     return text;
   }
 
-  /**
-   * 크기를 박은 사본으로 먼저 굽고, 그것이 안 되면 원래 주소로 굽습니다 — 사본 쪽이
-   * 어긋나도 모양이 사라지지는 않게.
-   */
+  /** Bakes from the sized copy first, then the original url, so a bad copy never loses the costume. */
   private async loadVector(
     picture: Picture,
     url: string,
@@ -1072,13 +1042,13 @@ export class PixiRenderer implements Renderer {
       try {
         return { texture: (await Assets.load({ src: sized, data })) as Texture, src: sized };
       } catch {
-        // 아래에서 원래 주소로 다시 해 봅니다.
+        // Retry below with the original url.
       }
     }
     return { texture: (await Assets.load({ src: url, data })) as Texture, src: url };
   }
 
-  /** 목표 배율로 크기를 박은 사본의 주소. 못 만들면 원래 주소를 그대로 씁니다. */
+  /** Url of a copy sized for the target scale, or the original url when one cannot be made. */
   private async vectorSource(
     url: string,
     picture: Picture,
@@ -1241,11 +1211,7 @@ export class PixiRenderer implements Renderer {
     }
     let filter = view.filter;
     if (!filter) {
-      // PIXI 필터는 대상을 중간 텍스처에 한 번 그린 뒤 거기에 행렬을 씁니다. 그 텍스처의
-      // 배율 기본값이 **1** 이라, 캔버스가 3배로 그리고 있어도 효과가 걸린 오브젝트만
-      // 1배로 그려져 확대됩니다 — 효과가 켜지는 순간 가장자리가 계단이 되던 자리입니다
-      // (`play.ent` 의 단추는 마우스를 대면 밝기 효과가 붙습니다).
-      // `'inherit'` 는 캔버스 배율을 그대로 따라가라는 뜻입니다.
+      // Filter textures default to resolution 1; 'inherit' follows the canvas resolution.
       filter = new ColorMatrixFilter({ resolution: 'inherit', antialias: 'inherit' });
       view.filter = filter;
       view.root.filters = [filter];
@@ -1548,25 +1514,24 @@ export class PixiRenderer implements Renderer {
       entity.text,
       this.styleFor(entity, this.measureStyle),
     );
-    // 부스트 모드를 끈 엔트리는 createjs 로 재고, 그 `getMeasuredWidth` 는 줄을 쪼개지
-    // 않고 글 전체를 한 번에 `measureText` 합니다 — 줄바꿈이 든 한 줄짜리 글상자의 폭이
-    // 가장 긴 줄이 아니라 글 전체 폭으로 남는 자리입니다. 부스트 모드(PIXI)는 줄을
-    // 쪼개고 가장 긴 줄을 가져갑니다(엔트리가 갈아 끼운 `TextMetrics.measureText`).
+    // Entry without boost measures with createjs, whose `getMeasuredWidth` measures the whole text at
+    // once, so a one-line box with line breaks keeps the full width. Boost (PIXI) splits lines and takes
+    // the longest (Entry's replaced `TextMetrics.measureText`).
     const whole =
       this.options.boost !== true && !entity.lineBreak ? this.measureWhole(entity) : null;
     return { width: whole ?? metrics.width, height: metrics.height };
   }
 
   /**
-   * 글 전체를 한 줄로 보고 잰 폭 — 캔버스의 `measureText` 는 줄바꿈을 글자 하나로
-   * 셉니다. 잴 곳이 없으면 `null` 이라 부르는 쪽이 PIXI 쪽 값을 씁니다.
+   * Width of the whole text as one line (canvas `measureText` counts a line break as a glyph);
+   * `null` without a context, and the caller uses PIXI's value.
    */
   private measureWhole(entity: Entity): number | null {
     const context = this.measureContext();
     if (!context) {
       return null;
     }
-    // 엔트리가 캔버스에 넘기는 그 글꼴 문자열입니다(굵기 · 기울임 · 크기 · 이름).
+    // The font string Entry gives the canvas (weight, style, size, family).
     context.font = [
       entity.fontBold && 'bold',
       entity.fontItalic && 'italic',
@@ -1599,7 +1564,7 @@ export class PixiRenderer implements Renderer {
     this.textStyles.clear();
     for (const [entity, view] of this.views) {
       if (entity.type === 'textBox' && view.text) {
-        // 글꼴이 바뀐 것이 아니라 같은 글을 다시 재는 자리이므로 폭만 고칩니다.
+        // Same text re-measured, not a font change, so only the width is updated.
         entity.measure(false);
         entity.dirty = true;
       }
@@ -2057,10 +2022,8 @@ export class PixiRenderer implements Renderer {
     this.overlay?.setDialog(entity);
   }
 
-  /** `DataTable.showTable`·`showChart` — the window, or null to take it down. */
-  showTable(table: TableLike | null, chart: number | null = null): void {
-    this.overlay?.showTable(table, chart);
-  }
+  /** `DataTable.showTable`·`showChart`: the page replaces this with its HTML popup. */
+  showTable(_table: TableLike | null, _chart: number | null = null): void {}
 
   /** The ask box is HTML, not canvas — the page hooks these. */
   showQuestion(_text: string): void {}

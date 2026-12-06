@@ -1,24 +1,22 @@
 /**
- * Tess 문장을 엔트리 블록으로 변환하는 컴파일 모듈입니다.
+ * Compiles Tess statements to Entry blocks; one statement may expand to several blocks.
  *
- * Tess 문장 하나가 여러 개의 엔트리 블록으로 확장될 수 있습니다.
- * 
  * @example
- * // Tess 문장 `move 20 20`은 엔트리에 대응하는 단일 블록이 없으므로
- * // move_x 블록과 move_y 블록 두 개로 펼쳐집니다.
+ * // `move 20 20` has no single Entry block, so it becomes move_x and move_y.
  */
 import {
   ambiguousLocalError,
   compileAnyValue,
   compileBoolean,
   compileCallArguments,
+  compileExpansion,
   compileValue,
   isBooleanBlock,
   resolveList,
   resolveTarget,
 } from "./expression.ts";
 import { requireSaveFunction, requireScaleSetter } from "./runtime.ts";
-import { didYouMean, orHint } from '@tess/core';
+import { didYouMean, expansionBlock, orHint } from '@tess/core';
 import type {
   AssignNode, Expr, ExpressionStatementNode, Identifier, IndexNode, PlaySoundNode,
   ListDeclNode, Node, ShowHideNode, Stmt, TableAddLineNode, TableRemoveLineNode,
@@ -30,12 +28,12 @@ import type {
 } from './types.ts';
 
 const STOP_TARGETS: Record<string, string> = {
-  this: "thisThread", // 현재 스크립트만
-  other: "otherThread", // 이 오브젝트의 다른 스크립트
-  me: "thisOnly", // 이 개체의 모든 스크립트
-  object: "thisObject", // 이 오브젝트의 모든 스크립트 — 복제본까지
-  them: "other_objects", // 다른 모든 오브젝트
-  all: "all", // 프로젝트 전체
+  this: "thisThread", // this script only
+  other: "otherThread", // this object's other scripts
+  me: "thisOnly", // all scripts of this entity
+  object: "thisObject", // all scripts of this object, clones included
+  them: "other_objects", // all other objects
+  all: "all", // whole project
 };
 
 const EFFECTS: Record<string, string> = {
@@ -51,9 +49,8 @@ const TEXT_EFFECTS: Record<string, string> = {
   text_strikethrough: "strike",
 };
 
-// TTS(읽어주기) 목소리 · 속도 · 음높이 — 엔트리 `set_tts_property` 의 드롭다운 값 그대로다
-// (entryjs `src/playground/blocks/block_ai_utilize_tts.js`). 원래 코드값도 그대로 받고,
-// 사람이 읽기 좋은 영어 별명도 같이 받는다.
+// TTS voice, speed and pitch: Entry `set_tts_property` dropdown values
+// (entryjs `src/playground/blocks/block_ai_utilize_tts.js`), accepted as raw codes or English aliases.
 const TTS_SPEAKERS: Record<string, string> = {
   kyuri: "kyuri",
   female: "kyuri",
@@ -76,7 +73,7 @@ const TTS_SPEAKERS: Record<string, string> = {
   nwoof: "nwoof",
   doggy: "nwoof",
 };
-// speed 는 느릴수록 +, pitch 는 낮을수록 + — 엔트리 코드값을 그대로 따른다
+// speed is + when slower, pitch + when lower, following Entry's codes
 const TTS_LEVELS: Record<string, string> = {
   veryslow: "5",
   verylow: "5",
@@ -94,9 +91,7 @@ const TTS_LEVELS: Record<string, string> = {
   "-5": "-5",
 };
 
-/** 
- * 복합 대입 연산(+=, -= 등)을 풀 때 현재 값을 읽어오기 위해 사용하는 오브젝트 속성 매핑입니다.
- */
+/** Object properties read when expanding compound assignments (+=, -=, ...). */
 const READABLE_PROPERTIES: Record<string, string> = {
   x: "x",
   y: "y",
@@ -105,11 +100,11 @@ const READABLE_PROPERTIES: Record<string, string> = {
   size: "size",
 };
 
-/** 
- * 하위 컴파일 과정에서 실패하여 발생한 null 값들을 배열에서 제거합니다.
+/**
+ * Drops nulls left by failed sub-compiles.
  *
- * @param items 엔트리 블록 또는 null을 포함하는 배열
- * @returns null이 제거된 엔트리 블록 배열
+ * @param items Entry blocks or null
+ * @returns Entry blocks
  */
 const blocksOf = (items: Array<EntryBlock | null>): EntryBlock[] => (
   items.filter((item): item is EntryBlock => item !== null)
@@ -123,11 +118,11 @@ export function compileStatements(statements: Stmt[], ctx: Context): EntryBlock[
 }
 
 export function compileStatement(node: Stmt, ctx: Context): EntryBlock[] {
-  // 이 문장을 컴파일하는 동안 만들어지는 모든 블록(중첩된 값·조건 블록 포함)에
-  // 이 문장의 소스 위치를 붙인다 — 실행 중 panic 났을 때 되짚어 보려고.
+  // Every block made while compiling this statement (nested values and conditions too) gets its
+  // source location, for tracing runtime panics.
   const previousNode = ctx.currentNode;
   ctx.currentNode = node;
-  // 하위 컴파일이 실패하면 null 이 올라올 수 있으므로 항상 배열로 맞춰 준다
+  // Failed sub-compiles may yield null, so always normalise to an array.
   const blocks = compile(node, ctx) ?? [];
   ctx.currentNode = previousNode;
   ctx.applyComment(node, blocks[0] ?? null);
@@ -138,7 +133,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
   const one = (block: EntryBlock | null) => (block ? [block] : []);
 
   switch (node.type) {
-    // --- 제어 흐름 ---------------------------------------------------------
+    // --- control flow ---------------------------------------------------------
     case "If": {
       const test = compileBoolean(node.test, ctx);
       if (!test) return [];
@@ -188,7 +183,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
 
     case "While":
     case "Until": {
-      // `while true:` 는 엔트리의 "계속 반복하기" 로 바꾸는 게 자연스럽다
+      // `while true:` maps to Entry's repeat forever.
       if (
         node.type === "While" &&
         node.test.type === "Boolean" &&
@@ -217,8 +212,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
     }
 
     case "Wait": {
-      // 값이면 "n초 기다리기", 판단이면 "~까지 기다리기" 가 된다. 어느 쪽인지 알아야
-      // 하므로 get_boolean_value 로 감싸기 전의 블록을 본다.
+      // A value gives wait N seconds, a judgement wait until; the block before get_boolean_value wrapping decides.
       const value = compileAnyValue(node.value, ctx);
       if (!value) return [];
       return one(
@@ -246,7 +240,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
     case "Stop":
       return one(ctx.block("stop_object", [STOP_TARGETS[node.target], null]));
 
-    // `작품 정지하기`. `stop all` 은 스크립트만 끝내지만 이것은 실행기를 멈춥니다.
+    // `작품 정지하기`: unlike `stop all`, which ends scripts, this stops the runner.
     case "StopProject":
       return one(ctx.block("stop_run", [null]));
 
@@ -255,7 +249,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
         ctx.error(node, "return 은 함수의 마지막 문장에서만 쓸 수 있습니다."),
       ]);
 
-    // --- 신호 · 복제 · 장면 -------------------------------------------------
+    // --- signals, clones, scenes ----------------------------------------------
     case "Send": {
       if (node.signal.type !== "String") {
         return blocksOf([
@@ -317,7 +311,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
       return one(ctx.block("start_scene", [scene.id, null]));
     }
 
-    // --- 움직임 -------------------------------------------------------------
+    // --- movement -------------------------------------------------------------
     case "Forward": {
       const distance = compileValue(node.distance, ctx);
       if (!distance) return [];
@@ -340,7 +334,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
           duration && one(ctx.block("move_xy_time", [duration, x, y, null]))
         );
       }
-      // 엔트리에는 x·y 를 한 번에 상대 이동하는 블록이 없다 -> 두 블록으로 펼친다
+      // Entry has no block moving x and y relatively at once, so it expands to two blocks.
       return [ctx.block("move_x", [x, null]), ctx.block("move_y", [y, null])];
     }
 
@@ -392,7 +386,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
       return target === null ? [] : one(ctx.block("see_angle_object", [target, null]));
     }
 
-    // --- 모양 · 대화 ---------------------------------------------------------
+    // --- looks and speech -----------------------------------------------------
     case "Show":
     case "Hide":
       return compileVisibility(node, ctx);
@@ -414,7 +408,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
       );
     }
 
-    // 엔트리의 flip_x 는 상하, flip_y 는 좌우 뒤집기다 (이름이 반대다)
+    // Entry's flip_x flips vertically and flip_y horizontally (names swapped).
     case "Flip":
       return one(ctx.block(node.axis === "x" ? "flip_y" : "flip_x", [null]));
 
@@ -432,7 +426,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
     case "Clear":
       return compileClear(node, ctx);
 
-    // --- 글상자 -------------------------------------------------------------
+    // --- text boxes -----------------------------------------------------------
     case "TextWrite": {
       const value = compileValue(node.value, ctx);
       const types: Record<string, string> = {
@@ -443,7 +437,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
       return value && one(ctx.block(types[node.mode]!, [value, null]));
     }
 
-    // --- 붓 -----------------------------------------------------------------
+    // --- brush ----------------------------------------------------------------
     case "StartDraw":
       return one(ctx.block("start_drawing", [null]));
     case "StopDraw":
@@ -455,7 +449,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
     case "Stamp":
       return one(ctx.block("brush_stamp", [null]));
 
-    // --- 초시계 -------------------------------------------------------------
+    // --- timer ----------------------------------------------------------------
     case "StartTimer":
       return one(timerAction("START", ctx));
     case "StopTimer":
@@ -463,7 +457,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
     case "ResetTimer":
       return one(timerAction("RESET", ctx));
 
-    // --- 소리 ---------------------------------------------------------------
+    // --- sound ----------------------------------------------------------------
     case "PlaySound":
       return compilePlaySound(node, ctx);
     case "PlayBgm": {
@@ -480,7 +474,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
         ]),
       );
 
-    // --- TTS 읽어주기 (addendum) ---------------------------------------------
+    // --- TTS read aloud (addendum) --------------------------------------------
     case "Read": {
       const message = compileValue(node.value, ctx);
       if (!message) return [];
@@ -502,7 +496,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
       return one(ctx.block("set_tts_property", [speaker, speed, pitch, null]));
     }
 
-    // --- 자료 ---------------------------------------------------------------
+    // --- data -----------------------------------------------------------------
     case "Ask": {
       const question = compileValue(node.question, ctx);
       return question && one(ctx.block("ask_and_wait", [question, null]));
@@ -550,7 +544,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
       return table ? one(ctx.block("save_current_table", [table.id, null])) : [];
     }
 
-    // 세이브 매니저가 가로채는 빈 함수를 부르는 것이 저장이다 (runtime.ts).
+    // Saving is calling the empty function the save manager intercepts (runtime.ts).
     case "StoreSave": {
       const fn = requireSaveFunction(node.async, ctx);
       return one(ctx.block(`func_${fn.id}`, [null]));
@@ -576,19 +570,18 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
 }
 
 // ---------------------------------------------------------------------------
-//  보조 컴파일러
+//  Helper compilers
 // ---------------------------------------------------------------------------
 function timerAction(action: string, ctx: Context): EntryBlock {
   return ctx.block("choose_project_timer_action", [null, action, null, null]);
 }
 
-/** 
- * 회전 계열 블록 처리를 위한 각도 컴파일 함수입니다.
- * 엔트리에서는 각도를 입력받을 때 전용 각도 리터럴 블록(angle)을 사용합니다.
+/**
+ * Compiles an angle for rotation blocks, which take Entry's angle literal block.
  *
- * @param node 각도를 나타내는 표현식 노드
- * @param ctx 컴파일 컨텍스트
- * @returns 변환된 엔트리 블록 또는 실패 시 null
+ * @param node angle expression
+ * @param ctx compile context
+ * @returns Entry block, or null
  *
  * @example
  * const angleBlock = compileAngle(node, ctx);
@@ -670,17 +663,16 @@ function compileVisibility(node: ShowHideNode, ctx: Context): EntryBlock[] {
 }
 
 // ---------------------------------------------------------------------------
-//  테이블 (엔트리 '자료 분석' 블록)
+//  Tables (Entry data analysis blocks)
 // ---------------------------------------------------------------------------
 /**
- * 테이블 윈도우 표시 및 숨김 동작을 컴파일합니다.
- * 지원하는 형태: `show 표`, `show 표 for N`, `show 표 chart N`, `hide 표`.
+ * Compiles showing and hiding table windows: `show 표`, `show 표 for N`, `show 표 chart N`, `hide 표`.
  *
- * @param node 표시/숨김 구문 노드
- * @param table 대상 테이블 객체
- * @param showing 표시할지 여부 (true: 표시, false: 숨김)
- * @param ctx 컴파일 컨텍스트
- * @returns 생성된 엔트리 블록 배열
+ * @param node show/hide node
+ * @param table target table
+ * @param showing true to show, false to hide
+ * @param ctx compile context
+ * @returns Entry blocks
  */
 function compileTableWindow(
   node: ShowHideNode,
@@ -701,12 +693,11 @@ function compileTableWindow(
 }
 
 /**
- * 차트 번호를 추출합니다.
- * 엔트리에서 차트 번호는 값 슬롯이 아니라 드롭다운 필드로 관리되므로, 컴파일 타임에 값으로 작성되어야 합니다.
+ * Chart number; a dropdown field in Entry, so it must be a compile-time value.
  *
- * @param node 차트 번호를 나타내는 표현식 노드
- * @param ctx 컴파일 컨텍스트
- * @returns 추출된 차트 번호 문자열 또는 유효하지 않은 경우 null
+ * @param node chart number expression
+ * @param ctx compile context
+ * @returns chart number text, or null when invalid
  */
 function literalIndex(node: Expr, ctx: Context): string | null {
   if (node.type === "Number") return String(node.value - 1);
@@ -714,12 +705,12 @@ function literalIndex(node: Expr, ctx: Context): string | null {
   return ctx.error(node, "차트 번호는 숫자로 직접 적어야 합니다.");
 }
 
-/** 
- * 구문에서 지정한 테이블 객체를 가져오거나, 테이블이 아닌 경우 오류를 반환합니다.
+/**
+ * The table a statement names, or an error when it is not a table.
  *
- * @param node 테이블 식별자 노드
- * @param ctx 컴파일 컨텍스트
- * @returns 찾은 테이블 객체 또는 실패 시 null
+ * @param node table identifier
+ * @param ctx compile context
+ * @returns table, or null
  */
 function requireTable(node: Identifier, ctx: Context): EntryTable | null {
   const table = ctx.tableByName.get(node.name);
@@ -792,13 +783,8 @@ function compilePlaySound(node: PlaySoundNode, ctx: Context): EntryBlock[] {
 }
 
 /**
- * 소리 이름 -> get_sounds 블록.
- *
- * 문자열 리터럴이면 오타를 바로 잡아 줄 수 있게 이 오브젝트에 등록된 소리인지
- * 확인하고 get_sounds 로 감싼다. 그 밖의 값(변수 등으로 계산한 값)이면 컴파일
- * 시점에는 확인할 수 없으니 그대로 흘려보낸다 — 엔트리의 소리 재생 블록은
- * 실행할 때 그 값을 1) 소리 id, 2) 소리 이름, 3) 순번 순으로 찾기 때문에,
- * 그 값이 실행 시점에 이 오브젝트의 소리 이름과 같기만 하면 정상 동작한다.
+ * Sound name -> get_sounds block. String literals are checked against this object's sounds to catch
+ * typos; computed values pass through, since Entry resolves them at run time by id, then name, then index.
  */
 /**
  * A costume/sound name Tess cannot tie to one resource, left as the plain
@@ -831,14 +817,11 @@ function resolveSound(node: Expr, ctx: Context): EntryParam {
   if (node.type === "String") {
     const sound = ctx.object?.sounds.get(node.value);
     if (sound) return ctx.block("get_sounds", [sound.id]);
-    // 이 오브젝트 소리 이름은 아니지만, force id 로 어딘가에 고정해 둔 진짜 엔트리
-    // id 와 정확히 같으면(1.4절 참고) 그대로 흘려보낸다 — 엔트리는 값을 1) id 2) 이름
-    // 3) 순번 순으로 찾으므로, 그 id 만 맞으면 어느 오브젝트가 불러도 그 소리를 그대로
-    // 가리킨다(예전에 함수 안에 특정 오브젝트의 소리 id 를 그대로 박아 넣던 관습을
-    // 되돌릴 때 쓴다).
+    // Not one of this object's sound names, but exactly a real id pinned by force id (see 1.4): pass it
+    // through, as Entry resolves ids first and the id then names that sound from any object.
     if (ctx.forcedResourceIds.has(node.value)) return node.value;
-    // 전역 함수에는 기준 오브젝트가 없다 — 이 이름을 가진 오브젝트가 단 하나뿐이면
-    // 오브젝트 로컬 변수와 같은 이유로 그 소리를 그대로 가리킨다.
+    // Global functions have no owner object; if only one object has this name, it refers to that sound,
+    // as with object locals.
     const found = ctx.object ? null : ctx.lookupObjectResource('sounds', node.value);
     if (found?.kind === 'found') return ctx.block("get_sounds", [found.asset.id]);
     return byNameAtRuntime(node, ctx, found, 'sounds');
@@ -846,7 +829,7 @@ function resolveSound(node: Expr, ctx: Context): EntryParam {
   return compileValue(node, ctx);
 }
 
-/** 모양 이름 -> get_pictures 블록 (계산된 값은 resolveSound 와 같은 이유로 그대로 흘려보낸다) */
+/** Costume name -> get_pictures block (computed values pass through, as in resolveSound). */
 function resolvePicture(node: Expr, ctx: Context): EntryParam {
   if (node.type === "String") {
     const picture = ctx.object?.pictures.get(node.value);
@@ -866,14 +849,14 @@ function requireList(node: Expr, ctx: Context): EntryVariable | null {
 }
 
 // ---------------------------------------------------------------------------
-//  선언 · 대입
+//  Declarations and assignment
 // ---------------------------------------------------------------------------
 function compileDeclaration(node: VarDeclNode | ListDeclNode, ctx: Context): EntryBlock[] {
-  // 선언 자체는 미리 수집해 두었고, 여기서는 초기값 대입만 만든다.
+  // Declarations were collected beforehand; only initial assignments are made here.
   if (node.type === "ListDecl") {
     const found = ctx.lookupVariable(node.name);
     if (found?.kind !== "variable") return [];
-    return []; // 리스트 초기값은 변수 항목의 array 로 들어간다
+    return []; // list initial values go into the variable entry's array
   }
   return compileAssign(
     {
@@ -975,7 +958,7 @@ function compileListElementAssign(node: AssignNode, ctx: Context): EntryBlock[] 
     : [];
 }
 
-/** `대상 op= 값` 을 `대상 op 값` 표현식으로 푼다 */
+/** Expands `target op= value` into `target op value`. */
 function combine(
   current: EntryParam,
   operator: string,
@@ -1019,7 +1002,7 @@ function combine(
   );
 }
 
-/** 오브젝트 속성 대입 */
+/** Object property assignment. */
 function compilePropertyAssign(node: AssignNode, name: string, ctx: Context): EntryBlock[] {
   const { operator } = node;
   const relative = operator === "+=" || operator === "-=";
@@ -1077,8 +1060,7 @@ function compilePropertyAssign(node: AssignNode, name: string, ctx: Context): En
           ctx.error(node, `${name} 에는 = 과 +=, -= 만 쓸 수 있습니다.`),
         ]);
       }
-      // 엔트리에는 한 축의 비율을 "정하는" 블록이 없다.
-      // 컴파일러가 만들어 넣는 함수가 지금 크기를 재서 목표 비율로 맞춘다.
+      // Entry has no block that sets one axis's ratio; a compiler-generated function measures and fits it.
       if (ctx.funcScope) {
         return blocksOf([
           ctx.error(
@@ -1153,7 +1135,7 @@ function compilePropertyAssign(node: AssignNode, name: string, ctx: Context): En
     case "sound_speed":
       return simple("sound_speed_set", "sound_speed_change");
 
-    // --- 글상자 -------------------------------------------------------------
+    // --- text boxes -----------------------------------------------------------
     case "text_content": {
       if (operator !== "=")
         return blocksOf([
@@ -1210,7 +1192,7 @@ function compilePropertyAssign(node: AssignNode, name: string, ctx: Context): En
   }
 }
 
-/** 오브젝트가 시작할 때의 가로/세로 배율 (엔트리의 "원래 크기로 되돌리기" 가 돌아가는 값) */
+/** Starting x/y scale of an object (what Entry's reset-size returns to). */
 function originScale(name: string, ctx: Context): number {
   const properties = ctx.object?.properties;
   const read = (key: string) => {
@@ -1220,7 +1202,7 @@ function originScale(name: string, ctx: Context): number {
   return (read(name) ?? read("size") ?? 100) / 100;
 }
 
-/** 값을 읽어서 계산한 뒤 다시 넣는 방식으로 복합 대입을 푼다 */
+/** Expands compound assignment by reading, computing and writing back. */
 function readModifyWrite(name: string, setType: string, node: AssignNode, ctx: Context): EntryBlock[] {
   const coordinate = READABLE_PROPERTIES[name];
   if (!coordinate) {
@@ -1241,7 +1223,7 @@ function readModifyWrite(name: string, setType: string, node: AssignNode, ctx: C
   return combined ? [ctx.block(setType, [combined, null])] : [];
 }
 
-/** tts 문의 voice/speed/pitch 값을 엔트리 코드값으로 바꾼다 (SPEC-ADDENDUM.md 5 참고) */
+/** tts voice/speed/pitch values to Entry codes (see SPEC-ADDENDUM.md 5). */
 function ttsOption(
   table: Record<string, string>,
   node: Expr,
@@ -1272,15 +1254,10 @@ function compileColor(node: Expr, ctx: Context): EntryParam {
 }
 
 /**
- * set_color/set_fill_color/text_change_font_color/text_change_bg_color 네 블록은
- * 모두 값이 '#' 로 시작하지 않으면 무조건 '#' 를 붙인다(entryjs block_brush.js·block_text.js
- * func 안의 `if (color.indexOf('#') !== 0) color = '#' + color`). 그래서 'transparent' 를
- * 넘기면 실제로는 "#transparent" 라는 잘못된 색이 되어 버리는데, 이 잘못된 값을 다시
- * hex2rgb 가 '#000000'(검정)으로 되돌리거나(붓) 브라우저가 잘못된 CSS 색을 그냥 무시하며
- * 이전 색(대개 검정에 가까운 값)을 그대로 두거나(글상자) 한다 — 결과적으로 실행 중에는
- * 이 네 속성을 이 블록만으로는 절대 transparent 로 만들 수 없다(엔트리 자체의 한계).
- * 반면 오브젝트/글상자 선언 맨 위에 적는 정적 속성은 이 블록을 거치지 않고 엔트리
- * project.json 의 엔티티 값으로 바로 들어가므로 문제없이 동작한다.
+ * set_color, set_fill_color, text_change_font_color and text_change_bg_color prefix '#' to any value
+ * without one (entryjs block_brush.js, block_text.js), so 'transparent' becomes the invalid "#transparent"
+ * and ends up black or unchanged: these blocks can never set transparent at run time (an Entry limit).
+ * Static properties at the top of a declaration go straight into project.json and work.
  */
 function rejectRuntimeTransparent(name: string, node: Node, ctx: Context): null {
   return ctx.error(
@@ -1293,11 +1270,15 @@ function rejectRuntimeTransparent(name: string, node: Node, ctx: Context): null 
 }
 
 // ---------------------------------------------------------------------------
-//  함수 호출 문장
+//  Function call statements
 // ---------------------------------------------------------------------------
 function compileCallStatement(node: ExpressionStatementNode, ctx: Context): EntryBlock[] {
   const call = node.expression;
   const fn = ctx.functionByName.get(call.callee);
+  if (!fn && expansionBlock(call.callee)) {
+    const block = compileExpansion(call, ctx, true);
+    return block ? [block] : [];
+  }
   if (!fn) {
     return blocksOf([
       ctx.error(
@@ -1323,6 +1304,6 @@ function compileCallStatement(node: ExpressionStatementNode, ctx: Context): Entr
   }
   const params = compileCallArguments(fn, call.arguments, ctx);
   if (params.some((param) => param === null)) return [];
-  // 값을 돌려주지 않는 함수 블록은 끝에 아이콘 자리(null)가 하나 더 붙는다
+  // Functions without a return value get one trailing icon param (null).
   return [ctx.block(`func_${fn.id}`, [...params, null])];
 }

@@ -1,9 +1,6 @@
 /**
- * @fileoverview 디버그 패널이 tessvm 을 몰 수 있게 하는 어댑터입니다.
- *
- * 패널(`@tess/player` 의 `debug-ui.ts`)은 실행기를 어댑터 하나로만 만납니다. 여기서
- * 그 어댑터를 VM 위에 만들어 `window.tessRuntime` 에 걸어 두면, 엔트리 실행기에서
- * 쓰던 그 패널이 그대로 tessvm 을 봅니다 — 실행 제어·변수·리스트·오브젝트·장면.
+ * @fileoverview Debug panel adapter for tessvm, installed as `window.tessRuntime` so the panel from
+ * `@tess/player` drives run control, variables, lists, objects and scenes.
  */
 import type { TessVmHandle } from './boot.ts';
 import { stage, type Entity, type Target, type Variable } from '../runtime/model.ts';
@@ -174,9 +171,8 @@ export function makeVmRuntime(handle: TessVmHandle) {
     requestUpdate: redraw,
 
     /**
-     * 부스트 모드는 여기서도 그리는 방식을 고릅니다(채우기의 감김 규칙, 글상자의 세로
-     * 정렬 · 폭). 다만 엔트리의 `realBoost` 는 "이 브라우저가 실제로 켤 수 있는가" 를
-     * 뜻하는데 tessvm 은 언제나 켤 수 있으므로, 보여 줄 "지금 값" 이 따로 없습니다.
+     * Boost mode picks rendering rules here too; tessvm can always enable it, so there is no
+     * separate current value for Entry's `realBoost`.
      */
     realBoost: () => null,
     /**

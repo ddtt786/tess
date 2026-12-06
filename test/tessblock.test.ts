@@ -14,7 +14,7 @@ test('tessblock - 이름을 Tess 식별자로 옮긴다', () => {
   assert.equal(safeIdent('내 점수'), '내_점수');
   assert.equal(safeIdent('2단계'), '_2단계');
   assert.equal(safeIdent(''), '이름');
-  // 키워드와 내장 이름은 가려지지 않게 꼬리를 단다.
+  // Keywords and builtin names get a suffix so they are not shadowed.
   assert.equal(safeIdent('repeat'), 'repeat_');
   assert.equal(safeIdent('answer'), 'answer_');
   assert.equal(needsDisplayName('내 점수'), true);
@@ -56,7 +56,7 @@ test('tessblock - 확장 블록이 컴파일러 표와 같은 칸을 가진다',
     const name = spec.type.replace(/^ext_/, '');
     const definition = EXPANSION_BLOCKS[name as keyof typeof EXPANSION_BLOCKS];
     assert.ok(definition, `${name} 은 확장 표에 없다`);
-    // 값 자리는 소켓, 고르는 자리는 필드여야 컴파일러가 받는다.
+    // Value slots are sockets and choice slots are fields, as the compiler expects.
     const slots = spec.args.map((arg) => (arg.type === 'value' ? 'value' : 'field'));
     assert.deepEqual(slots, definition.slots, name);
     assert.equal(spec.shape, definition.kind, name);
@@ -68,13 +68,14 @@ test('tessblock - 확장 블록이 쓴 글이 그대로 컴파일된다', () => 
   const lines = specsOf('expansion').map((spec) => {
     const args: Record<string, string> = {};
     for (const arg of spec.args) {
-      // 값 자리에는 식이, 고르는 자리에는 고른 글자가 그대로 온다.
+      // Value slots take an expression; choice slots take the chosen text as is.
       if (arg.type === 'value') args[arg.name] = arg.fallback;
       else if (arg.type === 'dropdown') args[arg.name] = arg.options[0]![1];
       else if (arg.type === 'text') args[arg.name] = arg.value;
     }
     const code = spec.code(args, null as never, null as never);
     const call = Array.isArray(code) ? code[0] : code;
+    if (spec.shape === 'statement') return `      ${call}`;
     return spec.shape === 'boolean' ? `      if ${call}:\n        say "y"\n      end` : `      say ${call}`;
   });
   const source = `project:\n  title "확장"\nend\n\nobject "엔트리":\n  when start do\n${lines.join('\n')}\n  end\nend\n`;
@@ -84,7 +85,7 @@ test('tessblock - 확장 블록이 쓴 글이 그대로 컴파일된다', () => 
     'behaviorConductDisaster', 'behaviorConductLifeSafety', 'disasterAlert',
     'emergencyActionGuidelines', 'festival', 'weather',
   ]);
-  assert.deepEqual(result.project?.aiUtilizeBlocks, ['translate']);
+  assert.deepEqual(result.project?.aiUtilizeBlocks?.slice().sort(), ['audio', 'translate']);
 });
 
 test('tessblock - judge_type 블록이 엔트리의 <( ) 이가 [한글/숫자/영어] 인가> 블록으로 동작한다', () => {
@@ -96,7 +97,7 @@ test('tessblock - judge_type 블록이 엔트리의 <( ) 이가 [한글/숫자/�
   assert.ok(typeArg && typeArg.type === 'dropdown');
   assert.deepEqual(typeArg.options, [['한글', 'ko'], ['숫자', 'number'], ['영어', 'en']]);
 
-  // 각 옵션의 코드 생성을 확인한다
+  // Code generation for each option.
   const [codeKo] = judgeType.code({ VALUE: '10', TYPE: 'ko' }, null as never, null as never) as [string, number];
   assert.equal(codeKo, 'type(10) == "ko"');
   const [codeNum] = judgeType.code({ VALUE: '10', TYPE: 'number' }, null as never, null as never) as [string, number];

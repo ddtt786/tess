@@ -25,24 +25,14 @@ export const MIN_TEXT_SHARPNESS = 2;
  */
 export const MIN_SVG_SHARPNESS = 3;
 /**
- * 벡터에는 "몇 배까지" 라는 고정 상한을 두지 않습니다. 고정 상한은 화면이 그보다 더
- * 촘촘할 때 텍스처를 화면보다 성기게 만들어 버립니다 — 전체 화면이나 큰 창에서는 무대
- * 배율만 8배에 가까운데 4배로 잘라 두면 화면 픽셀의 절반만 담게 되어, 벡터를 쓰는 의미가
- * 사라지고 옆의 png 와 다를 바 없이 보입니다(`play.ent` 의 단추가 그 자리였습니다).
- *
- * 대신 **화면이 요구하는 만큼**(1:1) 을 목표로 하고, 그 위는 아래의 픽셀 상한(긴 변
- * 4096px · 넓이 2048×2048)과 작품 전체 예산이 잡습니다.
+ * Vectors have no fixed sharpness cap: they target 1:1 screen pixels, limited only by the
+ * pixel caps below and the whole-work budget.
  */
-/**
- * 한 모양이 제 크기의 몇 배로 그려지는 것까지 따라가 줄지. 400% 로 키운 모양은 같은
- * 선명도를 내려면 텍스처도 네 배가 필요한데, 그 위로는 픽셀 상한이 어차피 잡습니다.
- */
+/** Largest draw scale a costume's sharpness follows; above 4× the pixel caps take over. */
 export const MAX_SVG_SCALE = 4;
 /**
- * 벡터 텍스처의 긴 변이 못해도 이만큼은 되게 합니다. 배율만으로 정하면 작게 저장된
- * 그림(20×20 아이콘 같은)은 4배를 줘도 80px 이라, 작품이 그것을 조금만 키워도 바로
- * 뭉갭니다. 무대(480)를 두 배로 키워 그려도 버틸 만큼 담고 있게 두는 것입니다 — 이 하한도 작품
- * 전체 예산에 함께 걸리므로, 작은 그림이 많은 작품에서는 예산이 도로 끌어내립니다.
+ * Minimum long side of a vector texture, so small icons survive being enlarged;
+ * still subject to the whole-work budget.
  */
 export const MIN_SVG_SIDE = 960;
 /**
@@ -80,10 +70,7 @@ export function textSharpness(displayScale: number, scale: number, longest: numb
  *
  * `budget` scales the wanted sharpness down where the work has more vectors
  * than the card should hold at once — see `svgBudgetScale`.
- *
- * `scale` 은 작품이 이 모양을 실제로 그리는 가장 큰 배율입니다(1 이면 제 크기). 텍스처는
- * 이름 크기에서 구워지므로, 키워서 그리는 모양은 그만큼 더 촘촘히 구워야 화면에서 같은
- * 선명도가 납니다. 아래의 픽셀 상한이 그 위를 잡습니다.
+ * `scale` is the largest scale the work draws it at (1 = nominal size); pixel caps limit it.
  */
 export function svgSharpness(
   displayScale: number,
@@ -95,12 +82,10 @@ export function svgSharpness(
   const w = Math.max(width, 1);
   const h = Math.max(height, 1);
   const drawn = Math.min(MAX_SVG_SCALE, Math.max(1, scale));
-  // 화면 픽셀 하나에 텍스처 픽셀 하나 — 그것이 목표입니다. 하한 2배는 그보다 성긴
-  // 화면에서도 옆의 png 보다는 나은 값을 담고 있게 하려는 것입니다.
+  // Target one texture pixel per screen pixel, with a 2× floor so it beats the png.
   const asked = Math.max(MIN_SVG_SHARPNESS, displayScale * drawn);
   const share = Math.min(1, budget);
-  // 긴 변이 `MIN_SVG_SIDE` 에 못 미치면 거기까지 끌어올립니다 — 작게 저장된 그림은
-  // 화면이 요구하는 배율만으로는 몇십 픽셀짜리 텍스처가 되기 때문입니다.
+  // Raise the long side to `MIN_SVG_SIDE`; small pictures would otherwise get tiny textures.
   const byFloor = MIN_SVG_SIDE / Math.max(w, h);
   const wanted = Math.max(stepped(asked * share), stepped(byFloor * share));
   const bySide = MAX_TEXTURE_SIDE / Math.max(w, h);

@@ -1,23 +1,16 @@
-/**
- * Tess 파서 공개 API
- */
+/** Public API of the Tess parser. */
 import { parseSource, checkSource } from './parser/index.ts';
 import type { StartRule } from './parser/index.ts';
 import { lineAndColumn, validate } from './validate.ts';
 import type { Diagnostic, ParseResult, ParseRoot, ProgramNode } from './ast.ts';
 
-/** 
- * 파싱 수행 시 사용할 옵션을 정의합니다.
- */
+/** Parse options. */
 export interface ParseOptions {
   validate?: boolean;
   startRule?: StartRule;
 }
 
-/** 
- * parseOrThrow 호출 시 파싱 또는 검증에 실패하면 발생하는 예외입니다. 
- * 파싱 중 발견된 에러와 경고를 포함합니다.
- */
+/** Thrown by parseOrThrow when parsing or validation fails; carries errors and warnings. */
 export class TessParseError extends Error {
   errors: Diagnostic[];
 
@@ -31,12 +24,12 @@ export class TessParseError extends Error {
   }
 }
 
-/** 
- * Tess 소스 코드를 파싱하여 AST(추상 구문 트리)와 진단 결과를 반환합니다.
- * 
- * @param source 파싱할 소스 코드 문자열
- * @param options 파싱 옵션 (검증 여부, 시작 규칙 등)
- * @returns 파싱 성공 여부, AST, 에러 및 경고 목록을 포함하는 결과 객체
+/**
+ * Parses Tess source into an AST with diagnostics.
+ *
+ * @param source source text
+ * @param options parse options (validation, start rule, ...)
+ * @returns ok flag, AST, errors and warnings
  * @example
  * const result = parse("var a = 1");
  * if (result.ok) {
@@ -72,13 +65,13 @@ export function parse(source: string, options: ParseOptions = {}): ParseResult {
   };
 }
 
-/** 
- * 소스 코드를 파싱하며, 실패할 경우 예외를 던지고 성공 시 AST를 반환합니다.
- * 
- * @param source 파싱할 소스 코드 문자열
- * @param options 파싱 옵션
- * @returns 성공적으로 생성된 AST의 최상위 노드
- * @throws {TessParseError} 파싱 또는 검증 중 에러가 발생한 경우
+/**
+ * Parses source and returns the AST, throwing on failure.
+ *
+ * @param source source text
+ * @param options parse options
+ * @returns root AST node
+ * @throws {TessParseError} on parse or validation errors
  * @example
  * try {
  *   const ast = parseOrThrow("var a = 1");
@@ -99,12 +92,12 @@ export function parseOrThrow(source: string, options: ParseOptions = {}): ParseR
   return result.ast!;
 }
 
-/** 
- * AST를 생성하지 않고 코드의 문법적 유효성만 빠르게 확인합니다.
- * 
- * @param source 검사할 소스 코드 문자열
- * @param startRule 시작할 파서 규칙
- * @returns 문법에 맞으면 true, 아니면 false
+/**
+ * Checks syntax only, without building an AST.
+ *
+ * @param source source text
+ * @param startRule parser rule to start from
+ * @returns true when the syntax is valid
  * @example
  * const isValid = check("var a = 1");
  */

@@ -1,11 +1,6 @@
 /**
- * @fileoverview 빌드된 커널을 실행기에 붙입니다.
- *
- * 커널이 맡은 함수는 `F[i]` 자리를 이 파일이 만든 제너레이터로 바꿔 끼웁니다.
- * 그 제너레이터는 커널이 읽는 변수·리스트를 공유 영역으로 옮기고, wasm 함수를
- * 한 번 부르고, 커널이 쓴 것만 되돌려 놓습니다. 되돌릴 수 없는 자리를 만나면
- * 커널이 표시만 남기고 끝내므로, 여기서 그 판을 버리고 원래 자바스크립트
- * 함수를 대신 돌립니다.
+ * @fileoverview Attaches a built kernel: swaps `F[i]` for generators that sync shared state around
+ * one wasm call, and falls back to the JavaScript function when the kernel bails out.
  */
 import { BAIL_SLOT, canonical, judged, type KernelPlan, type KernelSlot } from './plan.ts';
 import { decimals } from '../runtime/cast.ts';

@@ -1,9 +1,6 @@
 /**
- * @fileoverview 엔트리 블록이 값을 다루는 방식(형 변환·10진 산술)을 그대로 옮긴 모듈입니다.
- *
- * 엔트리는 값 슬롯에서 읽은 값을 `Entry.Scope.getNumberValue` 등으로 변환하고,
- * 사칙연산은 BigNumber(10진)로 계산합니다. 이 파일은 그 규칙을 재현하되
- * 대부분의 입력에서 배정밀도 연산만으로 같은 결과가 나오는 빠른 경로를 함께 둡니다.
+ * @fileoverview Entry's value handling (casts, decimal arithmetic via BigNumber), with a
+ * double-precision fast path where results match.
  */
 
 /** `Entry.Scope.getNumberValue` — parseFloat, then 0 for anything unparseable. */

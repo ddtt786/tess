@@ -1,12 +1,10 @@
 /**
- * Tess 소스 코드를 엔트리 프로젝트(`project.json`)로 변환하는 컴파일러 모듈입니다.
- * 
- * 다음과 같은 단계를 거쳐 컴파일을 수행합니다:
- * 1. `use` 구문 해석 및 파싱
- * 2. 시맨틱 검증
- * 3. 장면, 오브젝트, 변수, 신호, 함수 등의 심볼 수집
- * 4. 스크립트 컴파일
- * 5. 엔트리 프로젝트 객체 조립
+ * Compiles Tess source to an Entry project (`project.json`):
+ * 1. expand `use` and parse
+ * 2. semantic checks
+ * 3. collect scenes, objects, variables, signals and functions
+ * 4. compile scripts
+ * 5. assemble the Entry project
  */
 import { Context } from './context.ts';
 import { EMPTY_HOST, dirname } from './host.ts';
@@ -36,24 +34,20 @@ type AnyNode = Record<string, unknown>;
 export { createCompileCache };
 
 const DEFAULT_SCENE_NAME = '장면 1';
-// 엔트리 글상자의 실제 기본 글씨체는 CSS font-family 이름 'Nanum Gothic'이다(entryjs
-// src/class/entity.js). 한글 이름 '나눔고딕'을 그대로 쓰면 그 이름의 @font-face 가
-// 없어서 브라우저가 아무 특징 없는 기본 글꼴로 대체해 버린다.
+// Entry's real default text font is the CSS family 'Nanum Gothic' (entryjs src/class/entity.js);
+// the Korean name has no @font-face and falls back to a generic font.
 const DEFAULT_FONT = 'Nanum Gothic';
-// 붓 속성(draw_color 등)은 project.json 에 "기본값" 자리가 없다 — 엔트리는 오브젝트를
-// 만들 때마다 항상 빨간 붓(#ff0000, 두께 1)으로 시작한다(entryjs Entry.setBasicBrush).
-// 그래서 오브젝트 선언에 이 값들을 적으면, 컴파일러가 `when start` 스크립트를 만들어
-// 넣어서 그 값을 제일 먼저 정하게 한다.
+// Brush properties (draw_color, ...) have no default slot in project.json; Entry starts every object
+// with a red pen (#ff0000, width 1, `Entry.setBasicBrush`), so declared values get a `when start` script.
 const BRUSH_DEFAULT_PROPERTIES = ['draw_color', 'fill_color', 'draw_width', 'draw_alpha'];
 
 /**
- * Tess 소스를 엔트리 프로젝트 객체로 컴파일한다.
+ * Compiles Tess source to an Entry project object.
  *
- * 에러가 있어도 에러가 난 문장만 빠진 작품을 그대로 돌려준다 (`ok` 는 여전히 false).
- * `strict: true` 면 그때만 `project` 가 null 이고, 주의는 경고로 올라온다.
+ * With errors, the work comes back without the failing statements (`ok` stays false).
+ * Only with `strict: true` is `project` null, and notices become warnings.
  *
  * With a `cache` from createCompileCache, unchanged files are not re-parsed.
- *
  */
 export function compileProject(source: string, options: CompileOptions = {}): CompileResult {
   const filePath = options.path ?? '<input>';
@@ -98,7 +92,7 @@ export function compileProject(source: string, options: CompileOptions = {}): Co
   const program = loaded.ast;
   collectScenes(program, ctx);
   collectGlobals(program, ctx);
-  // 모양·소리 파일을 실제로 읽어 크기와 길이를 재는 것이 여기다.
+  // Costume and sound files are read and measured here.
   collectObjects(program, ctx);
   collectFunctions(program, ctx);
   collectMessages(program, ctx);
@@ -128,15 +122,12 @@ export function compileProject(source: string, options: CompileOptions = {}): Co
   };
 }
 
-/** 진단 하나가 가리키는 자리 */
+/** Location a diagnostic points at. */
 const spotOf = (item: CompileDiagnostic) => `${item.file ?? ''}:${item.offset}`;
 
 /**
- * 컴파일러가 이미 에러를 낸 자리의 검증 경고는 접는다.
- *
- * 검증기는 컴파일 전에 이름을 훑어서 "선언되지 않은 이름" 을 미리 알려 주는데,
- * 컴파일까지 갔으면 같은 자리에서 더 자세한 에러가 이미 나온다. 둘 다 내면 같은
- * 오타를 두 번 읽게 된다.
+ * Drops validator warnings where the compiler already reported a more specific error,
+ * so the same typo is not reported twice.
  */
 function withoutDuplicates(warnings: CompileDiagnostic[], errors: CompileDiagnostic[]): CompileDiagnostic[] {
   if (errors.length === 0) return warnings;
@@ -144,12 +135,7 @@ function withoutDuplicates(warnings: CompileDiagnostic[], errors: CompileDiagnos
   return warnings.filter((warning) => !spots.has(spotOf(warning)));
 }
 
-/**
- * 단계마다 걸린 시간을 잰다.
- *
- * 끝나는 즉시 `onPhase` 로 알려 준다 — CLI 는 그걸 그때그때 한 줄씩 찍어서, 큰
- * 작품을 컴파일하는 동안에도 어디까지 갔는지 보이게 한다.
- */
+/** Times each phase and reports it via `onPhase` as soon as it ends, so the CLI shows progress on large works. */
 function createTimer(onPhase?: (phase: PhaseTiming) => void) {
   const timings: PhaseTiming[] = [];
   let last = performance.now();
@@ -166,7 +152,7 @@ function createTimer(onPhase?: (phase: PhaseTiming) => void) {
 }
 
 // ---------------------------------------------------------------------------
-//  1. 장면
+//  1. Scenes
 // ---------------------------------------------------------------------------
 function collectScenes(program: ProgramNode, ctx: Context) {
   for (const item of program.body) {
@@ -175,14 +161,14 @@ function collectScenes(program: ProgramNode, ctx: Context) {
       ctx.error(item, `'${item.name}' 장면이 이미 있습니다.`);
       continue;
     }
-    // `scene "id":` 의 "id" 는 jump 등에서 쓰는 식별자다. 본문에 `name "..."` 이
-    // 있으면 컴파일된 작품에는 그 이름이 대신 찍힌다(오브젝트의 name 속성과 동일).
+    // The "id" in `scene "id":` is the identifier used by jump etc.; `name "..."` in the body
+    // becomes the compiled name (as for objects).
     const scene = { id: ctx.newId(), name: sceneDisplayName(item, ctx) ?? item.name };
     ctx.scenes.push(scene);
     ctx.sceneByName.set(item.name, scene);
   }
 
-  // scene 없이 object 만 있는 파일도 컴파일할 수 있게 기본 장면을 만든다
+  // A default scene lets files with only objects compile.
   const hasLooseObject = program.body.some((item) => item.type === 'Object');
   if (ctx.scenes.length === 0 || (hasLooseObject && ctx.scenes.length === 0)) {
     const scene = { id: ctx.newId(), name: DEFAULT_SCENE_NAME };
@@ -191,7 +177,7 @@ function collectScenes(program: ProgramNode, ctx: Context) {
   }
 }
 
-/** 장면 본문에 `name "..."` 이 있으면 그 문자열을, 없으면 null 을 돌려준다 */
+/** The `name "..."` string in a scene body, or null. */
 function sceneDisplayName(item: { body: SceneMember[] }, ctx: Context): string | null {
   let value: Expr | null = null;
   for (const member of item.body) {
@@ -206,7 +192,7 @@ function sceneDisplayName(item: { body: SceneMember[] }, ctx: Context): string |
 }
 
 // ---------------------------------------------------------------------------
-//  2. 전역 변수 · 리스트
+//  2. Global variables and lists
 // ---------------------------------------------------------------------------
 function collectGlobals(program: ProgramNode, ctx: Context) {
   for (const item of program.body) {
@@ -221,15 +207,13 @@ function collectGlobals(program: ProgramNode, ctx: Context) {
   }
 }
 
-/** table 선언 -> 엔트리 project.tables 항목 */
-/** 엔트리가 그릴 수 있는 차트 종류 — 막대·선·원·점. */
+/** table declaration -> Entry project.tables entry. */
+/** Chart kinds Entry draws: bar, line, pie, scatter. */
 const CHART_KINDS = new Set(['bar', 'line', 'pie', 'scatter']);
 
 /**
- * `chart line "제목" x 1 series 2, 3` -> 엔트리의 차트 한 벌.
- *
- * 엔트리는 열을 0부터 세고 안 쓰는 자리는 -1 로 둡니다. Tess 는 다른 번호들처럼
- * 1부터 세므로 여기서 한 칸씩 내려 적습니다.
+ * `chart line "제목" x 1 series 2, 3` -> one Entry chart. Entry counts columns from 0 with -1 for
+ * unused; Tess counts from 1, so columns shift down by one.
  */
 function chartSpec(
   chart: TableChartNode,
@@ -305,7 +289,7 @@ function collectTable(node: TableDeclNode, ctx: Context): EntryTable | null {
   return entry;
 }
 
-/** var/list 선언 -> 엔트리 variables 항목 */
+/** var/list declaration -> Entry variables entry. */
 function makeVariable(
   node: VarDeclNode | ListDeclNode,
   ctx: Context,
@@ -328,7 +312,7 @@ function makeVariable(
     isRealTime: node.scope === 'realtime',
     cloudDate: false,
     object: objectId,
-    // `at X Y` — 적어 두지 않으면 0 으로 두고, 실행기가 엔트리처럼 자리를 잡는다.
+    // `at X Y`: 0 when omitted, and the runner places it like Entry.
     x: node.at ? Number(constantOf(node.at.x, ctx) ?? 0) : 0,
     y: node.at ? Number(constantOf(node.at.y, ctx) ?? 0) : 0,
   };
@@ -371,12 +355,12 @@ function makeVariable(
   };
 }
 
-/** 선언 초기값으로 쓸 수 있는 상수인지 확인하고 원시값으로 바꾼다 */
+/** Whether a declaration initialiser is a constant, as a primitive. */
 function constantOf(node: Expr, ctx: Context): string | number | null {
   switch (node.type) {
     case 'Number': return node.value;
     case 'String': return node.value;
-    // 초기값도 대입할 때와 같은 글자를 쓴다. 엔트리에서 true 는 "TRUE" 이다(expression.ts 참고).
+    // Initial values use the same text as assignments; true is "TRUE" in Entry (see expression.ts).
     case 'Boolean': return BOOLEAN_TEXT[String(node.value)];
     case 'Color': return node.value;
     case 'Transparent': return 'transparent';
@@ -389,7 +373,7 @@ function constantOf(node: Expr, ctx: Context): string | number | null {
 }
 
 // ---------------------------------------------------------------------------
-//  3. 오브젝트
+//  3. Objects
 // ---------------------------------------------------------------------------
 function collectObjects(program: ProgramNode, ctx: Context) {
   const register = (node: ObjectNode, scene: EntryScene) => {
@@ -431,12 +415,9 @@ function collectObjects(program: ProgramNode, ctx: Context) {
 }
 
 /**
- * 모양/소리의 엔트리 id — `force id "..."` 를 안 적었으면 평소처럼 시드로 새로 뽑고,
- * 적었으면 그 문자열을 그대로 쓴다(addendum, SPEC-ADDENDUM.md 참고). `force id` 는
- * 예전에 함수 안에 특정 오브젝트의 모양·소리 id 를 그대로 박아 넣던 작품을 되돌릴 때,
- * 되돌리기가 그 id 를 다시 그대로 배정해 살리는 용도다 — 자동 생성 id 와 겹치면
- * project.json 안에서 서로 다른 리소스가 같은 id 를 갖게 되어 엔트리가 엉뚱한 것을
- * 가리키게 되므로, 이미 쓰인 id 와 겹치면 컴파일 에러로 막는다.
+ * Entry id of a costume/sound: seeded as usual, or the `force id "..."` string as is (SPEC-ADDENDUM).
+ * It restores ids hard-coded inside functions on decompile; a clash with an existing id would make
+ * different resources share it, so it is a compile error.
  */
 function resourceId(member: CostumeNode | SoundNode, ctx: Context): string | null {
   if (!member.forceId) return ctx.newId();
@@ -503,7 +484,7 @@ function collectObjectMembers(object: CompiledObject, ctx: Context) {
     if (!shelf.has(member.displayName)) shelf.set(member.displayName, shelf.get(member.id)!);
   }
 
-  // 이벤트 핸들러 안에서 처음 나오는 var/list 도 이 오브젝트의 변수로 등록한다
+  // var/list first seen inside an event handler also belong to this object.
   for (const member of object.node.body) {
     if (member.type === 'Event') collectHandlerVariables(member.body, object, ctx);
   }
@@ -536,7 +517,7 @@ function collectHandlerVariables(statements: Stmt[], object: CompiledObject, ctx
 }
 
 // ---------------------------------------------------------------------------
-//  4. 함수
+//  4. Functions
 // ---------------------------------------------------------------------------
 function collectFunctions(program: ProgramNode, ctx: Context) {
   const register = (node: FunctionDeclNode, owner: string | null) => {
@@ -552,7 +533,7 @@ function collectFunctions(program: ProgramNode, ctx: Context) {
       ctx.error(returns[0], '엔트리 함수는 중간에서 값을 돌려줄 수 없습니다. return 은 함수의 마지막 문장에만 쓸 수 있습니다.');
     }
 
-    // `이름?` 으로 적은 매개변수는 엔트리에서도 판단 칸이 된다 (SPEC-ADDENDUM.md 4.6)
+    // Parameters written `name?` become boolean slots in Entry too (SPEC-ADDENDUM.md 4.6).
     const booleanParams = new Set(node.booleanParams ?? []);
     const fn = {
       id: ctx.newId(),
@@ -599,7 +580,7 @@ function findReturns(statements: Stmt[], found: ReturnNode[] = []): ReturnNode[]
 }
 
 // ---------------------------------------------------------------------------
-//  5. 신호
+//  5. Signals
 // ---------------------------------------------------------------------------
 function collectMessages(node: unknown, ctx: Context) {
   if (node === null || typeof node !== 'object') return;
@@ -618,11 +599,11 @@ function collectMessages(node: unknown, ctx: Context) {
 }
 
 // ---------------------------------------------------------------------------
-//  6. 함수 본문 컴파일
+//  6. Function bodies
 // ---------------------------------------------------------------------------
 function compileFunctions(ctx: Context) {
   for (const fn of ctx.functions) {
-    if (fn.generated) continue; // 컴파일러가 이미 완성해 둔 런타임 함수
+    if (fn.generated) continue; // runtime function already built by the compiler
     ctx.object = (fn.owner ? ctx.objectByName.get(fn.owner) : null) ?? null;
     ctx.locals = ctx.object?.locals ?? new Map();
     ctx.funcScope = {
@@ -631,7 +612,7 @@ function compileFunctions(ctx: Context) {
       localVars: new Map(),
     };
 
-    // 함수 안에서 선언한 var 는 엔트리 함수의 지역 변수로
+    // var declared in a function becomes an Entry function local.
     const declared = fn.node!;
     collectFunctionLocals(declared.body, ctx.funcScope, ctx, fn);
 
@@ -683,8 +664,8 @@ function collectFunctionLocals(
 }
 
 /**
- * 함수 머리(라벨과 매개변수 칸의 사슬)를 만든다. 자동 이름(a, b, c …)은 라벨 없이,
- * 그 밖의 이름은 라벨을 달고 나간다 — 되돌리기의 반대다 (src/function-params.ts).
+ * Builds the function head (chain of labels and parameter slots): automatic names (a, b, c …) go
+ * without labels, others with one; the reverse of decompile (src/function-params.ts).
  */
 function buildFunctionFields(fn: CompiledFunction, ctx: Context): EntryBlock {
   let next: EntryParam = null;
@@ -699,7 +680,7 @@ function buildFunctionFields(fn: CompiledFunction, ctx: Context): EntryBlock {
 }
 
 // ---------------------------------------------------------------------------
-//  7. 오브젝트 스크립트 컴파일
+//  7. Object scripts
 // ---------------------------------------------------------------------------
 function compileObjects(ctx: Context) {
   for (const object of ctx.objects) {
@@ -752,9 +733,9 @@ function compileEvent(event: EventNode, ctx: Context): EntryBlock[] | null {
     }
 
     case 'key_up': {
-      // 엔트리에는 "키를 뗐을 때" 이벤트가 없어서 감시 스크립트로 바꾼다.
-      //   시작하기 -> 계속 반복: 키가 눌릴 때까지 기다림 -> 떼질 때까지 기다림 -> 본문
-      // (SPEC-ADDENDUM 4 에 적어 둔 정해진 변환이라 따로 알리지 않는다)
+      // Entry has no key-release event, so it becomes a watcher script:
+      //   start -> forever: wait until pressed -> wait until released -> body
+      // (a documented conversion in SPEC-ADDENDUM 4, so not reported).
       const code = keyCodeOf(event.key);
       if (!code) return ctx.error(event, `알 수 없는 키 이름 "${event.key}" 입니다.${didYouMean(event.key!, Object.keys(KEY_CODES))}`);
       const pressed = () => ctx.block('is_press_some_key', [code, null]);
@@ -773,8 +754,8 @@ function compileEvent(event: EventNode, ctx: Context): EntryBlock[] | null {
 }
 
 /**
- * draw_color 등을 오브젝트 선언 맨 위에 썼으면, `when start` 스크립트를 만들어서
- * 그 값을 제일 먼저 정하게 한다 (BRUSH_DEFAULT_PROPERTIES 선언부 참고).
+ * Brush properties at the top of an object declaration get a `when start` script that sets them first
+ * (see BRUSH_DEFAULT_PROPERTIES).
  */
 function compileBrushDefaults(object: CompiledObject, ctx: Context): EntryBlock[] | null {
   const present = BRUSH_DEFAULT_PROPERTIES.filter((name) => object.properties.has(name));
@@ -796,7 +777,7 @@ function compileBrushDefaults(object: CompiledObject, ctx: Context): EntryBlock[
 }
 
 // ---------------------------------------------------------------------------
-//  8. 프로젝트 조립
+//  8. Project assembly
 // ---------------------------------------------------------------------------
 function assemble(program: ProgramNode, ctx: Context, options: CompileOptions): EntryProject {
   const projectDecl = program.body.find((item) => item.type === 'Project');
@@ -832,8 +813,8 @@ function assemble(program: ProgramNode, ctx: Context, options: CompileOptions): 
     speed: numberField('fps') ?? 60,
     interface: { menuWidth: 280, canvasWidth: 480, object: objects[0]?.id ?? null },
     expansionBlocks: [...ctx.expansionBlocks],
-    // 읽어주기·번역 같은 인공지능 블록을 쓰면 그 모듈 이름을 적어 둔다
-    // (entryjs 는 project.aiUtilizeBlocks 에 이름이 있어야 Entry.AI_UTILIZE_BLOCK[type].init() 을 부른다)
+    // AI blocks used (read aloud, translate, ...) record their module names; entryjs calls
+    // `Entry.AI_UTILIZE_BLOCK[type].init()` only for names in project.aiUtilizeBlocks.
     aiUtilizeBlocks: [...ctx.aiUtilizeBlocks],
     hardwareLiteBlocks: [],
     externalModules: [],
@@ -945,9 +926,8 @@ function buildObject(object: CompiledObject, ctx: Context): EntryObject {
       text,
       textAlign: align,
       lineBreak: boolean('line_break', false),
-      // 엔트리가 글상자를 새로 만들 때의 기본 배경은 흰색이다(entryjs src/class/object.js
-      // `json.bgColor = '#ffffff'`). 'transparent' 를 기본값으로 쓰면 검은 기본 글자색과
-      // 겹쳐 배경이 없는 화면에서는 글자가 거의 안 보이는 것처럼 보인다.
+      // Entry's default text box background is white (entryjs src/class/object.js `json.bgColor = '#ffffff'`);
+      // 'transparent' would leave black default text hard to read.
       bgColor: string('bg_color', '#ffffff'),
       underLine: boolean('text_underline', false),
       strike: boolean('text_strikethrough', false),
@@ -968,9 +948,9 @@ function buildObject(object: CompiledObject, ctx: Context): EntryObject {
   return result;
 }
 
-/** 엔트리 프로젝트는 초시계와 대답 항목을 변수 목록에 함께 담는다 */
+/** Entry projects keep the timer and answer entries in the variable list. */
 function addSystemVariables(ctx: Context) {
-  // `Entry.variableContainer.generateTimer` — `240 - (이름 길이 × 12 + 70)`.
+  // `Entry.variableContainer.generateTimer`: `240 - (name length × 12 + 70)`.
   ctx.variables.push({
     name: '초시계', id: ctx.newId(), visible: false, value: 0, variableType: 'timer',
     isCloud: false, isRealTime: false, cloudDate: false, object: null, x: 134, y: -70,

@@ -1,15 +1,13 @@
 /**
- * @fileoverview 데이터 테이블(엔트리의 '데이터 분석' 블록이 쓰는 표)입니다.
- *
- * 엔트리는 표를 `[필드 이름 줄, 자료 줄…]` 한 덩어리로 다루고 블록은 1부터 세는 행·열
- * 번호로 접근합니다(1행이 필드 이름 줄). 여기서도 그 규칙을 그대로 씁니다.
+ * @fileoverview Data tables for Entry's data analysis blocks: `[field row, data rows…]`,
+ * addressed by 1-based row and column (row 1 is the field row).
  */
 import { isNumber, num } from './cast.ts';
 
-/** 표 한 줄 — 칸 배열이거나, 사이트가 붙인 줄 번호를 함께 단 모양이거나. */
+/** A table row: a cell array or one keyed with the site's row number. */
 type RawRow = unknown[] | { value?: unknown } | null | undefined;
 
-/** 작품이 들고 온 표. 실행에 필요한 만큼만 본다. */
+/** A table as the work carries it, as far as running needs. */
 interface RawTable {
   id?: unknown;
   name?: unknown;
@@ -19,10 +17,7 @@ interface RawTable {
   chart?: unknown;
 }
 
-/**
- * 표에 딸린 차트 한 벌. 엔트리가 저장하는 그대로 — 열 번호는 0부터 세고, 안 쓰는
- * 자리는 -1 이다.
- */
+/** One chart of a table, as Entry saves it: 0-based columns, -1 for unused. */
 export interface ChartSpec {
   type: string;
   title: string;
@@ -31,7 +26,7 @@ export interface ChartSpec {
   categoryIndexes: number[];
 }
 
-/** 저장된 차트 한 벌을 읽는다. */
+/** Reads one saved chart. */
 function chartOf(raw: unknown): ChartSpec {
   const spec = (raw ?? {}) as Record<string, unknown>;
   const indexes = Array.isArray(spec.categoryIndexes) ? spec.categoryIndexes : [];
@@ -44,7 +39,7 @@ function chartOf(raw: unknown): ChartSpec {
   };
 }
 
-/** 어느 모양으로 담겨 있든 칸 배열로. */
+/** Cells as an array, whatever the shape. */
 function cellsOf(row: RawRow): Array<string | number> {
   const cells = Array.isArray(row) ? row : (row as { value?: unknown } | null)?.value;
   return Array.isArray(cells) ? (cells as Array<string | number>) : [];
@@ -56,18 +51,12 @@ export class Table {
   fields: string[];
   /** Data rows only; row 0 in block coordinates is `fields`. */
   rows: Array<Array<string | number>>;
-  /** 표에 딸린 차트들 — `테이블 차트 창 열기` 가 번호로 고른다. */
+  /** Charts of the table; `테이블 차트 창 열기` picks one by number. */
   charts: ChartSpec[] = [];
-  /** 담긴 것이 바뀔 때마다 오른다 — 열려 있는 창이 이것을 보고 다시 그린다. */
+  /** Bumped on every change; open windows redraw on it. */
   revision = 0;
 
-  /**
-   * 작품이 저장해 둔 표를 실행이 보는 모양으로 읽습니다.
-   *
-   * 엔트리는 표를 두 벌로 듭니다 — `data` 는 지금 값, `origin` 은 처음 값 — 그리고
-   * 정지할 때마다 `data` 를 `origin` 으로 되돌립니다(`DataTableSource` 의 stop 처리).
-   * 그래서 실행이 보는 것은 `origin` 이고, 그것이 비어 있을 때만 `data` 입니다.
-   */
+  /** Reads a saved table as running sees it: `origin` (Entry resets `data` to it on stop), else `data`. */
   static from(raw: RawTable): Table {
     const origin = Array.isArray(raw.origin) ? (raw.origin as RawRow[]) : [];
     const data = Array.isArray(raw.data) ? (raw.data as RawRow[]) : [];

@@ -1,9 +1,5 @@
 /**
- * @fileoverview 파일 목록을 zip 한 덩어리로 묶습니다 (store-and-deflate).
- *
- * 폴더가 아니라 **메모리에 든 것**을 묶으므로, 내보내기가 만든 페이지·작품·에셋을
- * 디스크에 한 번 펼치지 않고 그대로 담을 수 있습니다. 확장 묶기(`pack.ts`)는 폴더를
- * 훑어 이 함수에 넘깁니다.
+ * @fileoverview Zips in-memory files (store and deflate); `pack.ts` passes folder contents here.
  */
 import zlib from 'node:zlib';
 

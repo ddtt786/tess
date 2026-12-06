@@ -1,6 +1,6 @@
 /**
- * @fileoverview 소리 없이 돌릴 때 쓰는 재생기입니다. 헤드리스 실행과 속도 측정에
- * 씁니다 — 소리 크기와 재생 속도는 블록이 읽어 갈 수 있도록 값만 들고 있습니다.
+ * @fileoverview Silent audio engine for headless runs and benchmarks; keeps volume and speed
+ * as values for blocks to read.
  */
 import type { AudioEngine } from '../runtime/engine.ts';
 

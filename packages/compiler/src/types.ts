@@ -1,22 +1,19 @@
 /**
- * @fileoverview 엔트리 작품(project.json)의 핵심 자료 구조 및 컴파일러 내부 타입 정의입니다.
- * 
- * 엔트리 엔진이 직접 읽어들이는 형태를 따르며, 
- * 컴파일 과정에서만 사용되는 데이터들은 하단의 "컴파일러 내부 타입" 섹션에 정의되어 있습니다.
+ * @fileoverview Entry project.json structures as Entry reads them, plus compiler-internal types
+ * (see "Compiler internal types" below).
  */
 import type { Expr, FunctionDeclNode, ObjectNode, ParseRoot } from '@tess/parser';
 import type { CompilerHost } from './host.ts';
 
-/** 
- * 블록의 매개변수 슬롯에 들어갈 수 있는 값의 타입입니다. 
+/**
+ * Value a block param slot can hold.
  * @example
  * const param: EntryParam = "문자열 값";
  */
 export type EntryParam = EntryBlock | string | number | boolean | null;
 
-/** 
- * 엔트리 블록 하나의 데이터 구조입니다.
- * `statements` 속성은 C형 블록(예: 반복문) 안에 중첩된 블록 리스트를 보관합니다.
+/**
+ * One Entry block; `statements` holds nested block lists of C-shaped blocks (e.g. loops).
  * @example
  * const block: EntryBlock = { id: "ab12", type: "move_direction", params: [10], ... };
  */
@@ -37,8 +34,8 @@ export interface EntryBlock {
   comment?: EntryComment;
 }
 
-/** 
- * 특정 블록에 첨부된 메모(주석) 정보입니다. 
+/**
+ * Comment attached to a block.
  * @example
  * const comment: EntryComment = { value: "이 블록은 이동을 담당합니다.", visible: true, ... };
  */
@@ -67,7 +64,7 @@ export interface EntryMessage {
   name: string;
 }
 
-/** 엔트리에서 변수, 리스트, 슬라이드, 타이머, 대답을 구분하기 위해 내부적으로 사용하는 식별 타입입니다. */
+/** Entry's internal kind for variables, lists, slides, timer and answer. */
 export type VariableType = 'variable' | 'list' | 'slide' | 'timer' | 'answer';
 
 export interface EntryVariable {
@@ -100,8 +97,8 @@ export interface EntryTable {
   chart: unknown[];
 }
 
-/** 
- * 함수 호출 시 할당되고 종료 시 소멸하는 지역 변수입니다. 
+/**
+ * Local variable created on a function call and dropped on return.
  * @example
  * const local: FuncLocalVariable = { id: "loc1", name: "임시변수", value: 0 };
  */
@@ -124,7 +121,7 @@ export interface EntryPicture {
   name: string;
   filename: string;
   fileurl: string;
-  /** 같은 모양의 그림판 사본. 벡터로 그린 모양에만 있다. */
+  /** Raster copy of the same costume; vector-drawn costumes only. */
   pngurl?: string;
   imageType?: string;
   dimension?: { width: number; height: number };
@@ -140,11 +137,11 @@ export interface EntrySound {
   ext?: string;
 }
 
-/** 그림이나 소리 리소스를 모두 포함할 수 있는 공통 에셋 타입입니다. */
+/** Asset type covering pictures and sounds. */
 export type EntryAsset = EntryPicture & EntrySound;
 
-/** 
- * 오브젝트가 화면에 그려지는 위치, 크기, 회전 등의 속성 정보입니다. 
+/**
+ * Position, size and rotation of an object on stage.
  * @example
  * const entity: EntryEntity = { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 90, ... };
  */
@@ -206,11 +203,11 @@ export interface EntryProject {
 }
 
 // ============================================================================
-//  컴파일러 내부 타입
+//  Compiler internal types
 // ============================================================================
 
-/** 
- * 컴파일 중 발견된 소스 코드 내의 문제(에러 · 경고 · 주의) 정보입니다.
+/**
+ * A problem (error, warning or notice) found while compiling.
  * @example
  * const diag: CompileDiagnostic = { line: 10, column: 5, offset: 150, message: "구문 오류" };
  */
@@ -223,8 +220,8 @@ export interface CompileDiagnostic {
   detail?: string | null;
 }
 
-/** 
- * 생성된 블록이 원본 소스 코드의 어느 부분을 가리키는지 추적하기 위한 위치 정보입니다. 
+/**
+ * Source location a generated block came from.
  * @example
  * const span: SourceSpan = { file: "main.tess", line: 1, column: 0, endLine: 1, endColumn: 10 };
  */
@@ -238,8 +235,8 @@ export interface SourceSpan {
 
 export type SourceMap = Record<string, SourceSpan>;
 
-/** 
- * 빌드 결과물에 함께 포함되어 복사될 외부 에셋(그림, 소리 등) 파일의 경로 정보입니다.
+/**
+ * Asset file copied into the build output.
  * @example
  * const asset: AssetFile = { source: "./image.png", target: "temp/image/image.png" };
  */
@@ -248,15 +245,13 @@ export interface AssetFile {
   target: string;
 }
 
-/** 컴파일 파이프라인의 각 단계별 소요 시간입니다. */
+/** Time spent per compile pipeline stage. */
 export interface PhaseTiming {
   label: string;
   ms: number;
 }
 
-/** 
- * 최종 오브젝트로 조립되기 전, 컴파일 진행 중 상태의 오브젝트 정보입니다. 
- */
+/** An object while compiling, before final assembly. */
 export interface CompiledObject {
   id: string;
   key: string;
@@ -274,7 +269,7 @@ export interface CompiledObject {
   script: EntryBlock[][];
 }
 
-/** 컴파일이 진행 중인 상태의 사용자 정의 함수 정보입니다. */
+/** A user function while compiling. */
 export interface CompiledFunction {
   id: string;
   name: string;
@@ -294,19 +289,19 @@ export interface CompiledFunction {
   content?: EntryBlock[][];
 }
 
-/** 특정 식별자 이름이 사용된 시점에 어떤 종류의 변수로 해석되는지 나타냅니다. */
+/** Which kind of variable a name resolves to at its use. */
 export type VariableRef =
   | { kind: 'param'; name: string }
   | { kind: 'funcLocal'; name: string; id: string }
   | { kind: 'variable'; entry: EntryVariable; owner?: CompiledObject }
   | { kind: 'ambiguousLocal'; name: string; owners: string[] };
 
-/** 외부에서 특정 모양이나 소리 이름을 참조할 때의 탐색 결과입니다. */
+/** Lookup result for a costume or sound referenced by name. */
 export type ResourceRef =
   | { kind: 'found'; asset: EntryPicture | EntrySound }
   | { kind: 'ambiguous'; owners: string[] };
 
-/** 함수 본문을 컴파일할 때 필요한 매개변수와 지역 변수의 스코프 정보입니다. */
+/** Parameter and local scope for compiling a function body. */
 export interface FunctionScope {
   name: string;
   /** Parameter name -> the entry block type that reads it. */
@@ -315,7 +310,7 @@ export interface FunctionScope {
   localVars: Map<string, { id: string; displayName: string }>;
 }
 
-/** `compileProject` 실행 시 주입하는 컴파일 옵션 설정입니다. */
+/** Options passed to `compileProject`. */
 export interface CompileOptions {
   path?: string;
   assetDirs?: string[];
@@ -342,15 +337,15 @@ export interface CompileOptions {
   assetUrls?: boolean;
 }
 
-/** 파일 감시 모드(watch)에서 이미 분석된 구문 트리를 재사용하기 위한 캐시 상태입니다. */
+/** Cache of parsed trees reused in watch mode. */
 export interface CompileCache {
   asts: Map<string, { text: string; ast: ParseRoot }>;
   reused: number;
   parsed: number;
 }
 
-/** 
- * 단일 컴파일 실행 후 생성된 결과물 및 에러, 경고, 주의 내역입니다.
+/**
+ * Outputs, errors, warnings and notices of one compile.
  * @example
  * const result: CompileResult = { ok: true, project: myProject, errors: [], warnings: [], notices: [], assets: [], timings: [] };
  */
