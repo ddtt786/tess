@@ -32,6 +32,7 @@ import { Table } from './table.ts';
 import { LIST_OPS, ThreadStop, createOps, packedListOps, type ListOps, type Ops } from './ops.ts';
 import { SaveStore } from './save.ts';
 import { Extras } from './extras.ts';
+import { ExpansionBlocks, type ExpansionApi } from './expansion.ts';
 
 /**
  * Tick rate used when the project does not declare one. Entry drives its loop
@@ -180,6 +181,10 @@ export interface VmOptions {
   translator?: Translator | null;
   /** Answers the speech recognition blocks; without one they hear nothing. */
   recognizer?: SpeechRecognizer | null;
+  /** Reaches entry's `/api/expansionBlock/…`; without one the api blocks give their defaults. */
+  expansionApi?: ExpansionApi | null;
+  /** Function ids whose calls go to `onFunctionCall`, with their evaluated arguments. */
+  reportCalls?: ReadonlySet<string>;
   /** Overrides the project's own `speed`. Leave unset to follow the project. */
   fps?: number;
   /** Stage size in entry units; entry's own stage is 480×270. */
@@ -255,6 +260,11 @@ export class Vm implements Project {
   speech: SpeechEngine | null;
   translator: Translator | null;
   recognizer: SpeechRecognizer | null;
+  /** Weather, festival, disaster alert and guideline blocks. */
+  expansion: ExpansionBlocks;
+  /** Told of every call to a function in `reportCalls`, with its evaluated arguments. */
+  onFunctionCall: ((id: string, args: unknown[]) => void) | null = null;
+  readonly reportCalls: ReadonlySet<string>;
   renderer: Renderer | null;
   audio: AudioEngine | null;
   cast: typeof cast = cast;
@@ -357,6 +367,8 @@ export class Vm implements Project {
     this.speech = options.speech ?? null;
     this.translator = options.translator ?? null;
     this.recognizer = options.recognizer ?? null;
+    this.expansion = new ExpansionBlocks(options.expansionApi ?? null);
+    this.reportCalls = options.reportCalls ?? new Set();
     this.requestedFps = options.fps;
     this.frameRate = options.fps ?? DEFAULT_FPS;
     if (options.stageWidth && options.stageHeight) {
@@ -567,6 +579,7 @@ export class Vm implements Project {
       messages: this.messages,
       tables: this.tables,
       directCalls: this.fastPaths,
+      reportCalls: this.reportCalls,
     };
     this.compileInput = input;
     const codegen = new Codegen(input);
@@ -775,6 +788,7 @@ export class Vm implements Project {
       messages: this.messages,
       tables: this.tables,
       directCalls: this.wantsFastPaths(),
+      reportCalls: this.reportCalls,
     };
     return new Codegen(input).compile().source;
   }

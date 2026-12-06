@@ -174,8 +174,18 @@ tessvm 은 **프레임 쪽은 따르고, `반복 중단하기` 쪽은 따르지 
 자리를 차지합니다. 빈 칸을 걸러내면 그 뒤 인자가 전부 한 칸씩 밀립니다.
 
 ```ts
-const args = block.params.map((param) => this.raw(param));
+const list = `[${block.params.map((param) => this.raw(param)).join(', ')}]`;
+const args = this.reported.has(index) ? `O.funcCall(${literal(id)}, ${list})` : list;
 ```
+
+`CompileInput.reportCalls`(= `VmOptions.reportCalls`, 함수 id 집합)에 든 함수만 인자 배열이
+`O.funcCall` 을 지나며 `vm.onFunctionCall(id, args)` 로 알려지고, 같은 배열이 그대로 본체로
+갑니다. 확장의 대리 `window.Entry` 가 `$` 함수 호출을 다른 확장에 넘길 때 씁니다
+(AI_EXTENSION.md "`$` 변수 공유 확장"). 집합이 비어 있으면 생성 코드는 바뀌지 않습니다.
+
+엔트리는 실행을 시작할 때 변수 스냅숏을 뜨지만 tessvm 은 불러올 때 뜹니다. 멈춰 있는 동안
+바깥에서 넣은 값이 실행에도 남아야 할 때는 `Variable.setStartValue`·`setStartArray` 로 값과
+스냅숏을 함께 바꿉니다.
 
 ### 끝없는 재귀는 작품을 멈추지 않는다
 
@@ -1858,9 +1868,6 @@ playentry 의 `__NEXT_DATA__` 에서 읽어 넘깁니다(AI_EXTENSION.md).
 
 `tessvm check <파일>` 이 그 작품에서 못 도는 블록을 세어 줍니다. 종류로 나누면 이렇습니다.
 
-- **확장 블록** — 날씨·축제·재난문자·국민행동요령(12종). playentry.org 의 서버에서 자료를
-  받아 오는 블록이라 그 API 없이는 값을 만들 수 없습니다. 지금은 값을 돌려주지 않고
-  (`undefined`) 실행은 계속합니다.
 - **인공지능·하드웨어 블록** — 비디오 감지·얼굴/사람/손 인식·사물 인식(MediaPipe),
   모델 학습(`ai_learning`), 각종 로봇. 번역·읽어주기·음성 인식(§18.1)은 동작합니다.
 - **표 저장하기** — 만들기 화면이 있어야 하는 블록이라 실행 중에는 아무 일도 하지
@@ -1873,7 +1880,31 @@ playentry 의 `__NEXT_DATA__` 에서 읽어 넘깁니다(AI_EXTENSION.md).
   자리표시자 문자열로 둡니다. 실제로 쓰이는 두 가지는 따로 읽습니다 — 값 칸의
   `이번 반복 건너뛰기`는 `skip`(§2), 값 칸의 소리 블록은 `1`(§2 의 '소리 다 받았나')
   입니다.
-- **표 저장하기**와 확장 블록, 위의 값 칸 말고는 알려진 미구현은 없습니다.
+- **강의 · 미로 · 주니어 블록** — `class: 'checker'`(`check_lecture_goal`·`register_score` 등),
+  `maze_*`·`jr_*`·`ai_*`(학습 과제 게임)·`hidden*` 은 학습 과제 화면에서만 쓰이고 일반 작품에는
+  나오지 않아 옮기지 않습니다.
+- **표 저장하기**와 위의 값 칸 말고는 알려진 미구현은 없습니다. 확장 블록은 §18.2 입니다.
+
+**전수 점검** — 엔트리 4.0.26 의 `playground/blocks/*.js` 와 `block_entry.js` 에서 `skeleton` 을
+가진 하드웨어 밖 블록 559종을 엔트리 자체(`new Entry.Code([[def]]).toJSON()`)로 기본 모양을
+뽑아, 하나씩 확장과 같은 길(디컴파일 → Tess → 컴파일 → `vm.load`)에 넣었습니다. 팔레트에 있는
+블록은 모두 지나갑니다. 남는 것은 위의 인공지능(학습·영상 인식)과 강의·미로·주니어, 블록이
+아닌 팔레트 제목·단추·하드웨어 안내뿐입니다. 옛 작품에만 남은 블록 17종은 디컴파일러가 같은
+일을 하는 지금 블록으로 바꿔 읽습니다(`packages/decompiler/src/legacy.ts`):
+
+| 옛 블록 | 읽는 모양 | 비고 |
+| ------- | --------- | ---- |
+| `rotate_by_angle` · `rotate_by_angle_dropdown` | `rotate_relative` | |
+| `see_angle` · `rotate_direction` | `direction_absolute` · `direction_relative` | |
+| `see_angle_direction` | `rotate_absolute(값 - 방향)` | 회전 += 값 − (방향 + 회전) |
+| `rotate_by_angle_time` | `rotate_by_time(슬롯1, 슬롯1)` | 엔트리는 시간·각도를 같은 슬롯에서 읽음 · 빈 슬롯이면 아무것도 안 함 |
+| `get_rotation_direction` | `coordinate_object(self, rotation/direction)` | |
+| `change_to_nth_shape` | `change_to_some_shape(get_pictures)` | |
+| `set_effect_volume` | `add_effect_amount` | `opacity` 는 `transparency` 에 `0 - 값` |
+| `set_opacity` · `change_opacity` (붓) | `set_brush_tranparency(100 - 값)` · `change_brush_transparency(0 - 값)` | 붓은 예전엔 불투명도, 지금은 투명도를 들고 있음 |
+| `sound_something*` 넷 | `sound_something*_with_block(get_sounds)` | |
+| `boolean_comparison` | `boolean_basic_operator(왼 - 0, 비교, 오른 - 0)` | 양쪽을 수로 비교 · `BIGGER`/`SMALLER` → `GREATER`/`LESS` |
+| `set_object_order` | (없앰) | 엔트리에서도 아무 일도 하지 않음 |
 
 ### 18.1 음성 인식 — `SpeechRecognizer`
 
@@ -1907,6 +1938,42 @@ playentry 의 `__NEXT_DATA__` 에서 읽어 넘깁니다(AI_EXTENSION.md).
   플레이어 위에 `듣는 중` 표시가 붙습니다. 인식이 끝나면 마이크를 놓습니다 — 다만
   `get_microphone_volume` 을 쓴 작품은 멈출 때까지 열어 두고 `마이크 켜짐` 을 보여 줍니다.
 - 테스트: `test/tessvm-speech.test.ts`(컴파일·되돌리기·대기·자르기·동시 실행·거절·멈춤·프레임 읽기).
+
+### 18.2 확장 블록 — `/api/expansionBlock/…`
+
+날씨(21종 + `get_korea_area_code`)·행사(2)·재난문자(3)·국민행동요령(6)·행동요령(4)은
+`runtime/expansion.ts` 의 `ExpansionBlocks` 가 엔트리 `block_expansion_*.js` 의 `func` 와 같은
+계산으로 답합니다. 코드 생성은 `(yield* O.expansion(type, [params…]))` 로, 번역처럼 답이 올
+때까지 스크립트가 기다립니다. 이 블록을 쓰는 함수는 `yield` 가 있으므로 직접 호출 대상이
+아닙니다. 지역표는 엔트리 소스에서 뽑은 `runtime/expansion-areas.ts` 입니다.
+
+**네트워크:** `VmOptions.expansionApi`(`ExpansionApi.get(path)`). 웹은 `web/expansion-api.ts`
+가 같은 출처로 부르고(3초, 400 이상은 실패 — `callApi` 와 같음), `tessvm run` 서버는
+`expansionTarget` 의 허용 목록만 playentry 로 넘깁니다. 없으면 모두 기본값입니다.
+
+**엔트리와 맞춘 점:**
+
+| 항목 | 동작 |
+| --- | --- |
+| 캐시 | `callApi` 는 키로 메모해 두고, 한 번이라도 실패하면 **전부** 버립니다. 같은 규칙. 날씨는 `week`/`hour`/`now` 세 요청(각 1~22MB)이 페이지 동안 한 번씩 |
+| 날짜 | `weather.date`·`localDate` 는 작품을 불러온 날. `getDate` 는 어제~6일 뒤, 모르는 값은 오늘 |
+| 시간 | `localDate + pad2(t - t%3)`, `00` 은 `03`. 응답의 시간 키가 9자리라 실제로는 맞는 키가 없어 엔트리도 기본값(0)을 냄 |
+| 실패 | `defaultData`(최고·최저 0, 하늘 `구름조금`/`2`, 바람 `W`, 미세먼지 0 `좋음`) |
+| 판단 | `apiFail.week` 면 하늘 판단은 무조건 참, `apiFail.now` 면 미세먼지 판단이 참 |
+| 시군구 `all` | 도 전체 코드(`locationData.initialData[1]`) |
+| 행사 | `count`: `list=N` 의 `totalCount`. n번째: `page=floor((n-1)/10)+1`, 그 쪽의 `n%10 \|\| 10` 번째. `area` 는 `sub[sigungucode-1]`, 개요·홈페이지는 상세 요청 뒤 html 을 글자만 |
+| 재난문자 | 키가 `disasterAlert-요일-시` 라 한 시간마다 다시 받음. 단계 필터 `안전안내/위급재난/긴급재난`. 날짜는 `toLocaleString()` |
+| 국민행동요령 | `body` 에서 `actRmks` 있고 `safety_cate3` 가 같은 것 |
+| 행동요령 | 서버가 `{"message":"deprecated"}` 를 주므로 개수 0, 읽기는 `Lang.Blocks.deprecated` |
+
+**엔트리와 다른 점:** 엔트리가 `undefined` 를 내거나 예외로 멈추는 자리(재난문자 읽기 실패,
+행사 번호 1 미만, 모르는 지역)는 빈 글자·`정보없음`·0·거짓을 냅니다. 작품 화면에
+`undefined` 가 찍히지 않게 하기 위함입니다.
+
+측정(확장, playentry.org, 2026-12): 날씨 첫 요청 0.5초(week)·1.7초(hour), 그 뒤 0ms. 행사
+`sigungucode` 가 빈 값으로 오고 상세 요청은 서버 오류라, 엔트리에서도 지역·개요는 `정보없음`.
+재난문자는 서버가 400 을 줘서 개수 0. 테스트: `test/tessvm-expansion.test.ts`,
+`test/security.test.ts`(허용 목록).
 
 ## 19. 판단이 필요했던 지점
 

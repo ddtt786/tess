@@ -3,6 +3,7 @@
  * Frame boundaries become `yield`; literals fold at compile time; names resolve to array indices.
  */
 import { SAVE_FUNCTIONS, functionLabel, saveFunctionKind } from '../runtime/save.ts';
+import { EXPANSION_API_BLOCKS } from '../runtime/expansion.ts';
 
 /** A block as it appears in `project.json`. */
 export interface RawBlock {
@@ -28,6 +29,8 @@ export interface CompileInput {
   tables: Array<{ id: string }>;
   /** Compiles functions that never give up a frame and never recurse as plain functions. */
   directCalls?: boolean;
+  /** Function ids whose calls are reported through `O.funcCall`. */
+  reportCalls?: ReadonlySet<string>;
 }
 
 export interface ScriptPlan {
@@ -231,6 +234,8 @@ export class Codegen {
   private readonly funcIndex = new Map<string, number>();
   private readonly tableIndex = new Map<string, number>();
   private readonly localVarIds = new Set<string>();
+  /** Indexes of the functions in `reportCalls`. */
+  private readonly reported = new Set<number>();
   private readonly plans: ScriptPlan[] = [];
   private readonly bodies: string[] = [];
   private readonly functionSources: string[] = [];
@@ -267,6 +272,7 @@ export class Codegen {
     });
     input.functions.forEach((fn, index) => {
       this.funcIndex.set(fn.id, index);
+      if (input.reportCalls?.has(fn.id)) this.reported.add(index);
       for (const local of fn.localVariables ?? []) {
         this.localVarIds.add(local.id);
       }
@@ -1137,6 +1143,10 @@ export class Codegen {
       case 'check_language':
         return { code: `(yield* O.detectLanguage(${this.str(p[0])}))`, kind: 'str' };
 
+      // ----- expansion api blocks -----
+      case 'get_korea_area_code':
+        return { code: `O.koreaAreaCode(${this.field(p[0])}, ${this.field(p[1])})`, kind: 'str' };
+
       // ----- speech recognition -----
       case 'speech_to_text_get_value':
         return { code: 'O.sttValue()', kind: 'str' };
@@ -1250,6 +1260,14 @@ export class Codegen {
         if (block.type.startsWith('func_')) {
           return { code: this.callFunction(block, '', true).code, kind: 'any' };
         }
+        // Entry's `/api/expansionBlock/…` blocks wait on the answer like a function call.
+        if (EXPANSION_API_BLOCKS.has(block.type)) {
+          const args = p.map((param) => (isBlock(param) ? this.raw(param) : literal(param ?? null)));
+          return {
+            code: `(yield* O.expansion(${literal(block.type)}, [${args.join(', ')}]))`,
+            kind: block.type.startsWith('check_') ? 'bool' : 'any',
+          };
+        }
         const slot = this.paramSlots?.get(block.type);
         if (slot !== undefined) {
           return { code: `P[${slot}]`, kind: 'any' };
@@ -1307,17 +1325,18 @@ export class Codegen {
     // Entry hands the function every slot of the call block in order and the
     // body reads them by declaration index (`register.params[paramMap[type]]`).
     // Dropping empty slots would shift every argument after them.
-    const args = block.params.map((param) => this.raw(param));
+    const list = `[${block.params.map((param) => this.raw(param)).join(', ')}]`;
+    const args = this.reported.has(index) ? `O.funcCall(${literal(id)}, ${list})` : list;
     // A plain function is called directly. Any other call is yielded so the
     // thread runs it on its own stack, which costs no JS stack.
     let call: string;
     if (this.directPass) {
       this.directPass.callees.add(index);
-      call = `FP[${index}](e, th, [${args.join(', ')}])`;
+      call = `FP[${index}](e, th, ${args})`;
     } else if (this.direct?.has(index)) {
-      call = `FP[${index}](e, th, [${args.join(', ')}])`;
+      call = `FP[${index}](e, th, ${args})`;
     } else {
-      call = `(yield F[${index}](e, th, [${args.join(', ')}]))`;
+      call = `(yield F[${index}](e, th, ${args}))`;
     }
     return { code: asValue ? call : `${ind}${call};\n` };
   }

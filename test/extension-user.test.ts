@@ -140,6 +140,7 @@ test('열린 실행기는 로그인 변경을 반영하고 갱신 주기 전 실
     toTessProject: () => ({ project: { variables: [] }, dropped: [] }),
     pairStoredVariables: () => [], skipLikePrompts: () => ({ gates: 0, timed: 0, redirects: [] }),
     bridgeSaveStore: () => ({}),
+    wantsEntryBridge: () => false, pairFunctions: () => new Map(), bridgedCalls: () => new Set(), mountEntryBridge: () => null,
     CloudClient: class { setChangeListener() {} setBeforeChangeListener() {} async connect() {} dispose() {} },
     requestAnimationFrame: (callback: () => void) => { callback(); return 0; },
     setInterval(callback: () => void) { tick = callback; return 1; },

@@ -56,3 +56,34 @@ observer.observe(document.documentElement, {
   attributeFilter: ['data-tess-project', 'data-tessvm-project', 'data-tessvm-svg', 'data-tessvm-mask', 'data-tessvm-notice', 'data-tessvm-likes'],
 });
 scan();
+
+/**
+ * Entry's own runner, wherever a held frame shows it, says through its
+ * `Entry.engine` whether it is running; the swap button back to tessvm is shown
+ * only while it is not.
+ */
+const running = new WeakMap<HTMLIFrameElement, string>();
+const report = (project: string, now: boolean) =>
+  window.postMessage({ __tessvm: 'vanilla-running', project, running: now }, location.origin);
+window.setInterval(() => {
+  for (const frame of document.querySelectorAll<HTMLIFrameElement>('iframe[data-tessvm-held]')) {
+    const project = /\/iframe\/([^/?#]+)/.exec(frame.getAttribute('src') ?? '')?.[1];
+    let now = false;
+    try {
+      const state = (frame.contentWindow as { Entry?: { engine?: { state?: string } } } | null)?.Entry?.engine?.state;
+      now = Boolean(project) && (state === 'run' || state === 'pause');
+    } catch {
+      now = false;
+    }
+    // The project that was running, so a frame emptied mid-run still reports the stop.
+    const was = running.get(frame);
+    if (now && was !== project) {
+      if (was) report(was, false);
+      running.set(frame, project!);
+      report(project!, true);
+    } else if (!now && was) {
+      running.delete(frame);
+      report(was, false);
+    }
+  }
+}, 250);

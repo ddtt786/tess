@@ -3257,3 +3257,27 @@ test('is_type 블록을 type() == ... 으로 되돌린다', () => {
   const compiled = compileProject(result.source, { path: 'main.tess' });
   assert.deepEqual(compiled.errors.map((error) => error.message), []);
 });
+
+test('옛 작품에만 남은 블록은 같은 일을 하는 지금 블록으로 읽는다', () => {
+  const project = minimalProject();
+  const n = (value: string) => ({ type: 'number', params: [value] });
+  const stack = [
+    { type: 'when_run_button_click', params: [null], statements: [] },
+    { type: 'rotate_by_angle', params: [n('15'), null] },
+    { type: 'see_angle', params: [n('90'), null] },
+    { type: 'rotate_direction', params: [n('5'), null] },
+    { type: 'set_object_order', params: ['obj1', null] },
+    { type: 'set_effect_volume', params: ['opacity', n('20'), null] },
+    { type: 'repeat_basic', params: [n('2'), null], statements: [[{ type: 'rotate_by_angle_dropdown', params: ['45', null] }]] },
+  ];
+  project.objects[0].script = JSON.stringify([stack]);
+  const result = decompileProject(project, []);
+  const fragments = result.assets.filter((asset) => asset.path.endsWith('.tess'));
+  const body = fragments.map((asset) => new TextDecoder().decode(asset.data as Uint8Array)).join('\n');
+  assert.match(body, /turn 15/);
+  assert.match(body, /way = 90/);
+  assert.match(body, /steer 5/);
+  assert.match(body, /effect_alpha \+= \(0 - 20\)/, '불투명도를 올리면 투명도는 내려갑니다');
+  assert.match(body, /turn 45/, '묶음 안의 블록도 바꿉니다');
+  assert.ok(![...result.warnings].some((warning) => /set_object_order|rotate_by_angle/.test(String(warning))));
+});

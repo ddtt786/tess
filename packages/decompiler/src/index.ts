@@ -12,6 +12,7 @@ import type {
   FunctionField, FunctionInfo, FunctionLocal, ObjectInfo, RawBlock, RawEntity,
   ResourceInfo, TableInfo, TarEntry, VarInfo,
 } from './types.ts';
+import { modernizeLegacyBlocks } from './legacy.ts';
 
 const REVERSE_KEY_NAME: Record<string, string> = {};
 for (const [name, code] of Object.entries(KEY_CODES)) {
@@ -154,6 +155,7 @@ export function decompileProject(
   entries: TarEntry[],
   options: DecompileOptions = {},
 ): DecompileResult {
+  project = modernizeLegacyBlocks(project);
   const ctx = buildContext(project, entries, options);
 
   const lines: string[] = [];

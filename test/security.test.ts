@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { compileProject } from '@tess/compiler';
 import { Codegen, Vm, serveVm } from '@tess/vm';
 import { serveProject } from '@tess/player';
-import { papagoTarget } from '../packages/tessvm/src/node/server.ts';
+import { expansionTarget, papagoTarget } from '../packages/tessvm/src/node/server.ts';
 import { decompileEnt, decompileProject } from '@tess/decompiler';
 import { parse } from '@tess/parser';
 import { tessComment, tessCommentLines, tessString, tessToken } from '../packages/decompiler/src/ident.ts';
@@ -685,6 +685,27 @@ test('번역 주소는 정해진 끝점만 playentry 로 넘어간다', () => {
   assert.equal(papagoTarget('/api/expansionBlock/papago/translate/n2mt/extra'), null);
   assert.equal(papagoTarget('//evil.example/api/expansionBlock/papago/translate/n2mt'), null);
   assert.equal(papagoTarget('/api/expansionBlock/papago/'), null);
+});
+
+test('확장 블록 주소는 날씨·행사·재난·행동요령 끝점만 playentry 로 넘어간다', () => {
+  const entry = 'https://playentry.org';
+  for (const ok of [
+    '/api/expansionBlock/weather/now', '/api/expansionBlock/weather/week', '/api/expansionBlock/weather/hour',
+    '/api/expansionBlock/disasterAlert', '/api/expansionBlock/ko/festival/3035607',
+    '/api/expansionBlock/behaviorConduct/01/01001', '/api/expansionBlock/emergencyActionGuidelines/03/03002',
+    '/api/expansionBlock/ko/festival?area=1&month=12&list=N', '/api/expansionBlock/ko/festival?area=31&month=1&page=2',
+  ]) {
+    assert.equal(expansionTarget(ok), entry + ok, ok);
+  }
+  for (const bad of [
+    '/api/expansionBlock/weather/today', '/api/expansionBlock/weather/now?x=1',
+    '/api/expansionBlock/weather/%2e%2e/%2e%2e/graphql', '/api/expansionBlock/weather/../../graphql',
+    '/api/expansionBlock/ko/festival?area=1&month=12', '/api/expansionBlock/ko/festival?area=1&month=12&list=N&x=1',
+    '/api/expansionBlock/ko/festival/abc', '/api/expansionBlock/behaviorConduct/01/01001/x',
+    '//evil.example/api/expansionBlock/weather/now', '/graphql',
+  ]) {
+    assert.equal(expansionTarget(bad), null, bad);
+  }
 });
 
 async function withPlayerServer(body: (port: number) => Promise<void>) {

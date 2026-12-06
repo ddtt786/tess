@@ -6,6 +6,7 @@ import { Vm, type EntryProjectLike, type EntryUser, type VariableStore } from '.
 import { PixiRenderer } from '../render/renderer.ts';
 import { EntryTtsEngine, WebAudioEngine } from '../audio/sound.ts';
 import { EntryTranslator } from './translate.ts';
+import { EntryExpansionApi } from './expansion-api.ts';
 import { EntrySpeechRecognizer } from './speech-recognition.ts';
 import { mountChartWindow } from './chart-view.ts';
 import { LIST_MIN_SIZE } from '../render/overlay.ts';
@@ -22,6 +23,8 @@ export interface BootOptions {
   container?: HTMLElement;
   /** Off by default — a work waits to be started, the way entry's player does. */
   autoStart?: boolean;
+  /** Function ids whose calls go to `vm.onFunctionCall`. */
+  reportCalls?: ReadonlySet<string>;
   /**
    * Scene a run starts on, by id or by name. Left unset, a work starts at its
    * first scene; an editor passes the scene being worked on.
@@ -298,6 +301,8 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
     audio,
     speech: new EntryTtsEngine(),
     translator: new EntryTranslator(),
+    expansionApi: new EntryExpansionApi(),
+    reportCalls: options.reportCalls,
     fps: options.fps,
     boost,
     touch,

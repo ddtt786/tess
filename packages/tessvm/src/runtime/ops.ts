@@ -16,6 +16,7 @@ import {
 import { cellToRowCol, columnIndex } from './table.ts';
 import { GUEST, maskedUserId } from './engine.ts';
 import type { Vm } from './engine.ts';
+import { koreaAreaCode } from './expansion.ts';
 
 export type Ops = ReturnType<typeof createOps>;
 
@@ -1359,6 +1360,34 @@ export function createOps(vm: Vm) {
       }
       const code = yield* settle(answer, '');
       return LANGUAGE_NAMES[code] ?? UNKNOWN_SENTENCE;
+    },
+
+    // -----------------------------------------------------------------------
+    //  Expansion api blocks
+    // -----------------------------------------------------------------------
+    /** Weather, festival, disaster alert and guideline blocks; the script waits for the answer. */
+    *expansion(type: string, args: unknown[]): Generator<number, string | number | boolean> {
+      let value: string | number | boolean = '';
+      let done = false;
+      void vm.expansion.call(type, args).then(
+        (result) => { value = result; done = true; },
+        () => { done = true; },
+      );
+      while (!done) {
+        yield 0;
+      }
+      return value;
+    },
+
+    /** `get_korea_area_code`: the area code, or '' where Entry finds none. */
+    koreaAreaCode(state: unknown, sub: unknown): string {
+      return koreaAreaCode(String(state), String(sub)) ?? '';
+    },
+
+    /** Reports a call to a function in `vm.reportCalls`, then hands its arguments on unchanged. */
+    funcCall(id: string, args: unknown[]): unknown[] {
+      vm.onFunctionCall?.(id, args);
+      return args;
     },
 
     // -----------------------------------------------------------------------

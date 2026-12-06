@@ -587,6 +587,121 @@
   background: rgba(255, 255, 255, 0.92);
 }
 
+/* ------------------------------------------------ switching runners */
+/* Bottom-left over the start screen (vanilla) or over entry's own frame (tessvm):
+   a paper badge whose words slide out on hover. Plain pixels and explicit resets,
+   since the swap to tessvm sits in the host page outside `.tessvm-player`. */
+.tessvm-runner-swap {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  max-width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 19px 16px 20px 15px;
+  background: #fbfaf4;
+  box-shadow: inset 0 0 0 1.5px #1e2b24, 0 3px 10px rgba(30, 43, 36, 0.22);
+  color: #1e2b24;
+  font: 600 13px/1 'Noto Sans KR', 'Nanum Gothic', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  letter-spacing: 0;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: max-width 0.24s steps(4, end);
+}
+
+.tessvm-runner-swap.is-tessvm {
+  bottom: 56px;
+}
+
+.tessvm-runner-swap:hover,
+.tessvm-runner-swap:focus-visible {
+  max-width: 180px;
+  outline: none;
+}
+
+.tessvm-runner-swap:focus-visible {
+  box-shadow: inset 0 0 0 1.5px #1e2b24, 0 0 0 3px rgba(22, 215, 153, 0.55);
+}
+
+.tessvm-runner-swap svg {
+  flex: none;
+  display: block;
+  width: 36px;
+  height: 36px;
+  overflow: visible;
+}
+
+.tessvm-runner-swap span {
+  padding: 0 14px 0 1px;
+  background: linear-gradient(transparent 52%, rgba(22, 215, 153, 0.42) 52%, rgba(22, 215, 153, 0.42) 90%, transparent 90%) 0 0 / calc(100% - 14px) 100% no-repeat;
+}
+
+.tessvm-swap-petals path {
+  fill: #f7ecc0;
+  stroke: #1e2b24;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.tessvm-swap-heart {
+  fill: #d99a0b;
+  stroke: #1e2b24;
+  stroke-width: 1.3;
+}
+
+.tessvm-swap-t path {
+  fill: none;
+  stroke: #1e2b24;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+/* Still until hovered: the petals turn in steps, the t fidgets on its foot. */
+.tessvm-swap-petals,
+.tessvm-swap-t {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.tessvm-swap-t {
+  transform-origin: 50% 100%;
+}
+
+.tessvm-runner-swap:hover .tessvm-swap-petals,
+.tessvm-runner-swap:focus-visible .tessvm-swap-petals {
+  animation: tessvm-petals 1.2s steps(1, end) infinite;
+}
+
+.tessvm-runner-swap:hover .tessvm-swap-t,
+.tessvm-runner-swap:focus-visible .tessvm-swap-t {
+  animation: tessvm-wiggle 1.2s steps(1, end) infinite;
+}
+
+@keyframes tessvm-petals {
+  0% {
+    transform: none;
+  }
+
+  25% {
+    transform: rotate(12deg);
+  }
+
+  50% {
+    transform: rotate(24deg) scale(1.04);
+  }
+
+  75% {
+    transform: rotate(36deg);
+  }
+}
+
 /* ------------------------------------------------ the right-click menu */
 /* Sizes here are plain pixels, not stage fractions: this is the runner talking
    to the viewer, not a part of the work's picture. Each rule also outweighs the
@@ -677,7 +792,13 @@
 
   .tessvm-switch-pill,
   .tessvm-switch-knob,
-  .tessvm-line-ink {
+  .tessvm-line-ink,
+  .tessvm-runner-swap {
     transition: none;
+  }
+
+  .tessvm-runner-swap:hover .tessvm-swap-petals,
+  .tessvm-runner-swap:hover .tessvm-swap-t {
+    animation: none;
   }
 }

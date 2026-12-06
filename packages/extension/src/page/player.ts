@@ -18,6 +18,18 @@ import { CloudClient } from "./cloud.ts";
 import { pairStoredVariables, toTessProject } from "./tess-project.ts";
 import { skipLikePrompts } from "./like-prompt.ts";
 import { signedInUser } from "./signed-in.ts";
+import { bridgedCalls, mountEntryBridge, pairFunctions, wantsEntryBridge, type EntryBridge } from "./entry-bridge.ts";
+
+/** A work holding this variable starts on entry's own runner. */
+const VANILLA_VARIABLE = "$VANILLA";
+
+/** A pen-drawn five-petal flower in a 34-unit box, the face of the vanilla button. */
+const FLOWER_ICON =
+  '<svg viewBox="0 0 34 34" aria-hidden="true"><g class="tessvm-swap-petals">' +
+  [0, 72, 144, 216, 288]
+    .map((turn) => `<path transform="rotate(${turn} 17 17)" d="M17 16.4 C 13.6 13.2, 13.9 8.2, 17 6.4 C 20.1 8.2, 20.4 13.2, 17 16.4 Z"/>`)
+    .join("") +
+  '</g><circle class="tessvm-swap-heart" cx="17" cy="17" r="3.1"/></svg>';
 
 /** Pen-drawn control icons in a 24-unit box. */
 const pen = (d: string) =>
@@ -283,6 +295,16 @@ export function mountPlayer(
   startButton.title = "시작하기";
   startButton.setAttribute("aria-label", "시작하기");
   startButton.innerHTML = START_ICON;
+  // Bottom-left: play this work once on entry's own runner instead.
+  const vanillaButton = el("button", "tessvm-runner-swap is-vanilla", cover);
+  vanillaButton.type = "button";
+  vanillaButton.setAttribute("aria-label", "바닐라로 실행");
+  vanillaButton.innerHTML = `${FLOWER_ICON}<span>바닐라로 실행</span>`;
+  // Shown with the start button, once the work has loaded.
+  vanillaButton.hidden = true;
+  const useVanilla = () =>
+    window.postMessage({ __tessvm: "use-vanilla", project: projectId }, location.origin);
+  vanillaButton.onclick = useVanilla;
   const loader = el("div", "tessvm-loader", cover);
   const status = el("div", "tessvm-status", loader);
   status.setAttribute("role", "status");
@@ -348,6 +370,7 @@ export function mountPlayer(
   let disposed = false;
   let onTick: (() => void) | null = null;
   let menu: { close(): void; dispose(): void } | null = null;
+  let bridge: EntryBridge | null = null;
 
   /** The row's text sits in a span so the highlighter follows its lines. */
   const writeRow = (text: string) => {
@@ -393,6 +416,8 @@ export function mountPlayer(
     clearInterval(timer);
     menu?.dispose();
     onTick = null;
+    bridge?.dispose();
+    bridge = null;
     document.removeEventListener("fullscreenchange", onFullscreen);
     handle?.dispose();
     cloudStore?.dispose();
@@ -466,6 +491,13 @@ export function mountPlayer(
     if (disposed) {
       return;
     }
+    // Unless the viewer already chose tessvm on entry's screen.
+    if (host.dataset.tessvmRunner !== "tessvm"
+        && (work.variables ?? []).some((variable: { name?: unknown }) => variable.name === VANILLA_VARIABLE)) {
+      setStatus("");
+      useVanilla();
+      return;
+    }
     const thumb = thumbUrl(work.thumb);
     if (thumb) {
       cover.style.backgroundImage = `url("${thumb}")`;
@@ -504,6 +536,10 @@ export function mountPlayer(
       }
     }
     setStatus("실행기를 준비하는 중");
+    // A work made for `$` variable sharing reports its `$` function calls to `window.Entry`.
+    const functionPairs = wantsEntryBridge(work)
+      ? pairFunctions(work, built.project as Parameters<typeof pairFunctions>[1])
+      : null;
 
     const tessIdToEntryId = new Map<string, string>();
     const entryIdToTessId = new Map<string, string>();
@@ -553,6 +589,7 @@ export function mountPlayer(
         container: view,
         sceneRedirects,
         autoStart: false,
+        reportCalls: functionPairs ? bridgedCalls(functionPairs) : undefined,
         keyTarget: root,
         boost: false,
         svg,
@@ -580,8 +617,9 @@ export function mountPlayer(
     }
     setStatus("");
     startButton.hidden = false;
+    vanillaButton.hidden = false;
     reportUnsupported(handle);
-    ready(handle);
+    ready(handle, functionPairs);
   }
 
   /**
@@ -616,7 +654,7 @@ export function mountPlayer(
     }
   }
 
-  function ready(live: TessVmHandle): void {
+  function ready(live: TessVmHandle, functionPairs: ReturnType<typeof pairFunctions> | null): void {
     syncUser(live);
     const seen = new Set<string>();
     let shown = "";
@@ -636,7 +674,7 @@ export function mountPlayer(
       }
       coords.textContent = `X: ${Math.round(live.vm.mouseX)}  Y: ${Math.round(live.vm.mouseY)}`;
     };
-    const start = () => {
+    const run = () => {
       if (disposed) return;
       syncUser(live);
       clearError();
@@ -645,10 +683,15 @@ export function mountPlayer(
       root.focus({ preventScroll: true });
       showState();
     };
-    const stop = () => {
+    const halt = () => {
       live.stop();
       showState();
     };
+    // With `window.Entry` in place, start and stop go through its engine toggles,
+    // which the sharing script wraps.
+    bridge = functionPairs ? mountEntryBridge(projectId, live.vm, functionPairs, run, halt) : null;
+    const start = () => (bridge ? bridge.engine.toggleRun() : run());
+    const stop = () => (bridge ? bridge.engine.toggleStop() : halt());
 
     // Entry stops the whole work on a script error and pops a toast. The work
     // goes back to its start screen here instead, with the reason written small

@@ -134,6 +134,37 @@ export function papagoTarget(raw: string): string | null {
     : null;
 }
 
+/** The expansion api paths the weather, festival, alert and guideline blocks call. */
+const EXPANSION_PATHS = [
+  /^\/api\/expansionBlock\/weather\/(?:week|hour|now)$/,
+  /^\/api\/expansionBlock\/disasterAlert$/,
+  /^\/api\/expansionBlock\/ko\/festival\/\d{1,12}$/,
+  /^\/api\/expansionBlock\/behaviorConduct\/\d{2}\/\d{5}$/,
+  /^\/api\/expansionBlock\/emergencyActionGuidelines\/\d{2}\/\d{5}$/,
+];
+/** The festival list query: `area`, `month`, then `list=N` or `page`. */
+const FESTIVAL_QUERY = /^\?area=\d{1,3}&month=\d{1,2}&(?:list=N|page=\d{1,6})$/;
+
+/** The entry url an expansion block request goes to, or null for anything else. */
+export function expansionTarget(raw: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw, ENTRY_ORIGIN);
+  } catch {
+    return null;
+  }
+  if (parsed.origin !== ENTRY_ORIGIN) {
+    return null;
+  }
+  if (parsed.pathname === '/api/expansionBlock/ko/festival') {
+    return FESTIVAL_QUERY.test(parsed.search) ? `${ENTRY_ORIGIN}${parsed.pathname}${parsed.search}` : null;
+  }
+  if (parsed.search || !EXPANSION_PATHS.some((pattern) => pattern.test(parsed.pathname))) {
+    return null;
+  }
+  return `${ENTRY_ORIGIN}${parsed.pathname}`;
+}
+
 /** The request path with its escapes decoded, or null when they are malformed. */
 export function requestPath(raw: string | undefined): string | null {
   try {
@@ -222,7 +253,9 @@ export async function serveVm(options: ServeOptions): Promise<RunningServer> {
       return send(response, 200, MIME['.json']!, sourceMapJson);
     }
 
-    const papago = request.method === 'GET' ? papagoTarget(request.url ?? '') : null;
+    const papago = request.method === 'GET'
+      ? (papagoTarget(request.url ?? '') ?? expansionTarget(request.url ?? ''))
+      : null;
     if (papago) {
       return void passToEntry(papago, response);
     }
@@ -315,8 +348,8 @@ export async function serveVm(options: ServeOptions): Promise<RunningServer> {
 }
 
 /**
- * Hands one papago request to entry and the answer back, unchanged. Only the
- * path the translate blocks use is passed on, and only to entry's own host.
+ * Hands one api request to entry and the answer back, unchanged. Only the paths
+ * the translate and expansion blocks use are passed on, and only to entry's own host.
  */
 async function passToEntry(target: string, response: http.ServerResponse): Promise<void> {
   try {

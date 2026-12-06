@@ -704,6 +704,19 @@ export class Variable {
     this.onWrite?.();
   }
 
+  /** Writes a value that the next run also starts from, as entry's snapshot at run start would keep it. */
+  setStartValue(value: string | number): void {
+    this.setValue(value);
+    this.snapshotValue = this.value;
+  }
+
+  /** Replaces the items, and the items the next run starts from. */
+  setStartArray(items: Array<string | number>): void {
+    this.array = items.map((data) => ({ data }));
+    this.snapshotArray = items.map((data) => ({ data }));
+    this.touch();
+  }
+
   /** Says the list behind `array` was written to. */
   touch(): void {
     this.revision += 1;

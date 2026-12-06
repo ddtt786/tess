@@ -150,3 +150,83 @@ test('확장 매니페스트는 content_scripts의 모든 대상을 host_permiss
     assert.ok(manifest.host_permissions.includes(match), `host_permissions must include ${match}`);
   }
 });
+
+test('바닐라 실행을 고르면 엔트리 실행기를 되살리고 왼쪽 아래 단추로 tessvm 에 돌아온다', async () => {
+  const s = await setup();
+  const post = (data: object) => s.page.dispatchEvent(new s.page.MessageEvent('message', { data, source: s.page as never }));
+  const swap = () => s.page.document.querySelector<HTMLButtonElement>('.tessvm-runner-swap');
+  try {
+    post({ __tessvm: 'use-vanilla', project: A });
+    await s.flush();
+    assert.equal(s.frame.getAttribute('src'), `/iframe/${A}`);
+    assert.equal(s.frame.style.visibility, '');
+    assert.equal(s.hosts().length, 0);
+    assert.deepEqual(s.disposed, [A]);
+    assert.equal(swap()?.previousElementSibling, s.frame);
+    assert.equal(swap()?.getAttribute('aria-label'), 'tessvm으로 실행');
+    assert.equal(s.page.document.getElementById('a')!.style.position, 'relative');
+
+    swap()!.click();
+    await s.flush();
+    assert.equal(swap(), null);
+    assert.equal(s.frame.getAttribute('src'), 'about:blank');
+    assert.equal(s.hosts().length, 1);
+    assert.equal(s.hosts()[0]!.dataset.tessvmRunner, 'tessvm', '작품의 $VANILLA 는 이제 무시합니다');
+  } finally { s.close(); }
+});
+
+test('바닐라로 바꾼 뒤 확장을 끄고 켜면 선택이 지워져 tessvm 으로 다시 시작한다', async () => {
+  const s = await setup();
+  const post = (data: object) => s.page.dispatchEvent(new s.page.MessageEvent('message', { data, source: s.page as never }));
+  const swaps = () => s.page.document.querySelectorAll('.tessvm-runner-swap').length;
+  try {
+    post({ __tessvm: 'use-vanilla', project: A });
+    await s.flush();
+    post({ __tessvm: 'vanilla-running', project: A, running: true });
+    await s.flush();
+    s.setting('enabled', false);
+    await s.flush();
+    assert.equal(swaps(), 0);
+    assert.equal(s.hosts().length, 0);
+    assert.equal(s.frame.getAttribute('src'), `/iframe/${A}`);
+    s.setting('enabled', true);
+    await s.flush();
+    assert.equal(swaps(), 0);
+    assert.equal(s.frame.getAttribute('src'), 'about:blank');
+    assert.equal(s.hosts().length, 1);
+    assert.equal(s.hosts()[0]!.dataset.tessvmRunner, undefined);
+    assert.equal(s.page.document.querySelectorAll('.tess-frame-anchor').length, 1);
+    // A later choice of entry's runner starts with the button showing.
+    post({ __tessvm: 'use-vanilla', project: A });
+    await s.flush();
+    assert.equal(swaps(), 1);
+  } finally { s.close(); }
+});
+
+test('엔트리 실행기가 도는 동안만 tessvm 으로 돌아가는 단추를 숨기고, 멈추면 다시 보인다', async () => {
+  const s = await setup();
+  const post = (data: object) => s.page.dispatchEvent(new s.page.MessageEvent('message', { data, source: s.page as never }));
+  const swaps = () => s.page.document.querySelectorAll('.tessvm-runner-swap').length;
+  try {
+    post({ __tessvm: 'use-vanilla', project: A });
+    await s.flush();
+    assert.equal(swaps(), 1);
+    post({ __tessvm: 'vanilla-running', project: A, running: true });
+    await s.flush();
+    assert.equal(swaps(), 0);
+    assert.equal(s.page.document.getElementById('a')!.style.position, '');
+    s.frame.src = `/iframe/${A}`;
+    await s.flush();
+    assert.equal(swaps(), 0, '도는 동안에는 다시 붙지 않습니다');
+    assert.equal(s.frame.getAttribute('src'), `/iframe/${A}`);
+    post({ __tessvm: 'vanilla-running', project: A, running: false });
+    await s.flush();
+    assert.equal(swaps(), 1);
+    // Another work in the same frame goes back to tessvm.
+    s.frame.src = `/iframe/${B}`;
+    await s.flush();
+    assert.equal(swaps(), 0);
+    assert.equal(s.frame.getAttribute('src'), 'about:blank');
+    assert.deepEqual(s.hosts().map((host) => host.dataset.tessProject), [B]);
+  } finally { s.close(); }
+});

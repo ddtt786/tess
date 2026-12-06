@@ -259,6 +259,7 @@ test('실행 버튼은 저장소를 다시 기다리지 않고 즉시 시작하�
     pairStoredVariables: () => [], skipLikePrompts: () => ({ gates: 0, timed: 0, redirects: [] }),
     signedInUser: () => null,
     bridgeSaveStore: () => ({}),
+    wantsEntryBridge: () => false, pairFunctions: () => new Map(), bridgedCalls: () => new Set(), mountEntryBridge: () => null,
     CloudClient: class {
       setChangeListener() {}
       setBeforeChangeListener() {}

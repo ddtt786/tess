@@ -28,6 +28,7 @@ pnpm build:extension        # dist 폴더와 tessvm-extension.zip 을 만든다
 | `src/page/entry-project.ts` | graphql 로 작품을 읽고 에셋 주소를 채운다               |
 | `src/page/tess-project.ts`  | 작품을 Tess 로 되돌렸다가 다시 컴파일한다               |
 | `src/page/player.ts`        | 실행기 화면 — 무대·조작줄·시작 화면·오류 줄             |
+| `src/page/entry-bridge.ts`  | `$` 변수 공유 확장이 읽는 좁은 `window.Entry`           |
 | `src/player.css`            | 실행기 스타일 (무대·조작줄·시작 화면·오류 줄)           |
 | `src/popup/*`               | 툴바 설정 창 (실행기 단추 · 설정 · 저장된 데이터 관리)   |
 | `src/background.ts`         | 작업자 — 작품이 저장한 값을 받아 적는다                 |
@@ -522,6 +523,75 @@ border-radius: 0; background: none }` 같은 전역 초기화가 있어서, 우�
 
 값은 예전과 같은 키(`enabled`·`svg`·`mask`·`notice`)로 곧바로 저장소에 씁니다. 창을 여는
 것만으로는 아무것도 쓰지 않습니다 — 읽어서 그대로 보여 주기만 합니다.
+
+### 바닐라 실행 — 그 작품만 엔트리 실행기로
+
+시작 화면 왼쪽 아래의 꽃 배지(`.tessvm-runner-swap.is-vanilla`)를 누르면 그 페이지에서
+그 작품만 엔트리 실행기로 돌립니다. 작품 변수에 **`$VANILLA`**(대문자 그대로)가 있으면
+배지를 누르지 않아도 처음부터 그렇게 합니다. 엔트리 실행기 위 왼쪽 아래에는 `t` 배지
+(`.is-tessvm`)가 떠서 tessvm 으로 돌아올 수 있습니다. 두 배지는 평소엔 동그라미만 보이고,
+올리면 글자가 펼쳐지며 그림이 움직입니다(꽃잎 돌기 · t 흔들기, `steps`).
+
+| 누가                | 무엇을                                                        |
+| ------------------- | ------------------------------------------------------------- |
+| `player.ts` (페이지) | 꽃 배지 · `$VANILLA` → `postMessage({__tessvm:'use-vanilla', project})` |
+| `content.ts` (격리) | `Held.vanilla` 를 세우고 `showVanilla`: 마운트를 걷고 원래 주소·보임을 되돌린 뒤 `t` 배지를 프레임 뒤에 붙임 |
+| `main.ts` (페이지)  | 250ms 마다 `iframe[data-tessvm-held]` 전부의 `contentWindow.Entry.engine.state` 를 읽어, 도는지(`run`·`pause`)가 바뀔 때마다 `vanilla-running {project, running}` (프레임이 비워지면 그 작품의 `false`) |
+| `content.ts`        | `vanilla-running` → `swapGone = running`, 도는 동안 배지를 치우고 멈추면 다시 붙임 |
+
+- 실행 상태는 페이지 세계만 볼 수 있습니다(격리 세계에선 프레임의 `Entry` 가 보이지 않음).
+  같은 출처(`/iframe/…`)라 페이지 세계에서는 바로 읽힙니다.
+- `applyAll`·`hold` 는 `mount` 대신 `place` 를 부릅니다. 주소를 되돌리는 순간 관찰자가 그
+  변화를 다시 보는데, `place` 가 `vanilla` 를 보고 비우지 않습니다. 같은 프레임이 다른 작품으로
+  바뀌면 `vanilla`·`forced`·`swapGone` 은 지워집니다.
+- `t` 를 누르면 `forced` 가 서고, 새 마운트 지점에 `data-tessvm-runner="tessvm"` 이 붙어
+  플레이어가 `$VANILLA` 를 다시 보지 않습니다.
+- 배지는 멈춰 있을 때만 보입니다 — tessvm 의 꽃 배지는 시작 화면(`.tessvm-cover`)에 있어
+  실행 중에는 화면과 함께 가려지고 정지하면 돌아오며, 엔트리의 `t` 배지는 위의
+  `vanilla-running` 으로 숨겼다가 다시 붙습니다.
+- 꽃 배지는 작품을 다 불러온 뒤 시작 단추와 함께 나타납니다. 불러오는 중에 바꾸면 반쯤 지은
+  실행기를 버리게 되어 그 자리에서 멈춘 것처럼 보였습니다.
+- 감시는 주고받는 신호 없이 페이지 쪽이 늘 돕니다. 한 번 놓친 신호 때문에 `t` 가 실행 중에도
+  남는 일이 없게 하려는 것입니다.
+- 확장을 끄면(`release`) `vanilla`·`forced`·`swapGone` 을 지웁니다. 다시 켜면 tessvm 으로
+  시작하고, `$VANILLA` 작품은 플레이어가 다시 엔트리로 보냅니다. 새로 들어온 페이지도 tessvm 입니다.
+
+### `$` 변수 공유 확장 — 대리 `window.Entry`
+
+작품의 `$` 변수·리스트를 다른 사람과 실시간으로 나누는 다른 확장이 있습니다(작품은
+`$확장프로그램` 변수로 그 확장이 있는지 봅니다). 그 확장은 작품 페이지 최상위 문서에
+스크립트를 넣고 125ms 마다 `window.Entry` 를 들여다봅니다. 그래서 바닐라로 넘기지 않고,
+tessvm 이 그 모양만 갖춘 대리 객체를 내줍니다(`entry-bridge.ts`).
+
+| 그 확장이 읽고 쓰는 것                         | 대리 객체                                               |
+| ---------------------------------------------- | ------------------------------------------------------- |
+| `variableContainer.variables_[].{id_, name_, value_, setValue}` | vm 변수를 감싼 뷰(일반·슬라이더)            |
+| `variableContainer.lists_[].{id_, name_, array_}` (읽기·대입)   | getter/setter — 대입은 리스트를 통째로 바꿈 |
+| `variableContainer.functions_[id].{content, paramMap}`, `getFunction` | 엔트리 원본의 정의 머리(`type`·`params` 만, 그 순서) |
+| `block['func_<id>'].func` 를 감쌈              | 호출마다 `this = {values: 평가한 인자}` 로 부름          |
+| `engine.state` · `toggleRun` · `toggleStop` 을 감쌈 | `vm.state`, 플레이어의 시작·정지가 이 토글을 거침  |
+| `projectId`                                    | 작품 id                                                 |
+
+- **언제**: 원본 작품에 `$확장프로그램` 변수나 `$` 로 시작하는 함수가 있을 때만. 이미
+  `window.Entry` 가 있으면 덮지 않습니다. 플레이어가 사라지면 지웁니다.
+- **함수 이름**: Tess 이름에는 `$` 가 들어갈 수 없어 디컴파일·컴파일을 지나면 `$입장` 이
+  `입장` 이 됩니다(변수는 `as "$…"` 로 이름이 남음). 그래서 이름·`paramMap` 은 원본 작품의
+  함수에서 읽고, 지은 함수와는 **순서로** 짝짓습니다(`pairFunctions`; 개수가 다르면 글자·숫자만
+  남긴 이름으로). id 는 지은 쪽 것을 씁니다 — 호출 보고가 그 id 로 오기 때문입니다.
+- **호출 보고**: `boot({ reportCalls })` → `VmOptions.reportCalls`(함수 id 집합). 코드 생성은
+  그 함수의 호출만 인자 배열을 `O.funcCall(id, [...])` 로 감싸 `vm.onFunctionCall` 을 부르고
+  같은 배열을 그대로 넘깁니다. 집합이 비면 생성되는 코드는 예전과 같습니다.
+- **멈춰 있을 때 쓴 값**: 엔트리는 실행을 시작할 때 스냅숏을 뜨므로, 멈춰 있는 동안 그 확장이
+  넣은 `$확장프로그램 = 1` 이 실행에도 그대로 있습니다. tessvm 은 불러올 때 뜬 스냅숏으로
+  시작하므로, 대리 객체는 멈춰 있을 때 `Variable.setStartValue`·`setStartArray` 로 값과
+  스냅숏을 함께 바꿉니다.
+- **값의 형**: `null` 은 빈 글자, 불리언 등은 글자로 넣습니다(vm 의 값은 글자·수뿐).
+- 그 확장의 "실행기가 교체됨" 안내는 `.tessvm-host[data-tessvm-project]` 를 찾는데, 우리 마운트
+  지점은 `.tess-host[data-tess-project]` 라 걸리지 않습니다.
+
+확인: 그 확장의 데모 작품에서 두 확장을 함께 띄워, 멈춤 상태에서 `$확장프로그램 = 1`,
+함수 세 개·엔진 토글 감싸짐, 시작하면 `$입장` 으로 방에 들어가 `$방인원수 = 1`·"방 찾는 중",
+정지하면 퇴장(`$방인원수 = 0`, 연결 상태 `끊김`)까지 엔트리와 같게 흘렀습니다.
 
 ## 6. 빌드 — 번들러 없이
 

@@ -28,6 +28,14 @@ interface Held {
   host: HTMLElement | null;
   anchor: HTMLElement | null;
   visibility: string;
+  /** Entry's own runner plays this frame instead of tessvm. */
+  vanilla: boolean;
+  /** Set once the viewer picked tessvm on the vanilla screen; the player then ignores `$VANILLA`. */
+  forced: boolean;
+  /** The bottom-left button that brings tessvm back, shown while entry's runner is stopped. */
+  swap: HTMLElement | null;
+  /** Entry's runner is running, so the swap button is away until it stops. */
+  swapGone: boolean;
 }
 
 let enabled: boolean | null = null;
@@ -73,6 +81,52 @@ function inject(): void {
   parent.append(style, script);
 }
 
+/** Pen-drawn `t` in a 34-unit box, the swap button's face. */
+const T_ICON =
+  '<svg viewBox="0 0 34 34" aria-hidden="true"><g class="tessvm-swap-t">' +
+  '<path d="M16.6 8.6 C 16.8 13.5, 16.5 19.5, 16.9 23.6 C 17.3 26, 19.6 26.6, 22 25.4"/>' +
+  '<path d="M11.8 13.6 C 15 13.2, 18.4 13.3, 21.6 13.8"/></g></svg>';
+
+/** Puts entry's runner back in the frame and offers tessvm from its bottom-left corner. */
+function showVanilla(item: Held): void {
+  if (item.host) removeHost(item);
+  if (item.visibility) item.frame.style.visibility = item.visibility;
+  else item.frame.style.removeProperty('visibility');
+  if (item.frame.getAttribute('src') !== item.src) item.frame.setAttribute('src', item.src);
+  const parent = item.frame.parentElement;
+  if (item.swapGone || !parent) {
+    removeHost(item);
+    return;
+  }
+  if (item.swap?.isConnected && item.swap.parentElement === parent) return;
+  removeHost(item);
+  item.parent = parent;
+  if (getComputedStyle(parent).position === 'static') {
+    parent.style.position = 'relative';
+    item.positioned = true;
+  }
+  const swap = document.createElement('button');
+  swap.type = 'button';
+  swap.className = 'tessvm-runner-swap is-tessvm';
+  swap.setAttribute('aria-label', 'tessvm으로 실행');
+  swap.innerHTML = `${T_ICON}<span>tessvm으로 실행</span>`;
+  swap.addEventListener('click', () => {
+    item.vanilla = false;
+    item.forced = true;
+    removeHost(item);
+    mount(item);
+  });
+  item.swap = swap;
+  item.frame.after(swap);
+  inject();
+}
+
+/** Mounts tessvm, or entry's runner where the viewer or the work asked for it. */
+function place(item: Held): void {
+  if (item.vanilla) showVanilla(item);
+  else mount(item);
+}
+
 function capture(item: Held): void {
   item.frame.style.visibility = 'hidden';
   if (item.frame.getAttribute('src') !== 'about:blank') {
@@ -84,7 +138,7 @@ function mount(item: Held): void {
   capture(item);
   if (item.parent !== item.frame.parentElement) removeHost(item);
   if (item.host?.isConnected && item.host.parentElement === item.frame.parentElement) {
-    updateHost(item.host);
+    updateHost(item);
     return;
   }
   removeHost(item);
@@ -107,24 +161,29 @@ function mount(item: Held): void {
   }
   item.host = host;
   item.anchor = anchor;
-  updateHost(host);
+  updateHost(item);
   item.frame.after(anchor, host);
   inject();
 }
 
-function updateHost(host: HTMLElement): void {
+function updateHost(item: Held): void {
+  const host = item.host;
+  if (!host) return;
   for (const [key, value] of Object.entries({ tessvmSvg: svg, tessvmMask: mask, tessvmNotice: notice, tessvmLikes: skipLikes })) {
     const text = value ? '1' : '0';
     if (host.dataset[key] !== text) host.dataset[key] = text;
   }
+  if (item.forced) host.dataset.tessvmRunner = 'tessvm';
 }
 
 /** Removes only the nodes and layout changes owned by this frame. */
 function removeHost(item: Held): void {
   item.host?.remove();
   item.anchor?.remove();
+  item.swap?.remove();
   item.host = null;
   item.anchor = null;
+  item.swap = null;
   if (item.positioned) {
     item.parent?.style.removeProperty('position');
     item.positioned = false;
@@ -134,6 +193,10 @@ function removeHost(item: Held): void {
 
 function release(item: Held): void {
   removeHost(item);
+  // Turning the extension off ends the one-off choice; on again starts on tessvm.
+  item.vanilla = false;
+  item.forced = false;
+  item.swapGone = false;
   if (item.visibility) item.frame.style.visibility = item.visibility;
   else item.frame.style.removeProperty('visibility');
   if (item.frame.getAttribute('src') !== item.src) {
@@ -154,7 +217,7 @@ function applyAll(): void {
     if (enabled === null) {
       capture(item);
     } else if (enabled) {
-      mount(item);
+      place(item);
     } else {
       release(item);
     }
@@ -184,12 +247,15 @@ function hold(frame: HTMLIFrameElement): void {
       previous.src = src;
       if (previous.id !== id) {
         previous.id = id;
+        previous.vanilla = false;
+        previous.forced = false;
+        previous.swapGone = false;
         removeHost(previous);
       }
     }
     if (enabled !== false) {
       if (enabled === null) capture(previous);
-      else mount(previous);
+      else place(previous);
     }
     return;
   }
@@ -204,13 +270,14 @@ function hold(frame: HTMLIFrameElement): void {
   const item: Held = {
     frame, src, id, positioned: false, parent: null, host: null, anchor: null,
     visibility: frame.style.visibility,
+    vanilla: false, forced: false, swap: null, swapGone: false,
   };
   held.push(item);
   byFrame.set(frame, item);
   if (enabled === null) {
     capture(item);
   } else if (enabled) {
-    mount(item);
+    place(item);
   } else {
     release(item);
   }
@@ -299,9 +366,22 @@ window.addEventListener('message', (event) => {
   if (event.source !== window) {
     return;
   }
-  const data = event.data as { __tessvm?: string; id?: number } | null;
-  if (!data || typeof data !== 'object'
-      || (data.__tessvm !== 'store-read' && data.__tessvm !== 'store-write')) {
+  const data = event.data as { __tessvm?: string; id?: number; project?: unknown } | null;
+  if (!data || typeof data !== 'object') {
+    return;
+  }
+  // The player asks for entry's runner; the page reports whether that runner is running.
+  if (data.__tessvm === 'use-vanilla' || data.__tessvm === 'vanilla-running') {
+    const running = (data as { running?: unknown }).running === true;
+    for (const item of held) {
+      if (item.id !== data.project) continue;
+      if (data.__tessvm === 'use-vanilla') item.vanilla = true;
+      else item.swapGone = running;
+      if (item.vanilla && enabled) showVanilla(item);
+    }
+    return;
+  }
+  if (data.__tessvm !== 'store-read' && data.__tessvm !== 'store-write') {
     return;
   }
   const reply = (answer: unknown) => {
