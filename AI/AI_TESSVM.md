@@ -273,6 +273,29 @@ tessvm 은 **모양과 소리를 전부 받은 뒤에야 작품을 시작합니�
 대신 오류가 물어보던 것에 바로 답하는 쪽입니다. 대상은 소리를 트는 여섯 블록
 (`sound_something_*`·`sound_from_to*`)뿐이고, 옮기지 못한 블록으로 세지 않습니다.
 
+### 값 칸의 문장 — `do(...)`
+
+`function_field_string`·`function_field_boolean` 체인(`PARAM` 에 문장, `NEXT` 에 다음 칸)은 값이
+`undefined` 인 식으로 컴파일됩니다. 엔트리 `Scope.run` 이 `getParams()` 를 `func` 보다 먼저 부르고, 이
+블록에는 `func` 가 없기 때문입니다. 칸은 왼쪽부터 읽으므로 JS 인자 평가 순서와 같습니다.
+
+```js
+// while do(i += 1) or i < 10:
+while (C.orOf((() => {
+  O.changeVariable(e, 0, "1");
+})(), C.cmpLess(O.getVariable(e, 0), "10"))) { …; yield 0; }
+```
+
+- 몸통에 `yield` 가 없으면 화살표 함수, 있으면(값 함수 호출 등) `(yield* (function* () { … })())`.
+  `directPass` 의 `/\byield\b/` 검사가 그대로 통하므로 일반 함수 경로도 바뀌지 않습니다.
+- 체인 속 블록이 이 컴파일러가 모르는 문장이면 값으로 읽어 버립니다(`unknown` 카운트를 되돌린 뒤
+  `value()`). 몸통이 있는 블록·`UNPARKABLE_BLOCKS`·치트 블록은 `parked:<타입>` 으로 보고하고 건너뜁니다.
+  `UNPARKABLE_BLOCKS` 는 `@tess/core` 것과 같아야 합니다(런타임은 다른 패키지를 들이지 않으므로 사본,
+  `test/parked-statement.test.ts` 가 비교).
+- `calcPlus(true, "0")` 은 `true + 0` = 1 — `num(<판단>)` 이 기대는 엔트리 동작이 이미 `cast.ts` 에 있습니다.
+- 엔트리 실행기(`tess run --entry`)와 tessvm 에 같은 작품(C 식 반복·BFS·값 칸의 `do` · 판단 칸의 `do` ·
+  묶음 · `num` · 기다리기 애니메이션)을 돌려 변수·리스트·좌표가 모두 같음을 확인했습니다.
+
 ### 작품 정지하기 — `stop project`
 
 `stop_run` 은 `Entry.engine.toggleStop()`, 곧 **정지 단추**입니다. 스크립트만 끝내는
@@ -1875,11 +1898,9 @@ playentry 의 `__NEXT_DATA__` 에서 읽어 넘깁니다(AI_EXTENSION.md).
   추가, 값 읽기/쓰기, 합계·평균·표준편차·상관계수·조회)도 전부 동작합니다.
 - **읽어주기(TTS)** 는 브라우저의 음성 합성으로 대신합니다. 엔트리는 playentry.org 가 만든
   mp3 를 받아 재생하므로 목소리가 다릅니다. 대신 인터넷 없이 동작합니다.
-- **값 칸에 끼운 문장 블록** — 엔트리는 칸을 먼저 읽으므로 그 블록이 실제로 돌고 값은
-  `undefined` 가 됩니다. Tess 에는 문장을 식으로 쓰는 자리가 없어서 되돌리기가 그 칸을
-  자리표시자 문자열로 둡니다. 실제로 쓰이는 두 가지는 따로 읽습니다 — 값 칸의
-  `이번 반복 건너뛰기`는 `skip`(§2), 값 칸의 소리 블록은 `1`(§2 의 '소리 다 받았나')
-  입니다.
+- **값 칸에 끼운 문장 블록** 중 기다리거나 흐름을 바꾸는 것(`UNPARKABLE_BLOCKS`·몸통이 있는 블록)은
+  돌리지 않고 `parked:<타입>` 으로 보고합니다. 엔트리도 값 칸에서는 그것들을 시작만 합니다.
+  보통 문장은 §2 '값 칸의 문장 — `do(...)`' 대로 돕니다.
 - **강의 · 미로 · 주니어 블록** — `class: 'checker'`(`check_lecture_goal`·`register_score` 등),
   `maze_*`·`jr_*`·`ai_*`(학습 과제 게임)·`hidden*` 은 학습 과제 화면에서만 쓰이고 일반 작품에는
   나오지 않아 옮기지 않습니다.

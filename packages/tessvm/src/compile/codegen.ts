@@ -168,6 +168,19 @@ function isBlock(value: unknown): value is RawBlock {
   return Boolean(value) && typeof value === 'object' && typeof (value as RawBlock).type === 'string';
 }
 
+/** `UNPARKABLE_BLOCKS` of `@tess/core`: blocks a value slot only starts. */
+export const UNPARKABLE_BLOCKS = new Set([
+  'wait_second', 'wait_until_true', 'dialog_time', 'move_xy_time', 'locate_xy_time',
+  'locate_object_time', 'rotate_by_time', 'direction_relative_duration', 'message_cast_wait',
+  'ask_and_wait', 'sound_something_wait_with_block', 'sound_something_second_wait_with_block',
+  'sound_from_to_and_wait', 'read_text_wait_with_block', 'stop_repeat', 'continue_repeat',
+  'stop_object', 'restart_project', 'stop_run',
+]);
+
+function isParkedField(value: unknown): value is RawBlock {
+  return isBlock(value) && (value.type === 'function_field_string' || value.type === 'function_field_boolean');
+}
+
 /**
  * Flow blocks that work from a value slot, and what they do to the loop they
  * sit in. Entry reads a block's slots before running the block itself, so one
@@ -1129,6 +1142,9 @@ export class Codegen {
         return { code: `O.hexToRgb(${this.raw(p[0])}, ${this.field(p[1])})`, kind: 'num' };
       case 'get_boolean_value':
         return { code: `(${this.raw(p[0])} ? 'TRUE' : 'FALSE')`, kind: 'str' };
+      case 'function_field_string':
+      case 'function_field_boolean':
+        return this.parked(block);
       case 'get_block_count':
         return { code: '0', kind: 'num', constant: 0 };
 
@@ -1279,6 +1295,51 @@ export class Codegen {
         return NULL_VALUE;
       }
     }
+  }
+
+  /**
+   * A `function_field_*` chain in a value slot. Entry runs each `PARAM` while
+   * reading the slot and reads the slot as `undefined`; `NEXT` holds the rest.
+   */
+  private parked(block: RawBlock): Value {
+    let body = '';
+    for (let node: unknown = block; isParkedField(node); node = node.params[1]) {
+      const inner = node.params[0];
+      if (isBlock(inner)) {
+        body += this.parkedStatement(inner);
+      }
+    }
+    if (!body) {
+      return NULL_VALUE;
+    }
+    // A frame given up inside the slot needs the generator; otherwise a plain closure.
+    return /\byield\b/.test(body)
+      ? { code: `(yield* (function* () {\n${body}})())`, kind: 'any' }
+      : { code: `(() => {\n${body}})()`, kind: 'any' };
+  }
+
+  /** One statement of a parked chain; a value block there is read for nothing. */
+  private parkedStatement(inner: RawBlock): string {
+    if (
+      (inner.statements?.length ?? 0) > 0 ||
+      UNPARKABLE_BLOCKS.has(inner.type) ||
+      carriedTrick(inner)
+    ) {
+      this.note(`parked:${inner.type}`);
+      return '';
+    }
+    const seen = this.unknown.get(inner.type) ?? 0;
+    const code = this.statement(inner, '  ');
+    if ((this.unknown.get(inner.type) ?? 0) === seen) {
+      return code;
+    }
+    // Not a statement this compiler knows: read it as a value.
+    if (seen) {
+      this.unknown.set(inner.type, seen);
+    } else {
+      this.unknown.delete(inner.type);
+    }
+    return `  ${this.value(inner).code};\n`;
   }
 
   private calcBasic(block: RawBlock): Value {

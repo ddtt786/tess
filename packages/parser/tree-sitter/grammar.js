@@ -272,6 +272,7 @@ module.exports = grammar({
 
     statement: ($) => choice(
       prec.dynamic(PREC.keyword_statement, choice(
+        $.do_expr,
         $.if_statement,
         $.repeat_statement,
         $.while_statement,
@@ -501,6 +502,7 @@ module.exports = grammar({
 
     primary_expr: ($) => choice(
       seq('(', field('inner', $._expr), ')'),
+      field('do_expr', $.do_expr),
       field('call', $.call_expr),
       field('index', $.index_expr),
       field('number', $.number),
@@ -510,6 +512,8 @@ module.exports = grammar({
       prec(1, field('transparent', 'transparent')),
       field('name', $.identifier),
     ),
+
+    do_expr: ($) => seq('do', '(', commaSep(field('statements', $.statement)), ')'),
 
     call_expr: ($) => seq(field('callee', $.identifier), $._call_open, commaSep(field('args', $._expr)), ')'),
 

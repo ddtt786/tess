@@ -16,7 +16,7 @@ import {
   resolveTarget,
 } from "./expression.ts";
 import { requireSaveFunction, requireScaleSetter } from "./runtime.ts";
-import { didYouMean, expansionBlock, orHint } from '@tess/core';
+import { UNPARKABLE_BLOCKS, didYouMean, expansionBlock, orHint } from '@tess/core';
 import type {
   AssignNode, Expr, ExpressionStatementNode, Identifier, IndexNode, PlaySoundNode,
   ListDeclNode, Node, ShowHideNode, Stmt, TableAddLineNode, TableRemoveLineNode,
@@ -213,7 +213,10 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
 
     case "Wait": {
       // A value gives wait N seconds, a judgement wait until; the block before get_boolean_value wrapping decides.
-      const value = compileAnyValue(node.value, ctx);
+      // `wait do(...)` is a judgement: the statements run every frame, forever.
+      const value = node.value.type === "Do"
+        ? compileBoolean(node.value, ctx)
+        : compileAnyValue(node.value, ctx);
       if (!value) return [];
       return one(
         isBooleanBlock(value)
@@ -558,6 +561,11 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
       return compileAssign(node, ctx);
     case "ExpressionStatement":
       return compileCallStatement(node, ctx);
+    case "Bundle": {
+      // One empty `_if` carries every statement in its judgement slot.
+      const chain = compileParked(node.body, "boolean", ctx);
+      return chain ? one(ctx.block("_if", [chain, null], [[]])) : [];
+    }
 
     default:
       return blocksOf([
@@ -567,6 +575,59 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
         ),
       ]);
   }
+}
+
+// ---------------------------------------------------------------------------
+//  Statements in value slots
+// ---------------------------------------------------------------------------
+
+/**
+ * Compiles `do(...)` statements to a `function_field_*` chain: `PARAM` holds a
+ * statement and `NEXT` the rest. Entry runs each while reading the slot, which reads `undefined`.
+ */
+export function compileParked(
+  body: Stmt[],
+  shape: "string" | "boolean",
+  ctx: Context,
+): EntryBlock | null {
+  const type = shape === "boolean" ? "function_field_boolean" : "function_field_string";
+  const blocks: EntryBlock[] = [];
+  for (const statement of body) {
+    if (statement.type === "Bundle") {
+      const inner = compileParked(statement.body, shape, ctx);
+      if (inner) blocks.push(...chainItems(inner));
+      continue;
+    }
+    for (const block of compileStatement(statement, ctx)) {
+      if (block.statements.length > 0 || UNPARKABLE_BLOCKS.has(block.type)) {
+        ctx.error(
+          statement,
+          "do(...) 안에는 기다리거나 흐름을 바꾸는 문장(if·반복·wait·… 초 동안·멈추기 등)을 쓸 수 없습니다. "
+          + "엔트리는 값 칸에서 그 블록을 시작만 하고 끝까지 돌리지 않습니다.",
+        );
+        return null;
+      }
+      blocks.push(block);
+    }
+  }
+  let next: EntryBlock | null = null;
+  for (let at = blocks.length - 1; at >= 0; at -= 1) next = ctx.block(type, [blocks[at]!, next]);
+  return next ?? ctx.block(type, [null, null]);
+}
+
+/** The statements of a `function_field_*` chain, in order. */
+function chainItems(chain: EntryBlock): EntryBlock[] {
+  const items: EntryBlock[] = [];
+  for (let node: EntryParam = chain; isFieldBlock(node); node = node.params[1] ?? null) {
+    const inner = node.params[0];
+    if (inner && typeof inner === "object") items.push(inner as EntryBlock);
+  }
+  return items;
+}
+
+function isFieldBlock(node: EntryParam): node is EntryBlock {
+  return !!node && typeof node === "object"
+    && ((node as EntryBlock).type === "function_field_string" || (node as EntryBlock).type === "function_field_boolean");
 }
 
 // ---------------------------------------------------------------------------

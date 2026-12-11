@@ -611,7 +611,24 @@ export interface ConvertContext {
 
 /** A stack of entry statements as one chained Blockly stack. */
 export function convertStack(blocks: EntryBlock[], ctx: ConvertContext): BlockJson | null {
-  return chain(blocks.map((block) => convertStatement(block, ctx)).filter((block): block is BlockJson => block !== null));
+  return chain(blocks.flatMap(unbundle).map((block) => convertStatement(block, ctx)).filter((block): block is BlockJson => block !== null));
+}
+
+/** `do(…)` as a statement (an empty `_if` over a `function_field_*` chain) opens into its statements. */
+function unbundle(block: EntryBlock): EntryBlock[] {
+  const field = block?.type === '_if' && !block.statements?.[0]?.length ? block.params?.[0] : null;
+  if (!isParkedField(field)) return [block];
+  const items: EntryBlock[] = [];
+  for (let node: unknown = field; isParkedField(node); node = node.params?.[1]) {
+    const inner = node.params?.[0];
+    if (inner && typeof inner === 'object') items.push(...unbundle(inner as EntryBlock));
+  }
+  return items;
+}
+
+function isParkedField(node: unknown): node is EntryBlock {
+  const type = (node as EntryBlock | null)?.type;
+  return type === 'function_field_string' || type === 'function_field_boolean';
 }
 
 function convertStatement(block: EntryBlock, ctx: ConvertContext): BlockJson | null {

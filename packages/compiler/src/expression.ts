@@ -6,7 +6,10 @@
 import { KEY_CODES, keyCodeOf } from '@tess/core';
 import { didYouMean, orHint } from '@tess/core';
 import { requirePowerRefiner, requireStoreFlag } from './runtime.ts';
-import { BUILTIN_FUNCTIONS, OPTION_KEYWORDS, STATE_VALUES, STORE_FLAG_ON } from '@tess/core';
+import { compileParked } from './statement.ts';
+import {
+  BUILTIN_FUNCTIONS, OPTION_KEYWORDS, STATE_VALUES, STORE_FLAG_ON, isBooleanBlockType,
+} from '@tess/core';
 import { expansionBlock } from '@tess/core';
 import type {
   BinaryNode, CallNode, Expr, IndexNode, Node, UnaryNode,
@@ -29,14 +32,6 @@ interface TargetOptions {
 }
 
 /** Block types that compile to Entry judgement (boolean) blocks. */
-const BOOLEAN_TYPES = new Set([
-  'True', 'False',
-  'boolean_basic_operator', 'boolean_and_or', 'boolean_not',
-  'is_clicked', 'is_object_clicked', 'is_press_some_key', 'reach_something',
-  'is_type', 'is_boost_mode', 'is_current_device_type', 'is_touch_supported',
-  'is_included_in_list',
-]);
-
 // Literals whose value needs no computation; true in a judgement slot.
 const LITERAL_TYPES = new Set(['Number', 'String', 'Color', 'Transparent']);
 
@@ -95,10 +90,7 @@ const PROPERTY_COORDINATES: Record<string, string> = {
 
 export function isBooleanBlock(node: EntryParam): boolean {
   if (!node || typeof node !== 'object') return false;
-  const { type } = node as EntryBlock;
-  if (expansionBlock(type)?.kind === 'boolean') return true;
-  // Boolean parameter blocks (`name?`) have per-function type names, so match by prefix.
-  return BOOLEAN_TYPES.has(type) || String(type).startsWith('booleanParam_');
+  return isBooleanBlockType(String((node as EntryBlock).type));
 }
 
 /**
@@ -112,6 +104,7 @@ export function isBooleanBlock(node: EntryParam): boolean {
  * const block = compileBoolean(exprNode, ctx);
  */
 export function compileBoolean(node: Expr | null | undefined, ctx: Context): EntryBlock | null {
+  if (node?.type === 'Do') return compileParked(node.body, 'boolean', ctx);
   if (node?.type === 'Boolean') return ctx.block(node.value ? 'True' : 'False', [null]);
   if (node && LITERAL_TYPES.has(node.type)) return ctx.block('True', [null]);
 
@@ -160,6 +153,7 @@ export function compileAnyValue(node: Expr | null | undefined, ctx: Context): En
     case 'Unary': return compileUnary(node, ctx);
     case 'Call': return compileCall(node, ctx);
     case 'Index': return compileIndex(node, ctx);
+    case 'Do': return compileParked(node.body, 'string', ctx);
     case 'ListLiteral':
       return ctx.error(node, '리스트 리터럴은 list 선언에서만 쓸 수 있습니다.');
     default:
@@ -735,6 +729,17 @@ function compileCall(node: CallNode, ctx: Context): EntryBlock | null {
         return ctx.error(node, 'root(값, n) 의 n 은 0이 아닌 숫자로 정해져 있어야 합니다.');
       }
       return buildPower(args[0], 1 / degree, node, ctx);
+    }
+
+    case 'num': {
+      // `calc_basic` PLUS keeps a raw judgement as JS true/false, so `+ 0` reads 1 or 0.
+      if (!arity(1)) return null;
+      const judgement = compileAnyValue(args[0], ctx);
+      if (!judgement) return null;
+      if (!isBooleanBlock(judgement)) {
+        return ctx.error(node, 'num() 은 판단(참/거짓)을 1 과 0 으로 바꿉니다. 판단을 넣어 주세요.');
+      }
+      return ctx.block('calc_basic', [judgement, 'PLUS', ctx.number(0)]);
     }
 
     case 'key_down': {

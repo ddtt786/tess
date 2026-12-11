@@ -1,6 +1,6 @@
 /** Converts Entry statement blocks to Tess: a block array becomes unindented lines. */
-import { expansionCall, exprOf, targetName } from "./expr.ts";
-import { expansionBlock } from "@tess/core";
+import { condOf, expansionCall, exprOf, targetName } from "./expr.ts";
+import { UNPARKABLE_BLOCKS, expansionBlock } from "@tess/core";
 import {
   append,
   tessString,
@@ -216,6 +216,69 @@ function inertValue(param: unknown): boolean {
   return (block.params ?? []).every(inertValue);
 }
 
+function isParkedField(node: unknown): node is RawBlock {
+  const type = (node as RawBlock | null)?.type;
+  return type === "function_field_string" || type === "function_field_boolean";
+}
+
+/**
+ * The statements a `function_field_*` chain holds, one Tess line each, or null
+ * when one of them cannot stand in `do(...)`. Value blocks in the chain are read
+ * for nothing and dropped.
+ */
+export function parkedItems(field: unknown, ctx: DecompileContext): string[] | null {
+  const items: string[] = [];
+  for (let node: unknown = field; isParkedField(node); node = node.params?.[1]) {
+    const inner = node.params?.[0] as RawBlock | undefined;
+    if (!inner || typeof inner !== "object" || !inner.type) continue;
+    const line = parkedLine(inner, ctx);
+    if (line === null) return null;
+    if (line) items.push(line);
+  }
+  return items;
+}
+
+function parkedLine(inner: RawBlock, ctx: DecompileContext): string | null {
+  if ((inner.statements?.length ?? 0) > 0 || UNPARKABLE_BLOCKS.has(inner.type!) || carriedTrick(inner)) {
+    return null;
+  }
+  const warnings = new Set(ctx.warnings);
+  const notices = new Set(ctx.notices);
+  const rollback = () => {
+    for (const entry of ctx.warnings) if (!warnings.has(entry)) ctx.warnings.delete(entry);
+    for (const entry of ctx.notices) if (!notices.has(entry)) ctx.notices.delete(entry);
+  };
+  const lines = statementLines(inner, ctx);
+  if (lines.length === 1 && !lines[0]!.startsWith("#")) return lines[0]!;
+  rollback();
+  if (lines.length === 0) return "";
+  exprOf(inner, ctx);
+  const value = ctx.warnings.size === warnings.size;
+  rollback();
+  return value ? "" : null;
+}
+
+/**
+ * A block that does nothing here but carries statements in its value slots,
+ * read as the `do(...)` of those statements. Null when any other slot does something.
+ */
+function carrierItems(block: RawBlock, ctx: DecompileContext): string[] | null {
+  if ((block.statements?.length ?? 0) > 0) return null;
+  const params = block.params ?? [];
+  if (!params.some(isParkedField)) return null;
+  const items: string[] = [];
+  for (const param of params) {
+    if (isParkedField(param)) {
+      const inner = parkedItems(param, ctx);
+      if (inner === null) return null;
+      items.push(...inner);
+    } else if (!inertValue(param)) {
+      return null;
+    }
+  }
+  return items;
+}
+
 export function carriedTrick(block: RawBlock | undefined): string | null {
   if (!block || (block.statements?.length ?? 0) > 0) return null;
   let carried: string | null = null;
@@ -303,11 +366,15 @@ function statementLines(block: any, ctx: DecompileContext): string[] {
     case "_if": {
       const discarded = discardedCall(block, ctx);
       if (discarded) return [exprOf(discarded, ctx)];
-      return [`if ${e(0)}:`, ...branch(block, 0, ctx), "end"];
+      if (!block.statements?.[0]?.length && isParkedField(at(0))) {
+        const items = parkedItems(at(0), ctx);
+        if (items) return [`do(${items.join(", ")})`];
+      }
+      return [`if ${condOf(at(0), ctx)}:`, ...branch(block, 0, ctx), "end"];
     }
     case "if_else":
       return [
-        `if ${e(0)}:`,
+        `if ${condOf(at(0), ctx)}:`,
         ...branch(block, 0, ctx),
         "else:",
         ...branch(block, 1, ctx),
@@ -332,17 +399,21 @@ function statementLines(block: any, ctx: DecompileContext): string[] {
     }
     case "repeat_while_true": {
       const kind = at(1) === "until" ? "until" : "while";
-      return [`${kind} ${e(0)}:`, ...loopBranch(block, 0, ctx), "end"];
+      return [`${kind} ${condOf(at(0), ctx)}:`, ...loopBranch(block, 0, ctx), "end"];
     }
-    case "wait_second":
+    case "wait_second": {
+      // The slot's statements run, then the wait reads `undefined` as 0 seconds.
+      const items = isParkedField(at(0)) ? parkedItems(at(0), ctx) : null;
+      if (items) return [...(items.length ? [`do(${items.join(", ")})`] : []), "wait 0"];
       return [`wait ${e(0)}`];
+    }
     case "wait_until_true": {
       // Entry raises the message on the spot and reads the scope as true.
       if (at(0)?.type === "message_cast_wait") {
         return [`send ${tessString(ctx.messageName(at(0).params?.[0]))} now`];
       }
       const trick = slotTrick(at(0));
-      if (!trick) return [`wait ${e(0)}`];
+      if (!trick) return [`wait ${condOf(at(0), ctx)}`];
       // Outside a loop there is no scope to rewind, so the wait returns its own scope and Entry
       // checks the same block every frame: it waits forever.
       if (ctx.loopDepth === 0) return ["wait false"];
@@ -717,6 +788,13 @@ function statementLines(block: any, ctx: DecompileContext): string[] {
         return functionCallStatement(block, ctx);
       if (expansionBlock(block.type)?.kind === "statement")
         return [expansionCall(block, ctx)];
+      const carried = carrierItems(block, ctx);
+      if (carried) {
+        ctx.notices.add(
+          `'${block.type}' 은(는) 값 칸의 문장만 do(...) 로 옮겼습니다 (블록 자체는 실행기에서 아무 일도 하지 않습니다).`,
+        );
+        return [`do(${carried.join(", ")})`];
+      }
       // Statements parked in the value slots run first, then the block itself.
       const parked = (block.params ?? [])
         .map(parkedStatement)

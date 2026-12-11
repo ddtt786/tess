@@ -19,6 +19,7 @@ const SNIPPETS = [
   inObject('x = "\u0000\\"\\n"\ny = #fff\nz = #red # comment'),
   'function f():\nend\nfunction g(a, b?):\n  return a\nend\n',
   'var a = 1 from 0 to 10 visible at -10 20\nshared list b = []\n',
+  inObject('while do(i += 1) or i < 10:\n  forward 10\nend\nf(q[1] + do(remove q[1]) * 0)\nwait do(x += 1) or x > 3\ndo(go -61 45, a = 0,\n  b = 0)\ndo()\nif a do\n  say do(clone, a = 1)\nend'),
 ];
 
 function corpus(): Array<[string, string]> {

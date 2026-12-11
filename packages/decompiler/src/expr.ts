@@ -1,5 +1,6 @@
 /** Converts Entry value and judgement blocks to Tess expressions; unknown blocks leave a placeholder and a warning. */
-import { KEY_CODES, STORE_FLAG_ON, STORE_FLAG_VARIABLE, isStoreFlag } from '@tess/core';
+import { KEY_CODES, STORE_FLAG_ON, STORE_FLAG_VARIABLE, isBooleanBlockType, isStoreFlag } from '@tess/core';
+import { parkedItems } from './stmt.ts';
 import { tessNumber, tessString, tessLiteral, ownsResource, isExactNumber } from './ident.ts';
 import { expansionBlock } from '@tess/core';
 import type { DecompileContext, RawBlock, ResourceInfo } from './types.ts';
@@ -157,7 +158,7 @@ const SOUND_PLAY_BLOCKS = new Set([
 
 /**
  * A sound block in a value slot reads as 1: tessvm starts only after every sound has loaded.
- * The block itself is dropped, since Tess has no statement-in-value form.
+ * The block itself is dropped.
  */
 function soundProbe(ctx: DecompileContext, block: RawBlock | undefined): string | null {
   if (!block?.type || !SOUND_PLAY_BLOCKS.has(block.type)) return null;
@@ -180,6 +181,42 @@ function funcLocal(ctx: DecompileContext, id: string): string | null {
     );
   }
   return name;
+}
+
+/**
+ * `<판단> + 0`: PLUS keeps a raw judgement as JS true/false, so the sum is 1 or 0
+ * plus the number. Read as `num(<판단>)`.
+ */
+function countedJudgement(left: unknown, right: unknown, ctx: DecompileContext): string | null {
+  const raw = (node: unknown) => !!node && typeof node === 'object' && isBooleanBlockType(String((node as RawBlock).type));
+  const number = (node: unknown) => {
+    const value = typeof node === 'object' && node && ['number', 'text'].includes(String((node as RawBlock).type))
+      ? (node as RawBlock).params?.[0]
+      : node;
+    return (typeof value === 'number' || typeof value === 'string') && isExactNumber(String(value)) ? Number(value) : null;
+  };
+  const [judgement, other] = raw(left) ? [left, right] : raw(right) ? [right, left] : [null, null];
+  if (!judgement || (judgement as RawBlock).type === 'function_field_boolean') return null;
+  const amount = number(other);
+  if (amount === null) return null;
+  const counted = `num(${exprOf(judgement, ctx)})`;
+  return amount === 0 ? counted : `(${counted} + ${tessNumber(amount)})`;
+}
+
+/**
+ * A judgement slot. Entry reads a value there with `getBooleanValue` (0, "0" and
+ * "" are false, other text true), which is what `!= 0` compares; Tess would
+ * compare a bare value with "TRUE".
+ */
+export function condOf(block: any, ctx: DecompileContext): string {
+  const expr = exprOf(block, ctx);
+  if (block === null || block === undefined || block === '') return expr;
+  if (typeof block === 'object') {
+    const type = String(block.type ?? '');
+    if (isBooleanBlockType(type) || type === 'function_field_string') return expr;
+  }
+  if (expr === 'true' || expr === 'false') return expr;
+  return `(${expr} != 0)`;
 }
 
 function placeholder(ctx: DecompileContext, block: RawBlock | undefined): string {
@@ -261,6 +298,8 @@ export function exprOf(block: any, ctx: DecompileContext): string {
     case 'calc_basic': {
       const op = REVERSE_ARITHMETIC[at(1)];
       if (!op) return placeholder(ctx, block);
+      const counted = op === '+' ? countedJudgement(at(0), at(2), ctx) : null;
+      if (counted) return counted;
       return `(${exprOf(at(0), ctx)} ${op} ${exprOf(at(2), ctx)})`;
     }
     case 'quotient_and_mod': {
@@ -291,11 +330,16 @@ export function exprOf(block: any, ctx: DecompileContext): string {
       if (isStoreFlagTest(block, ctx)) return 'can_save';
       return `(${exprOf(at(0), ctx)} ${op} ${exprOf(at(2), ctx)})`;
     }
-    case 'boolean_and_or': return `(${exprOf(at(0), ctx)} ${at(1) === 'AND' ? 'and' : 'or'} ${exprOf(at(2), ctx)})`;
+    case 'boolean_and_or': return `(${condOf(at(0), ctx)} ${at(1) === 'AND' ? 'and' : 'or'} ${condOf(at(2), ctx)})`;
     /** Entry's older and/or pair, kept for works saved before `boolean_and_or`. */
-    case 'boolean_and': return `(${exprOf(at(0), ctx)} and ${exprOf(at(2), ctx)})`;
-    case 'boolean_or': return `(${exprOf(at(0), ctx)} or ${exprOf(at(2), ctx)})`;
-    case 'boolean_not': return `not (${exprOf(at(1), ctx)})`;
+    case 'boolean_and': return `(${condOf(at(0), ctx)} and ${condOf(at(2), ctx)})`;
+    case 'boolean_or': return `(${condOf(at(0), ctx)} or ${condOf(at(2), ctx)})`;
+    case 'boolean_not': return `not (${condOf(at(1), ctx)})`;
+    case 'function_field_string':
+    case 'function_field_boolean': {
+      const items = parkedItems(block, ctx);
+      return items === null ? placeholder(ctx, block) : `do(${items.join(', ')})`;
+    }
     case 'True': return 'true';
     case 'False': return 'false';
     /** Wrapper for a judgement used as a value; Tess allows judgements there, so only the inner expression is converted. */

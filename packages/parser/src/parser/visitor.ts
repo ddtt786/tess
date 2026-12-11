@@ -12,7 +12,7 @@ import type {
   CostumeNode, CostumeStepNode, EventNode, Expr, ExpressionStatementNode,
   FlipNode, ForeverNode, ForwardNode, FunctionDeclNode, GoNode, Identifier,
   IfNode, IndexNode, JumpNode, ListAddNode, ListDeclNode, ListInsertNode,
-  ListLiteralNode, ListRemoveNode, Loc, LookNode, LValue, MoveNode,
+  DoNode, ListLiteralNode, ListRemoveNode, Loc, LookNode, LValue, MoveNode,
   NullaryNode, NullaryStatementType, NumberNode, ObjectMember, ObjectNode,
   OrderNode, ParseRoot, PlayBgmNode, PlaySoundNode, ProgramNode, ProjectFieldNode,
   ProjectNode, PropertyNode, ReadNode, RepeatNode, ReturnNode, SayNode,
@@ -446,8 +446,19 @@ export class TessAstVisitor extends BaseVisitor {
     return (ctx.statements ?? []).map((statement: CstNode) => this.visit(statement));
   }
 
-  statement(ctx: Ctx): Stmt {
+  statement(ctx: Ctx, node: CstNode): Stmt {
+    if (ctx.bundle) {
+      return { type: 'Bundle', body: this.visit(ctx.bundle).body, loc: nodeLoc(node) };
+    }
     return this.visit(onlyChild(ctx));
+  }
+
+  doExpr(ctx: Ctx, node: CstNode): DoNode {
+    return {
+      type: 'Do',
+      body: (ctx.statements ?? []).map((statement: CstNode) => this.visit(statement)),
+      loc: nodeLoc(node),
+    };
   }
 
   ifStatement(ctx: Ctx, node: CstNode): IfNode {
@@ -853,6 +864,7 @@ export class TessAstVisitor extends BaseVisitor {
 
   primaryExpr(ctx: Ctx, node: CstNode): Expr {
     if (ctx.inner) return this.visit(ctx.inner);
+    if (ctx.doExpr) return this.visit(ctx.doExpr);
     if (ctx.call) return this.visit(ctx.call);
     if (ctx.index) return this.visit(ctx.index);
     if (ctx.number) return numberNode(ctx.number[0]);

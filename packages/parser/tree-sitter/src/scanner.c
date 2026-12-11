@@ -159,7 +159,9 @@ bool tree_sitter_tess_external_scanner_scan(void *payload, TSLexer *lexer, const
     return true;
   }
 
-  bool same_line = valid_symbols[SAME_LINE] && !recovering && !newline && !lexer->eof(lexer);
+  // Nothing that follows `_same_line` starts with `)` or `,`; both close a `do(...)` statement.
+  bool same_line = valid_symbols[SAME_LINE] && !recovering && !newline && !lexer->eof(lexer) &&
+                   lexer->lookahead != ')' && lexer->lookahead != ',';
 
   if (lexer->lookahead != '#') {
     // An assignment operator ends a name used as a target (`save = 1`).

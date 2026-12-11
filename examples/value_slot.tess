@@ -1,0 +1,57 @@
+# 값 칸에서 도는 문장 — do(...) · num(...)
+var i = 0
+var a = 100
+var n = 5
+var 스피드 = 0
+var 점수 = 0
+list queue = [1]
+list visited = []
+
+function BFS연산(v):
+  in visited add v
+  if v < 8:
+    in queue add v * 2
+    in queue add v * 2 + 1
+  end
+end
+
+scene "main":
+  object "player":
+    # if 없이 움직이기
+    when start do
+      forever:
+        x += num(key_down("right")) * 5
+        x += num(key_down("left")) * -5
+        y += num(key_down("up")) * 5
+        y += num(key_down("down")) * -5
+      end
+    end
+
+    # C 식 for: 조건을 읽을 때마다 i 가 1 늘어난다
+    when click do
+      i = 0
+      while do(i += 1) or i < 10:
+        forward 10
+      end
+    end
+
+    # 첫 항목을 읽고 같은 칸에서 지운다
+    when key "space" do
+      while length(queue) > 0:
+        BFS연산(queue[1] + do(remove queue[1]) * 0)
+      end
+    end
+
+    # 한 줄 (a - x) / n 애니메이션
+    when key "a" do
+      wait do(x += (a - x) / n) or abs(a - x) < 0.1
+    end
+
+    # 블록 묶기: 문장 여럿이 블록 하나에 들어간다
+    when signal "시작" do
+      do(go -61 45, 스피드 = 0, 점수 = 0)
+      wait 2
+      do(스피드 = 10, 점수 = 3)
+    end
+  end
+end

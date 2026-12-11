@@ -771,3 +771,16 @@ parse(source); // { ok, ast, errors, warnings } — 문법 + 의미 검사
   `getBooleanValue` 가 그것을 참으로 읽어 기다리지 않고 지나간다.
 - `call E now` 는 컴파일 오류다.
 - 디컴파일: `wait_until_true` 칸에 `message_cast_wait` 가 있으면 `send "…" now`.
+
+## `do(문장, …)`
+
+- `do` 는 예약어(`blockOpen`)지만 **바로 뒤에 `(` 가 올 때만** 식·문장을 연다. 머리 끝의 `do` 와는
+  겹치지 않는다(식 뒤에 식이 붙는 규칙이 없으므로).
+  - Chevrotain: `doExpr = do "(" MANY_SEP(statement, ",") ")"`. `primaryExpr` 와 `statement` 의 맨 앞 대안,
+    게이트는 `leadsDo()`(LA1 = `do`, LA2 = `(`). `startsStatement`·`startsExprAt` 도 같은 조건.
+  - tree-sitter: `do_expr` — `primary_expr` 의 `do_expr` 필드, `statement` 의 키워드 문장 중 하나.
+    외부 스캐너는 `)`·`,` 앞에서 `_same_line` 을 내지 않는다(`do(turn 1)` 의 `turn E in E` 꼬리가
+    `)` 를 먹으려 들지 않도록). 그 둘로 시작하는 꼬리는 없다.
+- AST: 식은 `{ type: 'Do', body: Stmt[] }`, 문장은 `{ type: 'Bundle', body: Stmt[] }`. 문장 쪽 loc 는
+  `do(` 부터 `)` 까지.
+- 검사(`validate.ts`): `Do` 의 몸통은 문장으로 걷고, `Bundle` 은 `body` 를 자식 블록으로 둔다.

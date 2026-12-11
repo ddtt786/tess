@@ -2693,16 +2693,16 @@ function parkedStatementProject(): RawEntity {
   } as RawEntity;
 }
 
-test("값 자리에 끼워 둔 문장은 바깥 블록을 못 옮겨도 살아남는다", () => {
+test("값 자리에 끼워 둔 문장은 바깥 블록을 못 옮겨도 do(...) 로 살아남는다", () => {
   const result = decompileProject(parkedStatementProject(), []);
   const fragment = utf8(result.assets.find((a) => a.path === "objects/주인공.tess")!.data);
 
-  assert.match(fragment, /in 기록 add 1/);
-  // The outer hardware block cannot be decompiled, so it remains as a comment with a warning.
-  assert.match(fragment, /whalesbot_eagle_1001_rise/);
+  // The carrier holds only the parked statement, so it reads as `do(...)`.
+  assert.match(fragment, /^\s+do\(in 기록 add 1\)$/m);
+  assert.deepEqual([...result.warnings], []);
   assert.ok(
-    result.warnings.some((warning) => warning.includes("whalesbot_eagle_1001_rise")),
-    result.warnings.join("\n"),
+    result.notices.some((notice) => notice.includes("whalesbot_eagle_1001_rise")),
+    result.notices.join("\n"),
   );
 });
 

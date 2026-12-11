@@ -100,6 +100,12 @@ export interface ListLiteralNode extends Base {
   elements: Expr[];
 }
 
+/** `do(문장, …)` in a value slot: runs the statements in order and leaves no value. */
+export interface DoNode extends Base {
+  type: 'Do';
+  body: Stmt[];
+}
+
 export type Expr =
   | StringNode
   | NumberNode
@@ -112,7 +118,8 @@ export type Expr =
   | UnaryNode
   | CallNode
   | IndexNode
-  | ListLiteralNode;
+  | ListLiteralNode
+  | DoNode;
 
 /** Targets of assignment or list operations. */
 export type LValue = Identifier | IndexNode;
@@ -526,6 +533,12 @@ export interface ExpressionStatementNode extends Base {
   expression: CallNode;
 }
 
+/** `do(문장, …)` as a statement: the statements packed into one block. */
+export interface BundleNode extends Base {
+  type: 'Bundle';
+  body: Stmt[];
+}
+
 export interface AssignNode extends Base {
   type: 'Assign';
   operator: string;
@@ -572,6 +585,7 @@ export type Stmt =
   | StoreSaveNode
   | AskNode
   | ExpressionStatementNode
+  | BundleNode
   | AssignNode
   | VarDeclNode
   | ListDeclNode

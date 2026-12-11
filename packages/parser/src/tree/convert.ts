@@ -405,6 +405,7 @@ function statement(wrapper: SyntaxNode): Stmt {
   const opt = (name: string) => (has(node, name) ? e(name) : null);
   const word = (name: string) => text(field(node, name)!);
   switch (node.type) {
+    case 'do_expr': return { type: 'Bundle', body: fields(node, 'statements').map(statement), loc: at } as Stmt;
     case 'if_statement': return {
       type: 'If',
       test: e('test'),
@@ -613,6 +614,8 @@ function foldPrefix(operators: SyntaxNode[], operand: SyntaxNode, name: 'not' | 
 function primary(node: SyntaxNode): Expr {
   const inner = field(node, 'inner');
   if (inner) return expr(inner);
+  const doExpr = field(node, 'do_expr');
+  if (doExpr) return { type: 'Do', body: fields(doExpr, 'statements').map(statement), loc: loc(doExpr) } as Expr;
   const call = field(node, 'call');
   if (call) return callExpr(call);
   const index = field(node, 'index');

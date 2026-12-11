@@ -11,7 +11,7 @@ import {
   TEXT_ONLY_PROPERTIES,
 } from '@tess/core';
 import type {
-  Diagnostic, EventNode, Expr, FunctionDeclNode, Identifier, CallNode, Node,
+  Diagnostic, DoNode, EventNode, Expr, FunctionDeclNode, Identifier, CallNode, Node,
   ObjectMember, ObjectNode, ProgramNode, SceneMember, Stmt, TopLevelItem,
   ValidationResult,
 } from './ast.ts';
@@ -277,6 +277,10 @@ export function validate(
     }
 
     const node = value as AnyNode;
+    if (node.type === 'Do') {
+      walkStatements((node as unknown as DoNode).body, ctx);
+      return;
+    }
     if (node.type === 'Identifier') checkIdentifier(node as unknown as Identifier, ctx);
     if (node.type === 'Call') checkCall(node as unknown as CallNode, ctx);
 
@@ -408,6 +412,7 @@ function childBlocks(statement: Stmt): string[] {
     case 'While':
     case 'Until':
     case 'Forever':
+    case 'Bundle':
       return ['body'];
     default:
       return [];

@@ -676,6 +676,38 @@ _if( boolean_basic_operator( func_<id>(3), EQUAL, text("") ) ) { }   // 몸통�
 프레임도 쓰지 않음). 디컴파일러는 이 모양(빈 몸통 · `== ""` · 값 함수 호출)을 다시 `두배(3)` 로
 읽습니다(`decompiler/src/stmt.ts` `discardedCall`). 테스트: `test/value-call-statement.test.ts`.
 
+## 5.1.1 값 칸에서 도는 문장 — `do(...)` · `num(...)`
+
+엔트리 `Entry.Scope.run` 은 블록의 `func` 를 부르기 전에 `getParams()` 로 **값 칸을 전부, 왼쪽부터**
+읽습니다. 그래서 값 칸에 끼운 문장 블록은 칸을 읽는 순간 실행되고, 칸의 값은 `undefined` 입니다
+(숫자 0, 글자 `"undefined"`, 판단 거짓). `and`·`or` 도 두 칸을 다 읽은 뒤 합치므로 짧은 계산이 없습니다.
+
+| Tess | 엔트리 블록 | 뜻 |
+| --- | --- | --- |
+| 값 자리의 `do(문장, 문장…)` | `function_field_string(문장, function_field_string(문장, …))` | 칸을 읽을 때 문장을 차례로 돌린다. 값은 `undefined` |
+| 판단 자리의 `do(…)` | 같은 체인의 `function_field_boolean` | 같음. 판단은 거짓 |
+| 문장 자리의 `do(…)` | `_if(function_field_boolean 체인) { }` | 블록 묶기 — 문장 여럿을 블록 하나에 |
+| `wait do(…)` | `wait_until_true(체인)` | 영원히 기다리며 매 프레임 문장을 돌린다 |
+| `num(<판단>)` | `calc_basic(<판단>, PLUS, 0)` | 1 또는 0 |
+
+- `function_field_*` 는 함수 정의 머리의 칸 블록입니다. `PARAM`(0) 에 블록 하나, `NEXT`(1) 에 다음 칸.
+  스키마에 `func` 가 없어서 `run` 은 두 칸을 읽고 `undefined` 를 돌려줍니다. 한 칸에 문장을 몇 개든
+  체인으로 담을 수 있습니다.
+- `do(...)` 안에는 **기다리거나 흐름을 바꾸는 문장을 쓸 수 없습니다**(컴파일 오류). 몸통이 있는 블록
+  (`if`·반복), `@tess/core` 의 `UNPARKABLE_BLOCKS`(기다리기·… 초 동안·`call`·`ask`·`and wait`·
+  `break`·`continue`·`stop` 등) — 엔트리는 값 칸에서 이것들을 시작만 하고 끝까지 돌리지 않습니다.
+- `num()` 은 판단만 받습니다. `calc_basic` 의 PLUS 는 `Entry.Utils.isNumber` 가 아닌 쪽을 그대로 두고
+  `true + 0` 을 JS 로 더해 1 이 됩니다. 다른 연산자는 `getNumberValue(true)` = 0 이라 `+ 0` 이 필요합니다.
+  Tess 에서 판단을 값 자리에 쓰면 `"TRUE"`/`"FALSE"`(§판단 자리) 이므로 이 함수로만 1/0 이 됩니다.
+- 디컴파일: `function_field_*` → `do(...)`, 빈 `_if` 의 판단 칸이 체인이면 문장 `do(...)`, 하드웨어처럼
+  옮기지 못하는 블록이 값 칸에 문장만 싣고 다른 칸이 비활성이면 그 문장들을 `do(...)` 하나로(알림).
+  체인 속 값 블록은 읽어도 아무 일이 없으므로 버립니다. `<판단> + 0` 은 `num(...)`, `<판단> + 숫자` 는
+  `num(...) + 숫자`. `wait_second` 칸의 체인은 `do(...)` 다음 `wait 0`.
+- 판단 칸의 값 블록(`항목 수` 등)은 `(값 != 0)` 으로 읽습니다. `getBooleanValue` 와 `!= 0` 은
+  `undefined` 를 빼고 같은 답을 냅니다(0·"0"·""·" " 거짓, 나머지 글자 참). 그대로 두면 Tess 가 `== "TRUE"` 로 감쌉니다.
+- tessblock 은 문장 `do(...)` 를 순서대로 펼쳐 넣습니다. 값 칸의 `do(...)` 는 블록이 없어 빠집니다(`missed`).
+- 예제: `examples/value_slot.tess`. 테스트: `test/parked-statement.test.ts`.
+
 ## 5.2 음성 인식 (엔트리 `audio` 묶음)
 
 엔트리의 AI 활용 블록 `음성 인식` 은 확장 블록과 같은 표(`packages/core/src/expansion.ts`)에

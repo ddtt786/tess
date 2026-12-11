@@ -1,139 +1,105 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  GeometryUtils,
-  ClipperHelper,
-  FloodFill,
-  HistoryManager,
+  History,
+  IDENTITY,
+  defaultBrushOptions,
+  differenceRings,
+  floodFill,
+  matApply,
+  matMultiply,
+  matTranslate,
+  parseColor,
+  ringArea,
+  ringToSmoothPathData,
+  ringsToPathData,
+  strokeOutline,
 } from '@tess/painter';
-import type { Point, RectBounds } from '@tess/painter';
+import type { Matrix, Ring } from '@tess/painter';
 
-test('@tess/painter - Stroke smoothing and Catmull-Rom interpolation', () => {
-  const rawPoints = [
+const square = (x: number, y: number, size: number): Ring => [
+  { x, y },
+  { x: x + size, y },
+  { x: x + size, y: y + size },
+  { x, y: y + size },
+];
+
+test('@tess/painter - stroke outline follows the samples', () => {
+  const points = [
     { x: 10, y: 10, pressure: 0.5 },
     { x: 50, y: 20, pressure: 0.6 },
+    { x: 90, y: 70, pressure: 0.7 },
   ];
-
-  // Distance ~41.2px, stepSize = 3px -> ~14 points
-  const interpolated = GeometryUtils.interpolateStrokeSegment(rawPoints, 3);
-  assert.ok(interpolated.length >= 13, 'Should generate dense intermediate points');
-  assert.ok(interpolated[0].x > 10, 'First interpolated point should progress');
-  assert.equal(interpolated[interpolated.length - 1].x, 50);
-  assert.equal(interpolated[interpolated.length - 1].y, 20);
-
-  // 3rd point adds curved progression
-  rawPoints.push({ x: 90, y: 70, pressure: 0.7 });
-  const secondSegment = GeometryUtils.interpolateStrokeSegment(rawPoints, 3);
-  assert.ok(secondSegment.length >= 15);
-  assert.equal(secondSegment[secondSegment.length - 1].x, 90);
+  const outline = strokeOutline(points, defaultBrushOptions(8));
+  assert.ok(outline.length > points.length * 2, 'outline wraps both sides of the stroke');
+  const xs = outline.map((p) => p.x);
+  const ys = outline.map((p) => p.y);
+  assert.ok(Math.min(...xs) < 10 && Math.max(...xs) > 90, 'covers the stroke horizontally');
+  assert.ok(Math.min(...ys) < 10 && Math.max(...ys) > 70, 'covers the stroke vertically');
+  assert.deepEqual(strokeOutline([], defaultBrushOptions(8)), []);
 });
 
-test('@tess/painter - SVG bezier path generation without linear polygon faceting', () => {
-  const strokeOutline = [
-    [10, 10],
-    [30, 12],
-    [60, 20],
-    [80, 40],
-    [75, 45],
-    [55, 25],
-    [28, 18],
-    [8, 15],
-  ];
-
-  const svgPath = GeometryUtils.getSvgPathFromStroke(strokeOutline, true);
-  assert.ok(svgPath.startsWith('M '), 'Path should start with M');
-  assert.ok(svgPath.includes(' Q '), 'Path should use quadratic bezier Q segments for smooth curve');
-  assert.ok(svgPath.endsWith(' Z'), 'Path should close with Z');
-  assert.ok(!svgPath.includes(' L '), 'Path should NOT be converted into faceted linear L segments');
+test('@tess/painter - smooth path data uses quadratic segments, not facets', () => {
+  const ring: Ring = [
+    [10, 10], [30, 12], [60, 20], [80, 40], [75, 45], [55, 25], [28, 18], [8, 15],
+  ].map(([x, y]) => ({ x: x!, y: y! }));
+  const d = ringToSmoothPathData(ring, true);
+  assert.ok(d.startsWith('M '));
+  assert.ok(d.includes('Q'));
+  assert.ok(d.endsWith('Z'));
+  assert.ok(!d.includes(' L '));
 });
 
-test('@tess/painter - Non-compounding deterministic matrix transformations', () => {
-  const base = GeometryUtils.identityMatrix();
-  let lastM = base;
-
-  // Simulate 50 frames of dragging
-  for (let dx = 1; dx <= 50; dx++) {
-    const transM = { a: 1, b: 0, c: 0, d: 1, e: dx, f: dx * 2 };
-    lastM = GeometryUtils.multiplyMatrices(transM, base);
+test('@tess/painter - translations from one base do not compound', () => {
+  let last: Matrix = IDENTITY;
+  for (let dx = 1; dx <= 50; dx += 1) {
+    last = matMultiply(matTranslate(dx, dx * 2), IDENTITY);
   }
-
-  // Displacement must be strictly 50 and 100, not compounding
-  assert.equal(lastM.e, 50);
-  assert.equal(lastM.f, 100);
-  assert.equal(lastM.a, 1);
-  assert.equal(lastM.d, 1);
+  assert.deepEqual(last, [1, 0, 0, 1, 50, 100]);
+  assert.deepEqual(matApply(last, { x: 1, y: 1 }), { x: 51, y: 101 });
 });
 
-test('@tess/painter - TransformBox drag tracking without acceleration', () => {
-  const initialBounds: RectBounds = { x: 100, y: 200, width: 80, height: 60 };
-  const dragStartPt: Point = { x: 120, y: 220 };
-
-  let currentBoxBounds = { ...initialBounds };
-  for (let frame = 1; frame <= 100; frame++) {
-    const curMousePt: Point = { x: dragStartPt.x + frame, y: dragStartPt.y + frame * 2 };
-    const totalDx = curMousePt.x - dragStartPt.x;
-    const totalDy = curMousePt.y - dragStartPt.y;
-
-    currentBoxBounds = {
-      x: initialBounds.x + totalDx,
-      y: initialBounds.y + totalDy,
-      width: initialBounds.width,
-      height: initialBounds.height,
-    };
-  }
-
-  assert.equal(currentBoxBounds.x, 200);
-  assert.equal(currentBoxBounds.y, 400);
-  assert.equal(currentBoxBounds.width, 80);
-  assert.equal(currentBoxBounds.height, 60);
+test('@tess/painter - erasing inside a shape keeps the hole', () => {
+  const result = differenceRings([square(0, 0, 100)], [square(40, 40, 20)]);
+  assert.equal(result.length, 2, 'outer ring and hole');
+  const areas = result.map(ringArea).map(Math.abs).sort((a, b) => b - a);
+  assert.deepEqual(areas, [10000, 400]);
+  // The hole winds the other way, so non-zero filling leaves it empty.
+  assert.ok(Math.sign(ringArea(result[0]!)) !== Math.sign(ringArea(result[1]!)));
+  const d = ringsToPathData(result);
+  assert.equal(d.match(/M/g)?.length, 2);
+  assert.equal(d.match(/Z/g)?.length, 2);
 });
 
-test('@tess/painter - Clipper boolean subtraction with hole preservation', () => {
-  // Positive square 0..100
-  const square = [
-    { x: 0, y: 0 },
-    { x: 100, y: 0 },
-    { x: 100, y: 100 },
-    { x: 0, y: 100 },
-  ];
+test('@tess/painter - hex colours parse and flood fill stops at a border', () => {
+  assert.deepEqual(parseColor('#6366f1'), { r: 99, g: 102, b: 241, a: 1 });
+  assert.deepEqual(parseColor('transparent'), { r: 0, g: 0, b: 0, a: 0 });
 
-  // Hole inside 20..80
-  const eraser = [
-    { x: 40, y: 40 },
-    { x: 60, y: 40 },
-    { x: 60, y: 60 },
-    { x: 40, y: 60 },
-  ];
-
-  const result = ClipperHelper.subtractWithHoles([square], [eraser]);
-  assert.equal(result.length, 1, 'Should return 1 shape');
-  assert.equal(result[0].holes.length, 1, 'Should preserve 1 negative hole');
-
-  const combined = [result[0].solid, ...result[0].holes];
-  const svgD = ClipperHelper.pathsDToSvgPath(combined);
-  assert.ok(svgD.includes('M'), 'Should produce valid SVG path string');
-  assert.ok(svgD.includes('Z'), 'Should produce closed sub-paths');
+  // 5x1 strip: white, white, black, white, white.
+  const width = 5;
+  const data = new Uint8ClampedArray(width * 4).fill(255);
+  data.set([0, 0, 0, 255], 2 * 4);
+  const image = { width, height: 1, data } as unknown as ImageData;
+  assert.equal(floodFill(image, 0, 0, { r: 255, g: 0, b: 0, a: 1 }), true);
+  const pixel = (i: number) => [...data.slice(i * 4, i * 4 + 4)];
+  assert.deepEqual(pixel(0), [255, 0, 0, 255]);
+  assert.deepEqual(pixel(1), [255, 0, 0, 255]);
+  assert.deepEqual(pixel(2), [0, 0, 0, 255]);
+  assert.deepEqual(pixel(3), [255, 255, 255, 255]);
 });
 
-test('@tess/painter - FloodFill color parsing and HistoryManager stack', () => {
-  const rgba = FloodFill.hexToRgba('#6366f1');
-  assert.equal(rgba.r, 99);
-  assert.equal(rgba.g, 102);
-  assert.equal(rgba.b, 241);
-  assert.equal(rgba.a, 255);
-
-  let undoCount = 0;
-  let redoCount = 0;
-  const history = new HistoryManager<string>(10, (canUndo, canRedo) => {
-    if (canUndo) undoCount++;
-    if (canRedo) redoCount++;
-  });
-
+test('@tess/painter - history undo and redo', () => {
+  const changes: Array<{ canUndo: boolean; canRedo: boolean }> = [];
+  const history = new History<string>({ limit: 10, onChange: (state) => changes.push(state) });
+  history.reset('state 0');
   history.push('state 1');
   assert.equal(history.canUndo, true);
-  const undone = history.undo('state 2');
-  assert.equal(undone, 'state 1');
+  assert.equal(history.undo(), 'state 0');
   assert.equal(history.canRedo, true);
-  const redone = history.redo('state 1');
-  assert.equal(redone, 'state 2');
+  assert.equal(history.redo(), 'state 1');
+  assert.equal(history.redo(), null);
+  history.undo();
+  history.push('state 2');
+  assert.equal(history.canRedo, false, 'a new edit drops the redo branch');
+  assert.deepEqual(changes.at(-1), { canUndo: true, canRedo: false });
 });

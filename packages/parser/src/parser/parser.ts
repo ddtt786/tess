@@ -111,6 +111,7 @@ export class TessParser extends CstParser {
   declare readonly posExpr: Rule;
   declare readonly powExpr: Rule;
   declare readonly primaryExpr: Rule;
+  declare readonly doExpr: Rule;
   declare readonly program: Rule;
   declare readonly projectDecl: Rule;
   declare readonly projectField: Rule;
@@ -611,6 +612,7 @@ export class TessParser extends CstParser {
       $.OR({
         IGNORE_AMBIGUITIES: true,
         DEF: [
+          { GATE: () => $.leadsDo(), ALT: () => $.SUBRULE($.doExpr, { LABEL: 'bundle' }) },
           { GATE: () => $.leads(kw.if), ALT: () => $.SUBRULE($.ifStatement) },
           { GATE: () => $.leads(kw.repeat), ALT: () => $.SUBRULE($.repeatStatement) },
           { GATE: () => $.leads(kw.while), ALT: () => $.SUBRULE($.whileStatement) },
@@ -1270,6 +1272,7 @@ export class TessParser extends CstParser {
               $.CONSUME(RParen);
             },
           },
+          { GATE: () => $.leadsDo(), ALT: () => $.SUBRULE($.doExpr, { LABEL: 'doExpr' }) },
           {
             GATE: () => $.LA(2).tokenTypeIdx === idx(LParen),
             ALT: () => $.SUBRULE($.callExpr, { LABEL: 'call' }),
@@ -1286,6 +1289,14 @@ export class TessParser extends CstParser {
           { ALT: () => $.SUBRULE($.identifier, { LABEL: 'name' }) },
         ],
       });
+    });
+
+    // `do(문장, 문장)` — statements read where a value or a statement stands.
+    $.RULE('doExpr', () => {
+      $.CONSUME(kw.do);
+      $.CONSUME(LParen);
+      $.MANY_SEP({ SEP: Comma, DEF: () => $.SUBRULE($.statement, { LABEL: 'statements' }) });
+      $.CONSUME(RParen);
     });
 
     // Calls only attach to a name, so a `(` after a line break never reads as a
@@ -1362,7 +1373,13 @@ export class TessParser extends CstParser {
   /** True when the token `offset` ahead can begin an expression. */
   startsExprAt(offset: number) {
     const token = this.LA(offset);
+    if (token.tokenTypeIdx === idx(kw.do)) return this.LA(offset + 1).tokenTypeIdx === idx(LParen);
     return EXPR_STARTERS.has(token.tokenTypeIdx) || this.isIdentLike(token);
+  }
+
+  /** `do` opens a block after a header and a `do(…)` group only when `(` follows. */
+  leadsDo() {
+    return this.LA(1).tokenTypeIdx === idx(kw.do) && this.LA(2).tokenTypeIdx === idx(LParen);
   }
 
   startsExpr() {
@@ -1423,6 +1440,7 @@ export class TessParser extends CstParser {
     const token = this.LA(1);
     if (token.tokenTypeIdx === idx(EOF)) return false;
     if (STATEMENT_LEADERS.has(token.tokenTypeIdx)) return true;
+    if (this.leadsDo()) return true;
     if (!this.isIdentLike(token)) return false;
     const next = this.LA(2);
     return ASSIGN_OPERATOR_IDS.has(next.tokenTypeIdx)
