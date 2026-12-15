@@ -16,7 +16,7 @@ import { bridgeSaveStore } from "./save-bridge.ts";
 import { CloudClient } from "./cloud.ts";
 
 import { pairStoredVariables, toTessProject } from "./tess-project.ts";
-import { skipLikePrompts } from "./like-prompt.ts";
+import { hideLikeOverlays, skipLikePrompts } from "./like-prompt.ts";
 import { signedInUser } from "./signed-in.ts";
 import { bridgedCalls, mountEntryBridge, pairFunctions, wantsEntryBridge, type EntryBridge } from "./entry-bridge.ts";
 
@@ -509,6 +509,9 @@ export function mountPlayer(
     await nextFrame();
     // A skipped wait shows as a heart; a skipped gate leaves the button as it was.
     const skipped = skipLikes ? skipLikePrompts(work) : null;
+    if (skipLikes) {
+      hideLikeOverlays(work);
+    }
     if (skipped && skipped.timed > 0) {
       startButton.innerHTML = HEART_START_ICON;
       startButton.classList.add("is-heart");

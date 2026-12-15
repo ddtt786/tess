@@ -1,8 +1,8 @@
 /** Learning like prompts at start: candidate scenes, abstraction and cross-check. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findCandidates, renderLearned, startScenes, survey } from '../packages/extension/like-learn.ts';
-import { BUILT_IN_ANIMATIONS as BUILT_IN, revivePattern, skipLikePrompts, type BlockPattern } from '../packages/extension/src/page/like-prompt.ts';
+import { findCandidates, renderLearned, survey } from '../packages/extension/like-learn.ts';
+import { BUILT_IN_ANIMATIONS as BUILT_IN, hideLikeOverlays, revivePattern, skipLikePrompts, startScenes, type BlockPattern } from '../packages/extension/src/page/like-prompt.ts';
 
 type B = Record<string, unknown>;
 const block = (type: string, ...params: unknown[]): B => ({ type, params });
@@ -83,4 +83,40 @@ test('a gate on a real-time list counts as shared', () => {
     }]],
   }]);
   assert.deepEqual(skipLikePrompts(entry).redirects, [[1, 2]]);
+});
+
+// ---------------------------------------------------------------------------
+const overlay = (name: string, threads: B[][], scene = 's1'): Obj => ({ id: name, name, scene, threads });
+const objectOf = (entry: unknown, id: string) =>
+  (entry as { objects: Array<{ id: string; script: string; entity?: { visible?: boolean } }> }).objects.find((object) => object.id === id)!;
+
+test('an object at start that only asks for a like is hidden, its timing kept', () => {
+  const entry = work('w', [
+    overlay('좋아요 눌러주세요!', [[hat(), block('show', null), block('dialog_time', text('좋아요 부탁해요'), text('2'), 'speak'), block('hide', null)]]),
+    overlay('player', [[hat(), block('move_x', text('1'), null)]]),
+  ]);
+  assert.deepEqual(hideLikeOverlays(entry), ['좋아요 눌러주세요!']);
+  const like = objectOf(entry, '좋아요 눌러주세요!');
+  assert.equal(like.entity?.visible, false);
+  assert.deepEqual(JSON.parse(like.script)[0].map((b: B) => b.type), ['when_scene_start', 'hide', 'wait_second', 'hide']);
+  assert.equal(objectOf(entry, 'player').entity?.visible, undefined);
+});
+
+test('like objects that write other text, are named by others, or come later are kept', () => {
+  const cases = [
+    work('w', [overlay('좋아요 눌러주세요', [[hat(), block('text_write', text('점수'), null)]])]),
+    work('w', [overlay('좋아요 눌러주세요', []), overlay('enemy', [[hat(), block('reach_something', null, '좋아요 눌러주세요', null)]])]),
+    work('w', [overlay('좋아요 눌러주세요', [], 's3')]),
+    work('w', [overlay('하트', [])]),
+  ];
+  for (const entry of cases) assert.deepEqual(hideLikeOverlays(entry), []);
+});
+
+test('a short cut scene at start showing a like request moves straight on', () => {
+  const cut = (name: string) => work('w', [
+    overlay(name, [], 's2'),
+    overlay('narrator', [[hat(), block('sound_something_wait_with_block', block('get_sounds', 'a'), null), block('start_neighbor_scene', 'next', null)]], 's2'),
+  ]);
+  assert.deepEqual(skipLikePrompts(cut('좋아요 꾹'), BUILT_IN), { gates: 0, timed: 1, redirects: [[1, 2]] });
+  assert.deepEqual(skipLikePrompts(cut('엔트리봇'), BUILT_IN).redirects, []);
 });

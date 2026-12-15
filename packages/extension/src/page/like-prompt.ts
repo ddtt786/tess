@@ -17,6 +17,9 @@ export interface WorkObject {
   id: string;
   scene: string;
   script?: string;
+  name?: string;
+  entity?: { text?: unknown; visible?: boolean };
+  sprite?: { pictures?: Array<{ name?: string }>; sounds?: Array<{ name?: string }> };
 }
 
 interface WorkVariable {
@@ -238,6 +241,69 @@ export function exitFrom(blocks: Block[], scene: string, threads: Thread[], scen
 }
 
 // ---------------------------------------------------------------------------
+//  Start of a work
+// ---------------------------------------------------------------------------
+/** Words that mention a like. */
+export const LIKE_WORDS = /좋아요|좋댓|하트|북마크|[♥❤♡]|\blikes?\b/i;
+/** Wording that asks the viewer to like the work. */
+export const LIKE_REQUEST =
+  /(좋아요|좋댓|북마크)[^]{0,15}?(눌러|누르|부탁|꾹|해\s*주|좀)|(좋아요|북마크)\s*(와|과|랑|하고|&|,|\/)\s*(좋아요|북마크)/i;
+
+/** Scenes counted as the start even when nothing leads there by itself. */
+const LEADING_SCENES = 2;
+
+function sceneThreadsOf(objects: WorkObject[], parsed: Map<WorkObject, Block[][]>, scene: string): Thread[] {
+  return objects
+    .filter((object) => object.scene === scene)
+    .flatMap((object) => (parsed.get(object) ?? threadsOf(object)).map((blocks) => ({ object, blocks })));
+}
+
+/** The leading scenes plus every scene a start thread moves on to by itself. */
+export function startScenes(work: EntryWork): string[] {
+  const objects = (work.objects ?? []) as unknown as WorkObject[];
+  const sceneIds = ((work.scenes ?? []) as Array<{ id: string }>).map((scene) => scene.id);
+  const parsed = new Map(objects.map((object) => [object, threadsOf(object)]));
+  const found = new Set(sceneIds.slice(0, LEADING_SCENES));
+  const queue = [...found];
+  for (let scene = queue.shift(); scene !== undefined; scene = queue.shift()) {
+    const threads = sceneThreadsOf(objects, parsed, scene);
+    for (const thread of threads) {
+      const hat = thread.blocks[0]?.type;
+      if (hat !== 'when_scene_start' && !(hat === 'when_run_button_click' && scene === sceneIds[0])) continue;
+      const exit = exitFrom(thread.blocks.slice(1), scene, threads, sceneIds);
+      const target = exit && sceneAfter(exit, scene, sceneIds);
+      if (target && !found.has(target)) { found.add(target); queue.push(target); }
+    }
+  }
+  return sceneIds.filter((id) => found.has(id));
+}
+
+/** The object's name, text and picture names. */
+export function ownTexts(object: WorkObject): string[] {
+  const texts: unknown[] = [object.name, object.entity?.text, ...(object.sprite?.pictures ?? []).map((picture) => picture.name)];
+  return texts.filter((text): text is string => typeof text === 'string');
+}
+
+/** True when the object itself is a request for a like. */
+export function asksForLike(object: WorkObject): boolean {
+  return ownTexts(object).some((text) => LIKE_REQUEST.test(text));
+}
+
+/** Blocks run as statements, nested bodies included, value blocks excluded. */
+function* statementsOf(blocks: Block[]): Generator<Block> {
+  for (const block of blocks) {
+    if (!isBlock(block)) continue;
+    yield block;
+    for (const body of block.statements ?? []) yield* statementsOf(body ?? []);
+  }
+}
+
+/** Threads Entry runs: those under a hat block. */
+function liveThreads(threads: Block[][]): Block[][] {
+  return threads.filter((thread) => /^(when_|mouse_click)/.test(thread[0]?.type ?? ''));
+}
+
+// ---------------------------------------------------------------------------
 //  Rewrites
 // ---------------------------------------------------------------------------
 const nickname: BlockPattern = { t: 'get_nickname' };
@@ -250,6 +316,31 @@ const LIST_GATES: BlockPattern[][] = [
   [{ t: '_if', p: [inList], s: [[onward]] }, addSelf],
 ];
 
+/** Blocks a short cut scene may run before it moves on. */
+const PASSIVE = new Set([
+  'wait_second', 'show', 'hide', 'dialog', 'dialog_time', 'remove_dialog',
+  'sound_something_with_block', 'sound_something_wait_with_block', 'sound_something_second_with_block',
+  'sound_something_second_wait_with_block', 'sound_from_to', 'sound_from_to_and_wait',
+  'change_effect_amount', 'add_effect_amount', 'erase_all_effects', 'change_to_some_shape', 'change_to_next_shape',
+  'change_scale_size', 'set_scale_size', 'move_x', 'move_y', 'locate_xy', 'locate_x', 'locate_y', 'rotate_relative',
+  'repeat_basic',
+]);
+
+/**
+ * The scene change a scene-start thread reaches after passive blocks only, or
+ * null when it does anything else first.
+ */
+function passiveExit(thread: Thread, scene: string, threads: Thread[], sceneIds: string[]): Block | null {
+  const body = thread.blocks.slice(1);
+  const at = body.findIndex((block) => exitFrom([block], scene, threads, sceneIds) !== null);
+  if (at < 0) return null;
+  for (const block of statementsOf(body.slice(0, at))) if (!PASSIVE.has(block.type)) return null;
+  const exit = body[at]!;
+  return SCENE_CHANGES.has(exit.type) || exit.type === 'message_cast' || exit.type === 'message_cast_wait'
+    ? exitFrom([exit], scene, threads, sceneIds)
+    : null;
+}
+
 /** A copy of a scene-change block with only what it needs. */
 function sceneChange(block: Block): Block {
   return { type: block.type, params: [...(block.params ?? [])], statements: [] };
@@ -259,7 +350,7 @@ function sceneChange(block: Block): Block {
 export interface SkippedPrompts {
   /** Gates that held the work until it was restarted. */
   gates: number;
-  /** Animations that would have moved on by themselves. */
+  /** Animations and short cut scenes that would have moved on by themselves. */
   timed: number;
   /** Each skipped scene and the scene it leads to, as indices into `work.scenes`. */
   redirects: Array<[number, number]>;
@@ -280,6 +371,7 @@ export function skipLikePrompts(work: EntryWork, animations: BlockPattern[][] = 
   const timed = new Set<string>();
   const redirects: Array<[number, number]> = [];
   const redirect = (from: string, to: string) => redirects.push([sceneIds.indexOf(from), sceneIds.indexOf(to)]);
+  const starts = new Set(startScenes(work));
 
   for (const scene of sceneIds) {
     const threads: Thread[] = objects
@@ -304,21 +396,85 @@ export function skipLikePrompts(work: EntryWork, animations: BlockPattern[][] = 
         }
       }
 
-      // An animation that ends by leaving the scene.
+      // An animation that ends by leaving the scene, or a short cut scene at
+      // the start showing a like request.
+      let exit: Block | null = null;
       for (const animation of animations) {
         const end = findRun(animation, thread.blocks);
         if (end < 0) continue;
-        const exit = exitFrom(thread.blocks.slice(end), scene, threads, sceneIds);
-        if (!exit) continue;
-        thread.blocks.splice(1, thread.blocks.length - 1, sceneChange(exit));
-        changed.add(thread.object);
-        timed.add(scene);
-        redirect(scene, sceneAfter(exit, scene, sceneIds)!);
-        break;
+        exit = exitFrom(thread.blocks.slice(end), scene, threads, sceneIds);
+        if (exit) break;
       }
+      if (!exit && starts.has(scene) && objects.some((object) => object.scene === scene && asksForLike(object))) {
+        exit = passiveExit(thread, scene, threads, sceneIds);
+      }
+      if (!exit) continue;
+      thread.blocks.splice(1, thread.blocks.length - 1, sceneChange(exit));
+      changed.add(thread.object);
+      timed.add(scene);
+      redirect(scene, sceneAfter(exit, scene, sceneIds)!);
     }
   }
 
   for (const object of changed) object.script = JSON.stringify(parsed.get(object));
   return { gates: gates.size, timed: timed.size, redirects };
+}
+
+// ---------------------------------------------------------------------------
+//  Overlays
+// ---------------------------------------------------------------------------
+const WRITES = new Set(['text_write', 'text_append', 'text_prepend', 'dialog', 'dialog_time']);
+const LITERALS = new Set(['text', 'number']);
+
+/** True when every text the threads write mentions a like, and no function is called. */
+function writesOnlyLikes(threads: Block[][]): boolean {
+  for (const block of walk(threads.flat())) {
+    if (block.type.startsWith('func_')) return false;
+    if (!WRITES.has(block.type)) continue;
+    const value = block.params?.[0];
+    if (!isBlock(value)) return false;
+    const words = [...walk([value])]
+      .filter((part) => LITERALS.has(part.type))
+      .map((part) => String(part.params?.[0] ?? ''))
+      .join(' ');
+    if (!LIKE_WORDS.test(words)) return false;
+  }
+  return true;
+}
+
+/** True when some block of `threads` names `id`. */
+function names(threads: Block[][], id: string): boolean {
+  for (const block of walk(threads.flat())) if ((block.params ?? []).includes(id)) return true;
+  return false;
+}
+
+/**
+ * Hides objects at the start of the work that only ask for a like, in place,
+ * and returns their ids. Their scripts keep running: shows become hides and
+ * speech becomes the same wait, so nothing else in the work changes.
+ */
+export function hideLikeOverlays(work: EntryWork): string[] {
+  const objects = (work.objects ?? []) as unknown as WorkObject[];
+  const starts = new Set(startScenes(work));
+  const parsed = new Map(objects.map((object) => [object, threadsOf(object)]));
+  const overlays = objects.filter((object) =>
+    starts.has(object.scene) && asksForLike(object) && writesOnlyLikes(liveThreads(parsed.get(object)!)));
+  const others = objects.filter((object) => !overlays.includes(object));
+  const hidden = overlays.filter((object) => !others.some((other) => names(parsed.get(other)!, object.id)));
+
+  for (const object of hidden) {
+    const threads = parsed.get(object)!;
+    for (const block of walk(threads.flat())) {
+      if (block.type === 'show' || block.type === 'dialog') {
+        block.type = 'hide';
+        block.params = [null];
+      } else if (block.type === 'dialog_time') {
+        block.type = 'wait_second';
+        block.params = [block.params?.[1] ?? null, null];
+      }
+    }
+    object.script = JSON.stringify(threads);
+    object.entity = { ...object.entity, visible: false };
+  }
+  return hidden.map((object) => object.id);
 }

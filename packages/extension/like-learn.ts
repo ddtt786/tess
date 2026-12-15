@@ -9,6 +9,9 @@
  */
 import {
   ANIMATIONS,
+  LIKE_WORDS,
+  hideLikeOverlays,
+  startScenes,
   ANY,
   exitFrom,
   isBlock,
@@ -28,11 +31,6 @@ import {
 } from './src/page/like-prompt.ts';
 import type { EntryWork } from './src/page/entry-project.ts';
 
-/** Words that ask the viewer for a like. */
-export const LIKE_WORDS = /좋아요|좋댓|하트|북마크|[♥❤♡]|\blikes?\b/i;
-
-/** Scenes counted as the start even when nothing leads there by itself. */
-const LEADING_SCENES = 2;
 /** Smallest learned run, in blocks. */
 const MIN_RUN_BLOCKS = 3;
 /** Blocks that keep a thread busy; a learned run needs one. */
@@ -84,28 +82,11 @@ function sceneThreads(work: EntryWork, scene: string): Thread[] {
 }
 
 /** The leading scenes plus every scene a start thread moves on to by itself. */
-export function startScenes(work: EntryWork): string[] {
-  const sceneIds = sceneIdsOf(work);
-  const found = new Set(sceneIds.slice(0, LEADING_SCENES));
-  const queue = [...found];
-  for (let scene = queue.shift(); scene !== undefined; scene = queue.shift()) {
-    const threads = sceneThreads(work, scene);
-    for (const thread of threads) {
-      const hat = thread.blocks[0]?.type;
-      if (hat !== 'when_scene_start' && !(hat === 'when_run_button_click' && scene === sceneIds[0])) continue;
-      const exit = exitFrom(thread.blocks.slice(1), scene, threads, sceneIds);
-      const target = exit && sceneAfter(exit, scene, sceneIds);
-      if (target && !found.has(target)) { found.add(target); queue.push(target); }
-    }
-  }
-  return sceneIds.filter((id) => found.has(id));
-}
-
-/** Texts of a scene that match `LIKE_WORDS`, deduplicated and clipped. */
-export function likeSignals(work: EntryWork, scene: string): string[] {
+/** Texts of a scene that match `LIKE_WORDS`, deduplicated and clipped; `skip` lists object ids to leave out. */
+export function likeSignals(work: EntryWork, scene: string, skip: ReadonlySet<string> = new Set()): string[] {
   const texts: unknown[] = [];
   for (const object of objectsOf(work)) {
-    if (object.scene !== scene) continue;
+    if (object.scene !== scene || skip.has(object.id)) continue;
     texts.push(object.name, object.entity?.text);
     for (const asset of [...(object.sprite?.pictures ?? []), ...(object.sprite?.sounds ?? [])]) texts.push(asset.name);
     for (const thread of threadsOf(object)) {
@@ -223,12 +204,18 @@ export function findCandidates(work: EntryWork, animations: BlockPattern[][] = A
   const sceneIds = sceneIdsOf(work);
   const scenes = (work.scenes ?? []) as Array<{ id: string; name?: string }>;
   const covered = redirected(work, animations);
+  const hidden = new Set(hideLikeOverlays(structuredClone(work)));
   const candidates: Candidate[] = [];
   for (const scene of startScenes(work)) {
     const index = sceneIds.indexOf(scene);
     if (covered.has(index)) continue;
     const signals = likeSignals(work, scene);
     if (!signals.length) continue;
+    // A scene that holds the viewer and moves on stays a candidate; otherwise hidden overlays cover it.
+    const threads = sceneThreads(work, scene);
+    const leaves = threads.some((thread) =>
+      thread.blocks[0]?.type === 'when_scene_start' && exitFrom(thread.blocks.slice(1), scene, threads, sceneIds) !== null);
+    if (!leaves && !likeSignals(work, scene, hidden).length) continue;
     const candidate: Candidate = {
       source: String(work.id), scene: index, sceneName: String(scenes[index]?.name ?? ''), signals, run: null,
     };

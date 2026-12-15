@@ -320,6 +320,19 @@ VM은 브라우저와 같은 `kernel: () => null` 설정으로 실행합니다. 
 
 명단 관문의 "공유 리스트"는 `isCloud` 또는 `isRealTime`(실시간 리스트) 인 리스트입니다.
 
+"시작 장면"(`startScenes`)은 처음 두 장면, 그리고 그 장면들의 `when_scene_start`(첫 장면은
+`when_run_button_click` 도) 스레드가 스스로 넘어가는 장면을 반복해서 모은 것입니다. "좋아요
+요청 오브젝트"(`asksForLike`)는 이름·글상자 글·모양 이름 중 하나가 `LIKE_REQUEST`(좋아요/북마크
++ 눌러·누르·부탁·꾹·해주·좀, 또는 "좋아요와 북마크" 꼴)에 맞는 오브젝트입니다.
+
+| 형태 | 조건 | 고친 모양 |
+| ---- | ---- | --------- |
+| 짧은 컷 장면 (`passiveExit`) | 시작 장면에 좋아요 요청 오브젝트가 있고, 장면 시작 스레드가 `PASSIVE` 블록(기다리기·보이기·소리·효과·모양·크기·이동·말하기·`repeat_basic`)만 실행한 뒤 장면을 떠남 | 연출 장면과 같이 장면 이동 하나로 바꿈(`timed`) |
+| 겹쳐 뜨는 안내 (`hideLikeOverlays`) | 시작 장면의 좋아요 요청 오브젝트 중, 실행되는 스레드(모자 블록 `when_*`/`mouse_click*` 아래)에 `func_*` 이 없고 쓰는 글(`text_write`·`text_append`·`text_prepend`·`dialog`·`dialog_time`)의 상수가 모두 `LIKE_WORDS` 에 맞으며, 다른(숨기지 않는) 오브젝트의 블록이 그 id 를 가리키지 않음 | `entity.visible = false`, `show`·`dialog` → `hide`, `dialog_time` → 같은 시간의 `wait_second`. 스크립트·변수·리스트 동작은 그대로 |
+
+`hideLikeOverlays` 는 `player.ts` 에서 `skipLikePrompts` 바로 다음에 같은 `skipLikes` 설정으로
+실행되며, 숨긴 오브젝트 id 를 돌려줍니다. 시작 버튼 모양은 바꾸지 않습니다.
+
 #### 새 유형 학습 (`like-survey.ts`, `like-learn.ts`, `like-learned.ts`)
 
 ```
@@ -336,9 +349,9 @@ pnpm like-survey [--count 40] [--write] [--save DIR] [--load DIR]
 
 | 단계 | 규칙 |
 | ---- | ---- |
-| 시작 장면 (`startScenes`) | 처음 두 장면, 그리고 그 장면들의 `when_scene_start`(첫 장면은 `when_run_button_click` 도) 스레드가 스스로 넘어가는 장면을 반복해서 모음 |
+| 시작 장면 | `startScenes`(위) |
 | 신호 (`likeSignals`) | 장면 오브젝트의 이름, 글상자 글, 모양·소리 이름, 스크립트의 `text` 블록 중 `LIKE_WORDS`(좋아요·좋댓·하트·북마크·♥❤♡·like) 에 맞는 것 |
-| 후보 (`findCandidates`) | 시작 장면 중 기존 규칙으로 건너뛰지 못하고 신호가 있는 장면 |
+| 후보 (`findCandidates`) | 시작 장면 중 기존 규칙으로 건너뛰지 못하고 신호가 있는 장면. 스스로 떠나지 않는 장면은 `hideLikeOverlays` 가 숨기는 오브젝트를 신호에서 뺌 |
 | 묶음 (`learnRun`) | 장면 시작 스레드에서 장면을 떠나는 첫 블록(신호 처리 포함, `exitFrom`) 앞까지. 앞쪽 `wait_second` 는 버림. 블록 3개 이상, 기다리는 블록(`HOLDS`) 하나 이상, `func_*` 없음 |
 | 추상화 | 변수·리스트 id → 같은 자리끼리 묶는 `ref`, 그 밖의 id(장면·신호·오브젝트·모양·소리·함수·표) → `ANY`, `get_pictures`/`get_sounds` → `ANY`, `calc_basic` 바로 아래 숫자 → 그 값, 다른 곳의 `number`/`text` → `ANY` |
 | 검증 | 학습한 묶음을 더해 그 장면이 실제로 건너뛰어지는지 확인 |
@@ -351,6 +364,9 @@ pnpm like-survey [--count 40] [--write] [--save DIR] [--load DIR]
 `RESET` → 장면 이동)입니다. 나머지는 장면을 떠나지 않는 안내(게임 장면 안의 글·팝업, 단일
 장면 작품)라 장면 건너뛰기로는 처리할 수 없습니다. 실시간 리스트 명단 관문 1곳은 공유 리스트
 판정 확장으로 처리됩니다.
+짧은 컷 장면 1곳(소리 재생 후 이동)과 겹쳐 뜨는 안내 3곳(게임 장면 위 2초 글상자, 시작 팝업의
+좋아요 문구, 처음 보는 사람에게 남는 좋아요 그림)은 위 두 규칙으로 처리됩니다. 남은 보고 항목은
+내레이션 속 한 줄, 끝 장면·게임 안 문구, 작품 전체가 요청인 경우, 하트 등 게임 요소 오탐입니다.
 
 ## 4. 실행기 화면
 
