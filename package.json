@@ -12,6 +12,7 @@
     "build:grammar": "node editors/vscode/build-grammar.ts",
     "tessvm": "node packages/tessvm/src/node/cli.ts",
     "build:extension": "node packages/extension/build.ts",
+    "like-survey": "node packages/extension/like-survey.ts",
     "painter": "pnpm --filter painter dev",
     "tessblock": "pnpm --filter @tess/tessblock dev"
   },

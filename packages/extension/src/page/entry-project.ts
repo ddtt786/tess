@@ -11,7 +11,7 @@ import type { EntryProjectLike } from '../../../tessvm/src/runtime/engine.ts';
 const GRAPHQL_URL = '/graphql/SELECT_PROJECT';
 
 /** Only the fields tessvm loads, plus the name and thumbnail the player shows. */
-const SELECT_PROJECT = `query SELECT_PROJECT($id: ID!, $groupId: ID) {
+export const SELECT_PROJECT = `query SELECT_PROJECT($id: ID!, $groupId: ID) {
   project(id: $id, groupId: $groupId) {
     id
     name

@@ -4,15 +4,16 @@
  * names, ids and pictures are free to differ.
  */
 import type { EntryWork } from './entry-project.ts';
+import { LEARNED_PROMPTS } from './like-learned.ts';
 
-interface Block {
+export interface Block {
   type: string;
   params?: unknown[];
   statements?: Block[][];
   [key: string]: unknown;
 }
 
-interface WorkObject {
+export interface WorkObject {
   id: string;
   scene: string;
   script?: string;
@@ -22,22 +23,63 @@ interface WorkVariable {
   id: string;
   variableType?: string;
   isCloud?: boolean;
+  isRealTime?: boolean;
 }
 
 // ---------------------------------------------------------------------------
 //  Patterns
 // ---------------------------------------------------------------------------
-const ANY = Symbol('any');
+export const ANY = Symbol('any');
 /** Binds an id; every use of the same name must see the same id. */
-interface Ref {
+export interface Ref {
   ref: string;
 }
-interface BlockPattern {
+export interface BlockPattern {
   t: string | string[];
   p?: Pattern[];
   s?: BlockPattern[][];
 }
-type Pattern = typeof ANY | Ref | BlockPattern | string | number | null;
+export type Pattern = typeof ANY | Ref | BlockPattern | string | number | null;
+
+/** JSON form of a pattern: `{ any: true }` stands for `ANY`. */
+export type StoredPattern = { any: true } | Ref | StoredBlockPattern | string | number | null;
+export interface StoredBlockPattern {
+  t: string | string[];
+  p?: StoredPattern[];
+  s?: StoredBlockPattern[][];
+}
+/** A timed prompt added by `like-survey.ts`. */
+export interface LearnedPrompt {
+  /** Work the run was taken from. */
+  source: string;
+  run: StoredBlockPattern[];
+}
+
+/** Stored form to matcher form. */
+export function revivePattern(stored: StoredPattern): Pattern {
+  if (stored === null || typeof stored !== 'object') return stored;
+  if ('any' in stored) return ANY;
+  if ('ref' in stored) return { ref: stored.ref };
+  return reviveBlock(stored);
+}
+
+function reviveBlock(stored: StoredBlockPattern): BlockPattern {
+  const block: BlockPattern = { t: stored.t };
+  if (stored.p) block.p = stored.p.map(revivePattern);
+  if (stored.s) block.s = stored.s.map((body) => body.map(reviveBlock));
+  return block;
+}
+
+/** Matcher form to stored form. */
+export function storePattern(pattern: Pattern): StoredPattern {
+  if (pattern === ANY) return { any: true };
+  if (pattern === null || typeof pattern !== 'object') return pattern;
+  if ('ref' in pattern) return { ref: pattern.ref };
+  const block: StoredBlockPattern = { t: pattern.t };
+  if (pattern.p) block.p = pattern.p.map(storePattern);
+  if (pattern.s) block.s = pattern.s.map((body) => body.map((part) => storePattern(part) as StoredBlockPattern));
+  return block;
+}
 
 const ref = (name: string): Ref => ({ ref: name });
 const num = (value: number): BlockPattern => ({ t: ['number', 'text'], p: [value] });
@@ -75,14 +117,19 @@ const POP_HOLD_SHRINK: BlockPattern[] = [
   { t: 'hide', p: [null] },
 ];
 
-const ANIMATIONS = [POP_AND_SETTLE, POP_HOLD_SHRINK];
+/** Built-in animations; `ANIMATIONS` adds the runs from `like-survey.ts`. */
+export const BUILT_IN_ANIMATIONS: BlockPattern[][] = [POP_AND_SETTLE, POP_HOLD_SHRINK];
+export const ANIMATIONS: BlockPattern[][] = [
+  ...BUILT_IN_ANIMATIONS,
+  ...LEARNED_PROMPTS.map((prompt) => prompt.run.map(reviveBlock)),
+];
 
 // ---------------------------------------------------------------------------
 //  Matching
 // ---------------------------------------------------------------------------
 type Bindings = Map<string, string>;
 
-function isBlock(value: unknown): value is Block {
+export function isBlock(value: unknown): value is Block {
   return typeof value === 'object' && value !== null && typeof (value as Block).type === 'string';
 }
 
@@ -113,12 +160,12 @@ function matchBlock(pattern: BlockPattern, block: Block, bound: Bindings): boole
   return true;
 }
 
-function matchList(patterns: BlockPattern[], blocks: Block[], bound: Bindings): boolean {
+export function matchList(patterns: BlockPattern[], blocks: Block[], bound: Bindings): boolean {
   return patterns.length === blocks.length && patterns.every((pattern, at) => matchBlock(pattern, blocks[at]!, bound));
 }
 
 /** Index just past the first run of `blocks` that matches `patterns`, or -1. */
-function findRun(patterns: BlockPattern[], blocks: Block[]): number {
+export function findRun(patterns: BlockPattern[], blocks: Block[]): number {
   for (let start = 0; start + patterns.length <= blocks.length; start += 1) {
     if (matchList(patterns, blocks.slice(start, start + patterns.length), new Map())) return start + patterns.length;
   }
@@ -130,7 +177,7 @@ function findRun(patterns: BlockPattern[], blocks: Block[]): number {
 // ---------------------------------------------------------------------------
 const SCENE_CHANGES = new Set(['start_scene', 'start_neighbor_scene']);
 
-function* walk(blocks: Block[]): Generator<Block> {
+export function* walk(blocks: Block[]): Generator<Block> {
   for (const block of blocks) {
     if (!isBlock(block)) continue;
     yield block;
@@ -140,7 +187,7 @@ function* walk(blocks: Block[]): Generator<Block> {
 }
 
 /** The scene a scene-change block leads to, or null when it cannot be told. */
-function sceneAfter(block: Block, from: string, sceneIds: string[]): string | null {
+export function sceneAfter(block: Block, from: string, sceneIds: string[]): string | null {
   const target = block.params?.[0];
   if (block.type === 'start_scene') return typeof target === 'string' ? target : null;
   const at = sceneIds.indexOf(from);
@@ -150,12 +197,12 @@ function sceneAfter(block: Block, from: string, sceneIds: string[]): string | nu
   return null;
 }
 
-interface Thread {
+export interface Thread {
   object: WorkObject;
   blocks: Block[];
 }
 
-function threadsOf(object: WorkObject): Block[][] {
+export function threadsOf(object: WorkObject): Block[][] {
   try {
     const threads = JSON.parse(object.script ?? '[]') as unknown;
     return Array.isArray(threads) ? threads.filter(Array.isArray) as Block[][] : [];
@@ -168,7 +215,7 @@ function threadsOf(object: WorkObject): Block[][] {
  * The first scene change reached from `blocks`, following messages cast there to
  * their handlers in the same scene.
  */
-function exitFrom(blocks: Block[], scene: string, threads: Thread[], sceneIds: string[], seen = new Set<string>()): Block | null {
+export function exitFrom(blocks: Block[], scene: string, threads: Thread[], sceneIds: string[], seen = new Set<string>()): Block | null {
   for (const block of walk(blocks)) {
     if (SCENE_CHANGES.has(block.type)) {
       const target = sceneAfter(block, scene, sceneIds);
@@ -218,13 +265,13 @@ export interface SkippedPrompts {
   redirects: Array<[number, number]>;
 }
 
-/** Rewrites the work in place. */
-export function skipLikePrompts(work: EntryWork): SkippedPrompts {
+/** Rewrites the work in place. `animations` defaults to `ANIMATIONS`. */
+export function skipLikePrompts(work: EntryWork, animations: BlockPattern[][] = ANIMATIONS): SkippedPrompts {
   const objects = (work.objects ?? []) as unknown as WorkObject[];
   const sceneIds = ((work.scenes ?? []) as Array<{ id: string }>).map((scene) => scene.id);
   const sharedLists = new Set(
     ((work.variables ?? []) as unknown as WorkVariable[])
-      .filter((variable) => variable.variableType === 'list' && variable.isCloud)
+      .filter((variable) => variable.variableType === 'list' && (variable.isCloud || variable.isRealTime))
       .map((variable) => variable.id),
   );
   const parsed = new Map(objects.map((object) => [object, threadsOf(object)]));
@@ -258,7 +305,7 @@ export function skipLikePrompts(work: EntryWork): SkippedPrompts {
       }
 
       // An animation that ends by leaving the scene.
-      for (const animation of ANIMATIONS) {
+      for (const animation of animations) {
         const end = findRun(animation, thread.blocks);
         if (end < 0) continue;
         const exit = exitFrom(thread.blocks.slice(end), scene, threads, sceneIds);
