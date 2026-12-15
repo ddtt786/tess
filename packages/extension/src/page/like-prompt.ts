@@ -18,8 +18,9 @@ export interface WorkObject {
   scene: string;
   script?: string;
   name?: string;
+  objectType?: string;
   entity?: { text?: unknown; visible?: boolean };
-  sprite?: { pictures?: Array<{ name?: string }>; sounds?: Array<{ name?: string }> };
+  sprite?: { pictures?: Array<{ id?: string; name?: string }>; sounds?: Array<{ name?: string }> };
 }
 
 interface WorkVariable {
@@ -214,27 +215,37 @@ export function threadsOf(object: WorkObject): Block[][] {
   }
 }
 
+/** Threads started by `block`: handlers of a cast message, or clone starts of a created clone. */
+export function startedBy(block: Block, threads: Thread[], owner?: WorkObject): Thread[] {
+  if (block.type === 'message_cast' || block.type === 'message_cast_wait') {
+    const message = block.params?.[0];
+    return threads.filter((thread) => thread.blocks[0]?.type === 'when_message_cast' && thread.blocks[0].params?.[1] === message);
+  }
+  if (block.type === 'create_clone') {
+    const target = block.params?.[0] === 'self' ? owner?.id : block.params?.[0];
+    return threads.filter((thread) => thread.blocks[0]?.type === 'when_clone_start' && thread.object.id === target);
+  }
+  return [];
+}
+
 /**
- * The first scene change reached from `blocks`, following messages cast there to
- * their handlers in the same scene.
+ * The first scene change reached from `blocks`, following messages cast there and
+ * clones created there to their threads in the same scene. `owner` runs `blocks`.
  */
-export function exitFrom(blocks: Block[], scene: string, threads: Thread[], sceneIds: string[], seen = new Set<string>()): Block | null {
+export function exitFrom(
+  blocks: Block[], scene: string, threads: Thread[], sceneIds: string[], seen = new Set<string>(), owner?: WorkObject,
+): Block | null {
   for (const block of walk(blocks)) {
     if (SCENE_CHANGES.has(block.type)) {
       const target = sceneAfter(block, scene, sceneIds);
       if (target && target !== scene) return block;
     }
-    if (block.type === 'message_cast' || block.type === 'message_cast_wait') {
-      const message = block.params?.[0];
-      if (typeof message !== 'string' || seen.has(message)) continue;
-      seen.add(message);
-      for (const thread of threads) {
-        const hat = thread.blocks[0];
-        if (hat?.type === 'when_message_cast' && hat.params?.[1] === message) {
-          const found = exitFrom(thread.blocks.slice(1), scene, threads, sceneIds, seen);
-          if (found) return found;
-        }
-      }
+    for (const thread of startedBy(block, threads, owner)) {
+      const key = `${thread.object.id}:${threads.indexOf(thread)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const found = exitFrom(thread.blocks.slice(1), scene, threads, sceneIds, seen, thread.object);
+      if (found) return found;
     }
   }
   return null;
@@ -244,10 +255,10 @@ export function exitFrom(blocks: Block[], scene: string, threads: Thread[], scen
 //  Start of a work
 // ---------------------------------------------------------------------------
 /** Words that mention a like. */
-export const LIKE_WORDS = /좋아요|좋댓|하트|북마크|[♥❤♡]|\blikes?\b/i;
-/** Wording that asks the viewer to like the work. */
+export const LIKE_WORDS = /좋아요|좋댓|좋관|좋북|좋\s*[&+]\s*[관북]|관심\s*작품|하트|북마크|[♥❤♡]|\blikes?\b/i;
+/** Wording that asks the viewer to like or bookmark the work. */
 export const LIKE_REQUEST =
-  /(좋아요|좋댓|북마크)[^]{0,15}?(눌러|누르|부탁|꾹|해\s*주|좀)|(좋아요|북마크)\s*(와|과|랑|하고|&|,|\/)\s*(좋아요|북마크)/i;
+  /(좋아요|좋댓|좋관|좋북|좋\s*[&+]\s*[관북]|관심\s*작품|북마크)[^]{0,15}?(눌러|누르|부탁|꾹|해\s*주|좀|필수|요청)|(좋아요|북마크|관심\s*작품)\s*(와|과|랑|하고|&|,|\/)\s*(좋아요|북마크|관심\s*작품)/i;
 
 /** Scenes counted as the start even when nothing leads there by itself. */
 const LEADING_SCENES = 2;
@@ -329,38 +340,112 @@ function liveThreads(threads: Block[][]): Block[][] {
 // ---------------------------------------------------------------------------
 //  Rewrites
 // ---------------------------------------------------------------------------
-const nickname: BlockPattern = { t: 'get_nickname' };
-const inList: BlockPattern = { t: 'is_included_in_list', p: [null, ref('list'), null, nickname] };
-const onward: BlockPattern = { t: ['start_scene', 'start_neighbor_scene'] };
-const addSelf: BlockPattern = { t: 'add_value_to_list', p: [nickname, ref('list')] };
-/** Scene start: go on if the viewer is on a shared list, else add them and stop there. */
-const LIST_GATES: BlockPattern[][] = [
-  [{ t: 'if_else', p: [inList], s: [[onward], [addSelf]] }],
-  [{ t: '_if', p: [inList], s: [[onward]] }, addSelf],
-];
-
 /** Blocks a short cut scene may run before it moves on. */
 const PASSIVE = new Set([
   'wait_second', 'show', 'hide', 'dialog', 'dialog_time', 'remove_dialog',
   'sound_something_with_block', 'sound_something_wait_with_block', 'sound_something_second_with_block',
   'sound_something_second_wait_with_block', 'sound_from_to', 'sound_from_to_and_wait',
+  'sound_silent_all', 'sound_volume_set', 'sound_volume_change', 'read_text', 'read_text_wait_with_block',
   'change_effect_amount', 'add_effect_amount', 'erase_all_effects', 'change_to_some_shape', 'change_to_next_shape',
-  'change_scale_size', 'set_scale_size', 'move_x', 'move_y', 'locate_xy', 'locate_x', 'locate_y', 'rotate_relative',
-  'repeat_basic',
+  'change_scale_size', 'set_scale_size', 'stretch_scale_size', 'move_x', 'move_y', 'locate_xy', 'locate_x', 'locate_y',
+  'locate', 'rotate_relative', 'rotate_absolute', 'direction_absolute', 'change_object_index',
+  'text_write', 'text_append', 'text_prepend', 'text_change_font_color', 'text_change_bg_color',
+  'repeat_basic', 'delete_clone',
 ]);
+const VARIABLE_WRITES = new Set(['set_variable', 'change_variable']);
+const STOPS = new Set(['stop_object']);
+const CARRIERS = new Set(['message_cast', 'message_cast_wait', 'create_clone']);
+/** Loops that only keep something moving; quiet beside the way out, never on it. */
+const LOOPS = new Set(['repeat_inf', 'repeat_while_true']);
+
+/** Variables of each scene that nothing outside that scene reads or writes. */
+function sceneVariables(work: EntryWork, objects: WorkObject[], parsed: Map<WorkObject, Block[][]>): Map<string, Set<string>> {
+  const variables = ((work.variables ?? []) as unknown as WorkVariable[]).map((variable) => variable.id);
+  const known = new Set(variables);
+  const scenesOf = new Map<string, Set<string>>();
+  for (const object of objects) {
+    for (const block of walk(parsed.get(object)!.flat())) {
+      for (const param of block.params ?? []) {
+        if (typeof param === 'string' && known.has(param)) {
+          if (!scenesOf.has(param)) scenesOf.set(param, new Set());
+          scenesOf.get(param)!.add(object.scene);
+        }
+      }
+    }
+  }
+  const functions = JSON.stringify(work.functions ?? []);
+  const local = new Map<string, Set<string>>();
+  for (const [id, scenes] of scenesOf) {
+    if (scenes.size !== 1 || functions.includes(id)) continue;
+    const [scene] = scenes;
+    if (!local.has(scene!)) local.set(scene!, new Set());
+    local.get(scene!)!.add(id);
+  }
+  return local;
+}
+
+/** Tells whether a block only shows something: no state other than the scene's own variables changes. */
+type Quiet = (block: Block, owner: WorkObject) => boolean;
+
+function quietIn(threads: Thread[], local: ReadonlySet<string>): Quiet {
+  const known = new Map<Thread, boolean>();
+  const quietThread = (thread: Thread): boolean => {
+    const seen = known.get(thread);
+    if (seen !== undefined) return seen;
+    known.set(thread, true);
+    const result = [...statementsOf(thread.blocks.slice(1))].every((part) => quiet(part, thread.object));
+    known.set(thread, result);
+    return result;
+  };
+  const quiet: Quiet = (block, owner) => {
+    if (PASSIVE.has(block.type) || LOOPS.has(block.type)) return true;
+    if (block.type === 'stop_object') return block.params?.[0] === 'otherThread';
+    if (VARIABLE_WRITES.has(block.type)) return local.has(block.params?.[0] as string);
+    return CARRIERS.has(block.type) && startedBy(block, threads, owner).every(quietThread);
+  };
+  return quiet;
+}
 
 /**
- * The scene change a scene-start thread reaches after passive blocks only, or
- * null when it does anything else first.
+ * True when `blocks` leave the scene after quiet blocks only, following the
+ * threads a cast message or created clone starts: the one that leaves must be
+ * quiet up to its exit, the others quiet throughout.
  */
-function passiveExit(thread: Thread, scene: string, threads: Thread[], sceneIds: string[]): Block | null {
+function leadsQuietly(
+  blocks: Block[], owner: WorkObject, scene: string, threads: Thread[], sceneIds: string[], quiet: Quiet, seen = new Set<Thread>(),
+): boolean {
+  for (const block of blocks) {
+    if (!isBlock(block)) continue;
+    if (SCENE_CHANGES.has(block.type)) {
+      const target = sceneAfter(block, scene, sceneIds);
+      if (target && target !== scene) return true;
+    }
+    if (CARRIERS.has(block.type)) {
+      const started = startedBy(block, threads, owner).filter((thread) => !seen.has(thread));
+      for (const thread of started) seen.add(thread);
+      const leaving = started.filter((thread) => exitFrom(thread.blocks.slice(1), scene, threads, sceneIds, new Set(), thread.object));
+      const rest = started.filter((thread) => !leaving.includes(thread));
+      if (!rest.every((thread) => [...statementsOf(thread.blocks.slice(1))].every((part) => quiet(part, thread.object)))) return false;
+      if (leaving.length) {
+        return leaving.some((thread) => leadsQuietly(thread.blocks.slice(1), thread.object, scene, threads, sceneIds, quiet, seen));
+      }
+      continue;
+    }
+    if (LOOPS.has(block.type) || exitFrom([block], scene, threads, sceneIds, new Set(), owner)) return false;
+    if (![...statementsOf([block])].every((part) => quiet(part, owner))) return false;
+  }
+  return false;
+}
+
+/**
+ * The scene change a start thread reaches after quiet blocks only, or null
+ * when it does anything else first.
+ */
+function passiveExit(thread: Thread, scene: string, threads: Thread[], sceneIds: string[], quiet: Quiet): Block | null {
   const body = thread.blocks.slice(1);
-  const at = body.findIndex((block) => exitFrom([block], scene, threads, sceneIds) !== null);
-  if (at < 0) return null;
-  for (const block of statementsOf(body.slice(0, at))) if (!PASSIVE.has(block.type)) return null;
-  const exit = body[at]!;
-  return SCENE_CHANGES.has(exit.type) || exit.type === 'message_cast' || exit.type === 'message_cast_wait'
-    ? exitFrom([exit], scene, threads, sceneIds)
+  if (body.length === 1 && SCENE_CHANGES.has(body[0]!.type)) return null;
+  return leadsQuietly(body, thread.object, scene, threads, sceneIds, quiet)
+    ? exitFrom(body, scene, threads, sceneIds, new Set(), thread.object)
     : null;
 }
 
@@ -369,11 +454,102 @@ function sceneChange(block: Block): Block {
   return { type: block.type, params: [...(block.params ?? [])], statements: [] };
 }
 
+const VIEWER = new Set(['get_nickname', 'get_user_name']);
+
+/** The shared list a condition looks the viewer up in, and whether it asks for absence. */
+function lookup(condition: unknown, shared: ReadonlySet<string>): { list: string; absent: boolean } | null {
+  if (!isBlock(condition)) return null;
+  if (condition.type === 'boolean_not') {
+    const inner = lookup(condition.params?.[1], shared);
+    return inner && { list: inner.list, absent: !inner.absent };
+  }
+  const list = condition.params?.[1];
+  const who = condition.params?.[3];
+  return condition.type === 'is_included_in_list' && typeof list === 'string' && shared.has(list) && isBlock(who) && VIEWER.has(who.type)
+    ? { list, absent: false }
+    : null;
+}
+
+function addsViewer(block: Block, list: string): boolean {
+  const who = block.params?.[0];
+  return block.type === 'add_value_to_list' && block.params?.[1] === list && isBlock(who) && VIEWER.has(who.type);
+}
+
+/**
+ * The scene change of a gate: a start thread that goes on when the viewer is on
+ * a shared list, and otherwise adds them and stays. Null for anything else.
+ */
+function gateExit(thread: Thread, scene: string, threads: Thread[], sceneIds: string[], shared: ReadonlySet<string>, quiet: Quiet): Block | null {
+  const body = thread.blocks.slice(1);
+  const at = body.findIndex((block) => (block.type === '_if' || block.type === 'if_else') && lookup(block.params?.[0], shared));
+  if (at < 0) return null;
+  const isQuiet = (block: Block) => quiet(block, thread.object);
+  const exitOf = (blocks: Block[]) => exitFrom(blocks, scene, threads, sceneIds, new Set(), thread.object);
+  if (![...statementsOf(body.slice(0, at))].every(isQuiet)) return null;
+
+  const gate = body[at]!;
+  const after = body.slice(at + 1);
+  const { list, absent } = lookup(gate.params?.[0], shared)!;
+  // Adds the viewer and stays: no exit, nothing but quiet blocks and stops.
+  const holds = (blocks: Block[]) => blocks.some((block) => addsViewer(block, list)) && !exitOf(blocks) &&
+    [...statementsOf(blocks)].every((block) => addsViewer(block, list) || STOPS.has(block.type) || isQuiet(block));
+  // Quiet blocks, then a block that leaves the scene.
+  const leads = (blocks: Block[]) => {
+    const end = blocks.findIndex((block) => exitOf([block]) !== null);
+    return end >= 0 && [...statementsOf(blocks.slice(0, end))].every(isQuiet) ? exitOf([blocks[end]!]) : null;
+  };
+  const [first = [], second = []] = gate.statements ?? [];
+  if (gate.type === 'if_else') {
+    const [pass, fail] = absent ? [second, first] : [first, second];
+    return holds([...fail, ...after]) ? leads(pass) : null;
+  }
+  if (!absent) return holds(after) ? leads(first) : null;
+  return holds(first) && first.some((block) => STOPS.has(block.type)) ? leads(after) : null;
+}
+
+/** True when a picture of the object asks for a like. */
+function likePicture(object: WorkObject, id: unknown): boolean {
+  const picture = (object.sprite?.pictures ?? []).find((each) => each.id === id || each.name === id);
+  return typeof picture?.name === 'string' && LIKE_REQUEST.test(picture.name);
+}
+
+/**
+ * Drops a switch to a costume asking for a like, with the waits after it, when
+ * the thread goes on afterwards. Returns whether anything was dropped.
+ */
+function dropLikeCards(blocks: Block[], object: WorkObject): boolean {
+  let dropped = false;
+  for (let at = 0; at < blocks.length; at += 1) {
+    const block = blocks[at]!;
+    if (!isBlock(block)) continue;
+    for (const body of block.statements ?? []) if (body && dropLikeCards(body, object)) dropped = true;
+    const picture = block.params?.[0];
+    if (block.type !== 'change_to_some_shape' || !isBlock(picture) || !likePicture(object, picture.params?.[0])) continue;
+    let end = at + 1;
+    while (blocks[end]?.type === 'wait_second') end += 1;
+    if (end === at + 1 || end >= blocks.length) continue;
+    blocks.splice(at, end - at);
+    at -= 1;
+    dropped = true;
+  }
+  return dropped;
+}
+
+/** True when the object is visible or something in its scripts shows it. */
+function seenAtAll(object: WorkObject, threads: Block[][]): boolean {
+  return object.entity?.visible !== false || [...walk(threads.flat())].some((block) => block.type === 'show');
+}
+
+/** True when a text the thread uses asks for a like. */
+function threadAsks(thread: Thread): boolean {
+  return [...walk(thread.blocks)].some((block) => LITERALS.has(block.type) && LIKE_REQUEST.test(String(block.params?.[0] ?? '')));
+}
+
 /** Scenes changed by `skipLikePrompts`, by kind. */
 export interface SkippedPrompts {
   /** Gates that held the work until it was restarted. */
   gates: number;
-  /** Animations and short cut scenes that would have moved on by themselves. */
+  /** Animations, short cut scenes and costume cards that would have moved on by themselves. */
   timed: number;
   /** Each skipped scene and the scene it leads to, as indices into `work.scenes`. */
   redirects: Array<[number, number]>;
@@ -389,53 +565,69 @@ export function skipLikePrompts(work: EntryWork, animations: BlockPattern[][] = 
       .map((variable) => variable.id),
   );
   const parsed = new Map(objects.map((object) => [object, threadsOf(object)]));
+  const locals = sceneVariables(work, objects, parsed);
   const changed = new Set<WorkObject>();
   const gates = new Set<string>();
   const timed = new Set<string>();
   const redirects: Array<[number, number]> = [];
-  const redirect = (from: string, to: string) => redirects.push([sceneIds.indexOf(from), sceneIds.indexOf(to)]);
+  const redirect = (from: string, to: string) => {
+    const pair: [number, number] = [sceneIds.indexOf(from), sceneIds.indexOf(to)];
+    if (!redirects.some(([a, b]) => a === pair[0] && b === pair[1])) redirects.push(pair);
+  };
   const starts = new Set(startScenes(work));
 
   for (const scene of sceneIds) {
-    const threads: Thread[] = objects
-      .filter((object) => object.scene === scene)
-      .flatMap((object) => parsed.get(object)!.map((blocks) => ({ object, blocks })));
+    const inScene = objects.filter((object) => object.scene === scene);
+    const threads: Thread[] = inScene.flatMap((object) => parsed.get(object)!.map((blocks) => ({ object, blocks })));
+    const quiet = quietIn(threads, locals.get(scene) ?? new Set());
+    const asks = starts.has(scene) && inScene.some((object) => asksForLike(object) && seenAtAll(object, parsed.get(object)!));
+
+    // Skipping the first scene outright also skips its other start threads, so only when they are quiet.
+    const redirectFrom = (thread: Thread, exit: Block) => {
+      const quietStart = threads.every((other) => other === thread || other.blocks[0]?.type !== 'when_run_button_click' ||
+        [...statementsOf(other.blocks.slice(1))].every((part) => SCENE_CHANGES.has(part.type) || quiet(part, other.object)));
+      if (scene !== sceneIds[0] || quietStart) redirect(scene, sceneAfter(exit, scene, sceneIds)!);
+    };
 
     for (const thread of threads) {
-      if (thread.blocks[0]?.type !== 'when_scene_start') continue;
+      const hat = thread.blocks[0]?.type;
+      const opens = hat === 'when_scene_start' || (hat === 'when_run_button_click' && scene === sceneIds[0]);
+      if (!opens) continue;
 
-      // A list gate that is the whole scene-start thread.
-      const body = thread.blocks.slice(1);
-      const bound: Bindings = new Map();
-      if (LIST_GATES.some((gate) => { bound.clear(); return matchList(gate, body, bound); }) && sharedLists.has(bound.get('list')!)) {
-        const onward = body[0]!.statements![0]![0]!;
-        const target = sceneAfter(onward, scene, sceneIds);
-        if (target && target !== scene) {
-          thread.blocks.splice(1, body.length, sceneChange(onward));
-          changed.add(thread.object);
-          gates.add(scene);
-          redirect(scene, target);
-          continue;
-        }
+      // A gate on a shared list.
+      const onward = gateExit(thread, scene, threads, sceneIds, sharedLists, quiet);
+      if (onward) {
+        thread.blocks.splice(1, thread.blocks.length - 1, sceneChange(onward));
+        changed.add(thread.object);
+        gates.add(scene);
+        redirectFrom(thread, onward);
+        continue;
       }
-
       // An animation that ends by leaving the scene, or a short cut scene at
-      // the start showing a like request.
+      // the start asking for a like.
       let exit: Block | null = null;
       for (const animation of animations) {
         const end = findRun(animation, thread.blocks);
         if (end < 0) continue;
-        exit = exitFrom(thread.blocks.slice(end), scene, threads, sceneIds);
+        exit = exitFrom(thread.blocks.slice(end), scene, threads, sceneIds, new Set(), thread.object);
         if (exit) break;
       }
-      if (!exit && starts.has(scene) && objects.some((object) => object.scene === scene && asksForLike(object))) {
-        exit = passiveExit(thread, scene, threads, sceneIds);
-      }
+      if (!exit && starts.has(scene) && (asks || threadAsks(thread))) exit = passiveExit(thread, scene, threads, sceneIds, quiet);
       if (!exit) continue;
       thread.blocks.splice(1, thread.blocks.length - 1, sceneChange(exit));
       changed.add(thread.object);
       timed.add(scene);
-      redirect(scene, sceneAfter(exit, scene, sceneIds)!);
+      redirectFrom(thread, exit);
+    }
+
+    // Costume cards asking for a like on the way through the start.
+    if (!starts.has(scene)) continue;
+    for (const thread of threads) {
+      if (!/^(when_|mouse_click)/.test(thread.blocks[0]?.type ?? '')) continue;
+      if (dropLikeCards(thread.blocks, thread.object)) {
+        changed.add(thread.object);
+        timed.add(scene);
+      }
     }
   }
 
@@ -448,6 +640,7 @@ export function skipLikePrompts(work: EntryWork, animations: BlockPattern[][] = 
 // ---------------------------------------------------------------------------
 const WRITES = new Set(['text_write', 'text_append', 'text_prepend', 'dialog', 'dialog_time']);
 const LITERALS = new Set(['text', 'number']);
+const CONDITIONS = new Set(['_if', 'if_else', 'repeat_while_true']);
 
 /** True when every text the threads write mentions a like, and no function is called. */
 function writesOnlyLikes(threads: Block[][]): boolean {
@@ -465,6 +658,34 @@ function writesOnlyLikes(threads: Block[][]): boolean {
   return true;
 }
 
+/** True when a show in `blocks` runs only under a condition. */
+function showsOnCondition(blocks: Block[], inside = false): boolean {
+  for (const block of blocks) {
+    if (!isBlock(block)) continue;
+    if (inside && block.type === 'show') return true;
+    const nested = inside || CONDITIONS.has(block.type);
+    for (const body of block.statements ?? []) if (showsOnCondition(body ?? [], nested)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when the object is nothing but a like request: a text box whose text asks,
+ * or a sprite whose name asks or whose pictures all mention likes; it takes no
+ * input and is not shown on a condition.
+ */
+function likeCard(object: WorkObject, threads: Block[][]): boolean {
+  const pictures = (object.sprite?.pictures ?? []).map((picture) => picture.name ?? '');
+  const asks = object.objectType === 'textBox'
+    ? typeof object.entity?.text === 'string' && LIKE_REQUEST.test(object.entity.text)
+    : (typeof object.name === 'string' && LIKE_REQUEST.test(object.name)) ||
+      (pictures.some((name) => LIKE_REQUEST.test(name)) && pictures.every((name) => LIKE_WORDS.test(name)));
+  return asks &&
+    !threads.some((thread) => INPUT_HATS.has(thread[0]?.type ?? '')) &&
+    !threads.some((thread) => showsOnCondition(thread.slice(1))) &&
+    writesOnlyLikes(threads);
+}
+
 /** True when some block of `threads` names `id`. */
 function names(threads: Block[][], id: string): boolean {
   for (const block of walk(threads.flat())) if ((block.params ?? []).includes(id)) return true;
@@ -480,8 +701,7 @@ export function hideLikeOverlays(work: EntryWork): string[] {
   const objects = (work.objects ?? []) as unknown as WorkObject[];
   const starts = new Set(overlayScenes(work));
   const parsed = new Map(objects.map((object) => [object, threadsOf(object)]));
-  const overlays = objects.filter((object) =>
-    starts.has(object.scene) && asksForLike(object) && writesOnlyLikes(liveThreads(parsed.get(object)!)));
+  const overlays = objects.filter((object) => starts.has(object.scene) && likeCard(object, liveThreads(parsed.get(object)!)));
   const others = objects.filter((object) => !overlays.includes(object));
   const hidden = overlays.filter((object) => !others.some((other) => names(parsed.get(other)!, object.id)));
 

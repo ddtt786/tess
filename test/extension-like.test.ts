@@ -61,12 +61,37 @@ test('gates that are not the prompt are left alone', () => {
   const cases = [
     work([['g', 's2', [[hat(), gate()]]]], false),
     work([['g', 's2', [[hat(), gate([block('add_value_to_list', nickname(), 'list', null), block('start_scene', 's3', null)])]]]]),
-    work([['g', 's2', [[hat(), block('wait_second', num(1), null), gate()]]]]),
+    work([['g', 's2', [[hat(), block('func_a', null), gate()]]]]),
+    work([['g', 's2', [[hat(), block('set_variable', 'v', num(1), null), gate()]]], ['o', 's3', [[hat(), getVar('v')]]]]),
+    work([['g', 's2', [[hat(), notGate([block('add_value_to_list', nickname(), 'list', null)]), block('start_neighbor_scene', 'next', null)]]]]),
   ];
   for (const entry of cases) {
     const before = JSON.stringify(entry);
     assert.deepEqual(skipLikePrompts(entry), { gates: 0, timed: 0, redirects: [] });
     assert.equal(JSON.stringify(entry), before);
+  }
+});
+
+const notIn = (who: B = nickname()): B => block('boolean_not', null, block('is_included_in_list', null, 'list', null, who, null), null);
+const notGate = (body: B[]): B => ({ type: '_if', params: [notIn(), null], statements: [body] });
+const goes = (entry: unknown, id: string, at = 0) => scriptOf(entry, id)[at]!.map((b) => b.type);
+
+test('gate variants go straight on: quiet blocks first, the check negated, a user name, the run button', () => {
+  const stop = block('stop_object', 'all', null);
+  const add = block('add_value_to_list', nickname(), 'list', null);
+  const onward = block('start_neighbor_scene', 'next', null);
+  const cases: Array<[unknown, string]> = [
+    [work([['g', 's2', [[hat(), block('wait_second', num(1), null), block('show', null), gate()]]]]), 's2'],
+    [work([['g', 's2', [[hat(), { type: 'if_else', params: [notIn(), null, null], statements: [[add, block('dialog', null)], [onward]] }]]]]), 's2'],
+    [work([['g', 's2', [[hat(), notGate([add, stop]), onward]]]]), 's2'],
+    [work([['g', 's2', [[hat(), gate([block('add_value_to_list', block('get_user_name'), 'list', null)])].map((b, i) =>
+      i === 1 ? { ...b, params: [block('is_included_in_list', null, 'list', null, block('get_user_name'), null), null, null] } : b)]]]), 's2'],
+    [work([['g', 's1', [[hat('when_run_button_click'), gate()]]]]), 's1'],
+  ];
+  for (const [entry, scene] of cases) {
+    const from = ['s1', 's2', 's3'].indexOf(scene);
+    assert.deepEqual(skipLikePrompts(entry as never), { gates: 1, timed: 0, redirects: [[from, from + 1]] });
+    assert.deepEqual(goes(entry, 'g'), [scene === 's1' ? 'when_run_button_click' : 'when_scene_start', 'start_neighbor_scene']);
   }
 });
 
