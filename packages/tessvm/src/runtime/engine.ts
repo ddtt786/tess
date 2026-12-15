@@ -582,6 +582,7 @@ export class Vm implements Project {
       directCalls: this.fastPaths,
       fastCode: this.fastPaths,
       reportCalls: this.reportCalls,
+      hoistable: this.hoistableVariables(),
     };
     this.compileInput = input;
     const codegen = new Codegen(input);
@@ -792,8 +793,21 @@ export class Vm implements Project {
       directCalls: this.wantsFastPaths(),
       fastCode: this.wantsFastPaths(),
       reportCalls: this.reportCalls,
+      hoistable: this.hoistableVariables(),
     };
     return new Codegen(input).compile().source;
+  }
+
+  /** Plain global variables: no list, cloud, real-time, slide or special-name variable. */
+  private hoistableVariables(): Set<number> {
+    return new Set(
+      this.variables.flatMap((v, index) =>
+        !v.isList && v.objectId === null && !v.isCloud && !v.isRealTime && !v.isSlide &&
+        !/^(?:\$|\?\?|\?!|!!)/.test(v.name)
+          ? [index]
+          : [],
+      ),
+    );
   }
 
   // -------------------------------------------------------------------------

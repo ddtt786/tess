@@ -141,3 +141,31 @@ test('animations that differ in shape, or never leave, are left alone', () => {
     assert.equal(JSON.stringify(entry), before);
   }
 });
+
+test('a like request kept up only for first-time viewers takes the returning viewers\' branch', () => {
+  const entry = work([['cover', 's1', [[hat(), block('show', null), {
+    type: 'if_else', params: [block('is_included_in_list', null, 'list', null, nickname(), null), null, null],
+    statements: [[repeat(50, block('add_effect_amount', 'transparency', num(2), null))], [block('change_to_some_shape', block('get_pictures', 'p2'), null)]],
+  }, block('add_value_to_list', nickname(), 'list', null)]]]]);
+  Object.assign((entry as { objects: object[] }).objects[0]!, { sprite: { pictures: [{ id: 'p1', name: 'cover' }, { id: 'p2', name: '좋아요 눌러주세요' }] } });
+  assert.deepEqual(skipLikePrompts(entry), { gates: 1, timed: 0, redirects: [] });
+  assert.deepEqual(goes(entry, 'cover'), ['when_scene_start', 'show', 'repeat_basic', 'add_value_to_list']);
+});
+
+test('a gate on "seen before or on the list" that adds the viewer from a clone goes on when the scene asks for a like', () => {
+  const seen = block('boolean_and_or', block('boolean_basic_operator', getVar('v'), 'EQUAL', num(1)), 'OR',
+    block('is_included_in_list', null, 'list', null, nickname(), null));
+  const entry = (asks: boolean) => {
+    const made = work([['like', 's1', [
+      [hat('when_run_button_click'), { type: '_if', params: [seen, null], statements: [[block('start_neighbor_scene', 'next', null)]] },
+        block('create_clone', 'self', null), block('show', null), block('func_x', null)],
+      [hat('when_clone_start'), block('set_variable', 'v', num(1), null), block('add_value_to_list', nickname(), 'list', null)],
+    ]]]);
+    if (asks) Object.assign((made as { objects: object[] }).objects[0]!, { sprite: { pictures: [{ id: 'p1', name: '좋아요를 눌러야 작품을 실행할 수 있습니다' }] } });
+    return made;
+  };
+  const asking = entry(true);
+  assert.deepEqual(skipLikePrompts(asking), { gates: 1, timed: 0, redirects: [[0, 1]] });
+  assert.deepEqual(goes(asking, 'like'), ['when_run_button_click', 'start_neighbor_scene']);
+  assert.deepEqual(skipLikePrompts(entry(false)), { gates: 0, timed: 0, redirects: [] });
+});

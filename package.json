@@ -1,6 +1,6 @@
 {
   "name": "tess-monorepo",
-  "version": "0.4.32",
+  "version": "0.4.34",
   "description": "Tess 언어(엔트리 블록 코드로 변환되는 텍스트 언어) 모노레포",
   "private": true,
   "license": "MIT",
@@ -11,6 +11,7 @@
     "tess": "node packages/cli/index.ts",
     "build:grammar": "node editors/vscode/build-grammar.ts",
     "tessvm": "node packages/tessvm/src/node/cli.ts",
+    "bench:fast": "node packages/tessvm/bench/fast-paths.ts",
     "build:extension": "node packages/extension/build.ts",
     "like-survey": "node packages/extension/like-survey.ts",
     "painter": "pnpm --filter painter dev",

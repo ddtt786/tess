@@ -463,6 +463,15 @@ function lookup(condition: unknown, shared: ReadonlySet<string>): { list: string
     const inner = lookup(condition.params?.[1], shared);
     return inner && { list: inner.list, absent: !inner.absent };
   }
+  if (condition.type === 'boolean_and_or') {
+    // "on the list or <anything>" still lets returning viewers through; "not on it and <anything>" still holds the rest.
+    const absent = condition.params?.[1] === 'AND';
+    for (const side of [condition.params?.[0], condition.params?.[2]]) {
+      const found = lookup(side, shared);
+      if (found && found.absent === absent) return found;
+    }
+    return null;
+  }
   const list = condition.params?.[1];
   const who = condition.params?.[3];
   return condition.type === 'is_included_in_list' && typeof list === 'string' && shared.has(list) && isBlock(who) && VIEWER.has(who.type)
@@ -475,11 +484,28 @@ function addsViewer(block: Block, list: string): boolean {
   return block.type === 'add_value_to_list' && block.params?.[1] === list && isBlock(who) && VIEWER.has(who.type);
 }
 
+/** True when `blocks`, or a thread they start, run a block that `test` accepts. */
+function reaches(blocks: Block[], threads: Thread[], owner: WorkObject, test: (block: Block) => boolean, seen = new Set<Thread>()): boolean {
+  for (const block of walk(blocks)) {
+    if (test(block)) return true;
+    for (const thread of startedBy(block, threads, owner)) {
+      if (seen.has(thread)) continue;
+      seen.add(thread);
+      if (reaches(thread.blocks.slice(1), threads, thread.object, test, seen)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The scene change of a gate: a start thread that goes on when the viewer is on
- * a shared list, and otherwise adds them and stays. Null for anything else.
+ * a shared list, and otherwise adds them and stays. The held path may do
+ * anything when the scene asks for a like, since returning viewers never run
+ * it; otherwise it must be quiet. Null for anything else.
  */
-function gateExit(thread: Thread, scene: string, threads: Thread[], sceneIds: string[], shared: ReadonlySet<string>, quiet: Quiet): Block | null {
+function gateExit(
+  thread: Thread, scene: string, threads: Thread[], sceneIds: string[], shared: ReadonlySet<string>, quiet: Quiet, asks: boolean,
+): Block | null {
   const body = thread.blocks.slice(1);
   const at = body.findIndex((block) => (block.type === '_if' || block.type === 'if_else') && lookup(block.params?.[0], shared));
   if (at < 0) return null;
@@ -490,9 +516,9 @@ function gateExit(thread: Thread, scene: string, threads: Thread[], sceneIds: st
   const gate = body[at]!;
   const after = body.slice(at + 1);
   const { list, absent } = lookup(gate.params?.[0], shared)!;
-  // Adds the viewer and stays: no exit, nothing but quiet blocks and stops.
-  const holds = (blocks: Block[]) => blocks.some((block) => addsViewer(block, list)) && !exitOf(blocks) &&
-    [...statementsOf(blocks)].every((block) => addsViewer(block, list) || STOPS.has(block.type) || isQuiet(block));
+  // Adds the viewer and stays.
+  const holds = (blocks: Block[]) => reaches(blocks, threads, thread.object, (block) => addsViewer(block, list)) && !exitOf(blocks) &&
+    (asks || [...statementsOf(blocks)].every((block) => addsViewer(block, list) || STOPS.has(block.type) || isQuiet(block)));
   // Quiet blocks, then a block that leaves the scene.
   const leads = (blocks: Block[]) => {
     const end = blocks.findIndex((block) => exitOf([block]) !== null);
@@ -533,6 +559,45 @@ function dropLikeCards(blocks: Block[], object: WorkObject): boolean {
     dropped = true;
   }
   return dropped;
+}
+
+/** True when `blocks` show a like request: a like costume, a request text, or the requesting object itself. */
+function showsRequest(blocks: Block[], object: WorkObject): boolean {
+  return [...walk(blocks)].some((block) => {
+    const picture = block.params?.[0];
+    if (block.type === 'change_to_some_shape') return isBlock(picture) && likePicture(object, picture.params?.[0]);
+    if (LITERALS.has(block.type)) return LIKE_REQUEST.test(String(block.params?.[0] ?? ''));
+    return block.type === 'show' && asksForLike(object);
+  });
+}
+
+/**
+ * Takes the returning viewer's branch wherever a thread that adds the viewer to
+ * a shared list shows a like request only to viewers not on it yet. Returns
+ * whether anything changed.
+ */
+function passFirstPlay(blocks: Block[], object: WorkObject, shared: ReadonlySet<string>, thread: Block[]): boolean {
+  let changed = false;
+  for (let at = 0; at < blocks.length; at += 1) {
+    const block = blocks[at]!;
+    if (!isBlock(block)) continue;
+    const found = (block.type === '_if' || block.type === 'if_else') ? lookup(block.params?.[0], shared) : null;
+    const added = found && [...walk(thread)].some((part) => addsViewer(part, found.list));
+    if (found && added) {
+      const [first = [], second = []] = block.statements ?? [];
+      const [present, absent] = block.type === 'if_else'
+        ? (found.absent ? [second, first] : [first, second])
+        : (found.absent ? [[], first] : [first, []]);
+      if (showsRequest(absent, object) && !showsRequest(present, object)) {
+        blocks.splice(at, 1, ...present);
+        at += present.length - 1;
+        changed = true;
+        continue;
+      }
+    }
+    for (const body of block.statements ?? []) if (body && passFirstPlay(body, object, shared, thread)) changed = true;
+  }
+  return changed;
 }
 
 /** True when the object is visible or something in its scripts shows it. */
@@ -595,7 +660,7 @@ export function skipLikePrompts(work: EntryWork, animations: BlockPattern[][] = 
       if (!opens) continue;
 
       // A gate on a shared list.
-      const onward = gateExit(thread, scene, threads, sceneIds, sharedLists, quiet);
+      const onward = gateExit(thread, scene, threads, sceneIds, sharedLists, quiet, asks);
       if (onward) {
         thread.blocks.splice(1, thread.blocks.length - 1, sceneChange(onward));
         changed.add(thread.object);
@@ -620,10 +685,15 @@ export function skipLikePrompts(work: EntryWork, animations: BlockPattern[][] = 
       redirectFrom(thread, exit);
     }
 
-    // Costume cards asking for a like on the way through the start.
+    // Like requests kept up for first-time viewers until they restart, and
+    // costume cards asking for a like on the way through the start.
     if (!starts.has(scene)) continue;
     for (const thread of threads) {
       if (!/^(when_|mouse_click)/.test(thread.blocks[0]?.type ?? '')) continue;
+      if (passFirstPlay(thread.blocks, thread.object, sharedLists, thread.blocks)) {
+        changed.add(thread.object);
+        gates.add(scene);
+      }
       if (dropLikeCards(thread.blocks, thread.object)) {
         changed.add(thread.object);
         timed.add(scene);

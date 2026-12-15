@@ -37,6 +37,8 @@ export interface CompileInput {
   fastCode?: boolean;
   /** Function ids whose calls are reported through `O.funcCall`. */
   reportCalls?: ReadonlySet<string>;
+  /** Global variable indexes a loop may keep in a local (not special, stored or slide). */
+  hoistable?: ReadonlySet<number>;
 }
 
 export interface ScriptPlan {
@@ -118,6 +120,53 @@ interface Value {
 
 const NULL_VALUE: Value = { code: 'undefined', kind: 'any' };
 
+/** Parent slots where a function local reads the same whether it holds "12" or 12. */
+const NUMERIC_SLOTS: Record<string, number[]> = {
+  calc_basic: [0, 2],
+  boolean_basic_operator: [0, 2],
+  value_of_index_from_list: [3],
+  change_value_list_index: [1],
+  quotient_and_mod: [1, 3],
+  calc_operation: [1],
+};
+const CANONICAL_INT = /^-?(?:0|[1-9]\d{0,14})$/;
+
+/** Locals of one function body that are only read in NUMERIC_SLOTS. */
+function numericLocals(blocks: RawBlock[]): Set<string> {
+  const seen = new Set<string>();
+  const bad = new Set<string>();
+  const visit = (block: RawBlock): void => {
+    block.params?.forEach((param, at) => {
+      if (!isBlock(param)) return;
+      if (param.type === 'get_func_variable') {
+        const id = text(param.params[0]);
+        seen.add(id);
+        if (!NUMERIC_SLOTS[block.type]?.includes(at)) bad.add(id);
+        return;
+      }
+      visit(param);
+    });
+    for (const stack of block.statements ?? []) for (const inner of stack ?? []) visit(inner);
+  };
+  for (const block of blocks) visit(block);
+  return new Set([...seen].filter((id) => !bad.has(id)));
+}
+
+const PURE_VALUES = new Set([
+  'number', 'text', 'True', 'False', 'angle', 'calc_basic', 'calc_operation', 'quotient_and_mod', 'calc_mod',
+  'calc_share', 'calc_plus', 'calc_minus', 'calc_times', 'calc_divide', 'boolean_basic_operator',
+  'boolean_and_or', 'boolean_not', 'boolean_and', 'boolean_or', 'boolean_equal', 'boolean_bigger',
+  'boolean_smaller', 'get_variable', 'get_func_variable', 'value_of_index_from_list', 'length_of_list',
+]);
+const NON_NULL_VALUES = new Set([
+  'number', 'text', 'calc_basic', 'calc_operation', 'quotient_and_mod', 'get_variable',
+  'value_of_index_from_list', 'length_of_list',
+]);
+const PURE_STATEMENTS = new Set([
+  'set_variable', 'set_func_variable', 'change_value_list_index', 'add_value_to_list',
+  '_if', 'if_else', 'repeat_basic', 'repeat_while_true', 'repeat_inf', 'stop_repeat',
+]);
+
 /**
  * Helpers of `CompileInput.fastCode`. Each takes the case it can answer the same
  * way inline and hands every other one to the function it stands for.
@@ -134,8 +183,179 @@ const FAST_PRELUDE = [
   'const cle = (a, b) => typeof a === "number" && typeof b === "number" ? a <= b : C.cmpLessEqual(a, b);',
   // `listValue` of a list no clone has a copy of: a number index reads the item directly.
   'const lv = (e, k, i) => { if (typeof i !== "number") return O.listValue(e, k, i); const l = V[k]; const vs = l.values; return (vs !== null ? vs[i - 1] : l.array[i - 1]?.data) ?? 0; };',
+  'const la = (vs, e, k, i) => typeof i === "number" && vs !== null ? vs[i - 1] ?? 0 : SL.lv(e, k, i);',
+  'const lr = (v, e, k, i) => { if (typeof i === "number") { const vs = v.values; if (vs !== null) return vs[i - 1] ?? 0; } return SL.lv(e, k, i); };',
+  'const im = (a, b) => typeof a === "number" && typeof b === "number" && (a | 0) === a && (b | 0) === b ? (a | 0) * (b | 0) : C.mulNum(n(a), n(b));',
+  'const SL = { lv };',
+  'const svv = (v, x) => { v.setValue(x); v.onStoreChange?.({ type: "set", value: v.value }); };',
   'const sv = (k, x) => { const v = V[k]; v.setValue(x); v.onStoreChange?.({ type: "set", value: v.value }); };',
 ].join('\n');
+
+const INLINE_NAMES = new Set(['ip', 'im', 'lr', 'la', 'clt', 'cle', 'cgt', 'cge', 'ceq', 'cne']);
+const CMP_OP: Record<string, [string, string]> = {
+  clt: ['<', 'cmpLess'], cle: ['<=', 'cmpLessEqual'], cgt: ['>', 'cmpGreater'],
+  cge: ['>=', 'cmpGreaterEqual'], ceq: ['===', 'cmpEqual'], cne: ['!==', 'cmpNotEqual'],
+};
+const INT_LITERAL = /^(?:0|-?[1-9]\d{0,8})$/;
+const NUM_LITERAL = /^-?\d+(?:\.\d+)?$/;
+const PLAIN_LOCAL = /^l\d+$/;
+
+/** Skips a quoted string starting at `i`; returns the index after it. */
+function skipString(src: string, i: number): number {
+  const quote = src[i];
+  let j = i + 1;
+  while (j < src.length && src[j] !== quote) j += src[j] === '\\' ? 2 : 1;
+  return j + 1;
+}
+
+/** Expands prelude helper calls in a plain function into inline expressions over function-local temps. */
+function inlineHelpers(source: string): string {
+  let temps = 0;
+  const temp = (): string => `q${temps++}`;
+  const expand = (src: string, top = false): string => {
+    let out = '';
+    let braces = 0;
+    let pendingLoop = false;
+    const loops: number[] = [];
+    for (let i = 0; i < src.length; ) {
+      const ch = src[i];
+      if (top) {
+        if (ch === '{') {
+          braces += 1;
+          if (pendingLoop) {
+            loops.push(braces);
+            pendingLoop = false;
+          }
+        } else if (ch === '}') {
+          if (loops[loops.length - 1] === braces) loops.pop();
+          braces -= 1;
+        } else if (src.startsWith('while (', i) && !/[\w$]/.test(src[i - 1] ?? '')) {
+          pendingLoop = true;
+        }
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        const j = skipString(src, i);
+        out += src.slice(i, j);
+        i = j;
+        continue;
+      }
+      const m = /^[A-Za-z_$][\w$]*/.exec(src.slice(i, i + 12));
+      if (!m || /[\w$.]/.test(src[i - 1] ?? '')) {
+        out += ch;
+        i += 1;
+        continue;
+      }
+      const name = m[0];
+      if (!INLINE_NAMES.has(name) || src[i + name.length] !== '(') {
+        out += name;
+        i += name.length;
+        continue;
+      }
+      const args: string[] = [];
+      let depth = 0;
+      let j = i + name.length + 1;
+      let from = j;
+      for (; j < src.length; j++) {
+        const c = src[j];
+        if (c === '"' || c === "'" || c === '`') { j = skipString(src, j) - 1; continue; }
+        if (c === '(' || c === '[' || c === '{') depth++;
+        else if (c === ')' || c === ']' || c === '}') {
+          if (depth === 0) break;
+          depth--;
+        } else if (c === ',' && depth === 0) {
+          args.push(src.slice(from, j).trim());
+          from = j + 1;
+        }
+      }
+      args.push(src.slice(from, j).trim());
+      if (top && !loops.length && !pendingLoop) {
+        out += src.slice(i, j + 1);
+      } else {
+        out += build(name, args.map((arg) => expand(arg)));
+      }
+      i = j + 1;
+    }
+    return out;
+  };
+  const bind = (expr: string, intLit: boolean): [string, string] => {
+    if (PLAIN_LOCAL.test(expr) || (intLit ? INT_LITERAL : NUM_LITERAL).test(expr)) return ['', expr];
+    const t = temp();
+    return [`${t} = ${expr}, `, t];
+  };
+  const build = (name: string, args: string[]): string => {
+    if (name === 'ip' || name === 'im') {
+      const op = name === 'ip' ? '+' : '*';
+      const [sa, a] = bind(args[0], true);
+      const [sb, b] = bind(args[1], true);
+      const ia = INT_LITERAL.test(a) ? '' : `typeof ${a} === "number" && (${a} | 0) === ${a}`;
+      const ib = INT_LITERAL.test(b) ? '' : `typeof ${b} === "number" && (${b} | 0) === ${b}`;
+      const guard = [ia, ib].filter(Boolean).join(' && ') || 'true';
+      const ra = INT_LITERAL.test(a) ? `(${a})` : `(${a} | 0)`;
+      const rb = INT_LITERAL.test(b) ? `(${b})` : `(${b} | 0)`;
+      const cold = name === 'im'
+        ? `C.mulNum(n(${a}), n(${b}))`
+        : `(typeof ${a} === "number" && typeof ${b} === "number" ? C.addNum(${a} || 0, ${b} || 0) : C.calcPlus(${a}, ${b}))`;
+      return `(${sa}${sb}${guard} ? ${ra} ${op} ${rb} : ${cold})`;
+    }
+    if (name === 'la') {
+      const [vs, e, k, idx] = args;
+      const [si, i] = bind(idx, false);
+      return `(${si}typeof ${i} === "number" && ${vs} !== null ? ${vs}[${i} - 1] ?? 0 : SL.lv(${e}, ${k}, ${i}))`;
+    }
+    if (name === 'lr') {
+      const [v, e, k, idx] = args;
+      if (PLAIN_LOCAL.test(idx)) return `lr(${args.join(', ')})`;
+      const [si, i] = bind(idx, false);
+      const vs = temp();
+      return `(${si}typeof ${i} === "number" && (${vs} = ${v}.values) !== null ? ${vs}[${i} - 1] ?? 0 : SL.lv(${e}, ${k}, ${i}))`;
+    }
+    const [op, slow] = CMP_OP[name];
+    const [sa, a] = bind(args[0], false);
+    const [sb, b] = bind(args[1], false);
+    const ta = NUM_LITERAL.test(a) ? '' : `typeof ${a} === "number"`;
+    const tb = NUM_LITERAL.test(b) ? '' : `typeof ${b} === "number"`;
+    const guard = [ta, tb].filter(Boolean).join(' && ') || 'true';
+    return `(${sa}${sb}${guard} ? ${a} ${op} ${b} : C.${slow}(${a}, ${b}))`;
+  };
+  const body = expand(source, true);
+  if (temps === 0) return body;
+  const names = Array.from({ length: temps }, (_, k) => `q${k}`).join(', ');
+  return body.replace('  try {\n', `  try {\n  let ${names};\n`);
+}
+
+/** Locals that start from an integer literal and are only set to numbers, so they always hold a number. */
+function typedLocals(blocks: RawBlock[], numeric: Set<string>, initial: Map<string, string>): Set<string> {
+  const typed = new Set([...numeric].filter((id) => CANONICAL_INT.test(initial.get(id) ?? '')));
+  const writes: Array<[string, unknown]> = [];
+  const visit = (block: RawBlock): void => {
+    if (block.type === 'set_func_variable') writes.push([text(block.params[0]), block.params[1]]);
+    block.params?.forEach((param) => { if (isBlock(param)) visit(param); });
+    for (const stack of block.statements ?? []) for (const inner of stack ?? []) visit(inner);
+  };
+  for (const block of blocks) visit(block);
+  const intLiteral = (value: unknown): boolean => {
+    if (!isBlock(value)) return CANONICAL_INT.test(String(value));
+    return (value.type === 'number' || value.type === 'text') && CANONICAL_INT.test(text(value.params[0]));
+  };
+  const numberValue = (value: unknown): boolean => {
+    if (intLiteral(value)) return true;
+    if (!isBlock(value)) return false;
+    if (value.type === 'get_func_variable') return typed.has(text(value.params[0]));
+    if (value.type !== 'calc_basic') return false;
+    if (text(value.params[1] ?? 'PLUS') !== 'PLUS') return true;
+    return numberValue(value.params[0]) && numberValue(value.params[2]);
+  };
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [id, value] of writes) {
+      if (typed.has(id) && !numberValue(value)) {
+        typed.delete(id);
+        changed = true;
+      }
+    }
+  }
+  return typed;
+}
 
 const FAST_COMPARE: Record<string, string> = {
   cmpEqual: 'ceq',
@@ -318,6 +538,12 @@ export class Codegen {
   private localNames: Map<string, string> | null = null;
   /** A local id that a `let` binding cannot stand for; the function keeps `L`. */
   private localsUnsafe = false;
+  /** Locals of the current body that may hold numbers in place of integer text. */
+  private numeric: Set<string> | null = null;
+  /** Globals kept in locals over the loop being compiled. */
+  private hoist: { read: Set<number>; written: Set<number>; nullable: Set<number>; arrays: Set<number> } | null = null;
+  /** Locals of the current body proven to hold numbers. */
+  private typed: Set<string> | null = null;
 
   constructor(input: CompileInput) {
     this.input = input;
@@ -399,13 +625,15 @@ export class Codegen {
     parts.push('const n = C.num, s = C.str, b = C.bool, nf = C.field;');
     if (this.fast) {
       parts.push(FAST_PRELUDE);
+      const refs = [...this.globals].map((index) => `v${index} = V[${index}]`);
+      if (refs.length) parts.push(`const ${refs.join(', ')};`);
     }
     parts.push('const F = [], FP = [];');
     this.functionSources.forEach((source, index) => {
       parts.push(`F[${index}] = ${source};`);
     });
     for (const [index, source] of this.directSources) {
-      parts.push(`FP[${index}] = ${source};`);
+      parts.push(`FP[${index}] = ${this.fast ? inlineHelpers(source) : source};`);
     }
     parts.push(`return { scripts: [\n${this.bodies.join(',\n')}\n], functions: F, direct: FP };`);
     return parts.join('\n');
@@ -533,6 +761,16 @@ export class Codegen {
         initial.set(text(local.id), literal(local.value ?? 0));
       }
     }
+    this.numeric = this.fast ? numericLocals(functionBody(stack!)) : null;
+    if (this.numeric) {
+      for (const local of declared) {
+        const id = text(local.id);
+        if (this.numeric.has(id) && CANONICAL_INT.test(String(local.value ?? 0))) {
+          initial.set(id, String(Number(local.value ?? 0)));
+        }
+      }
+    }
+    this.typed = this.numeric ? typedLocals(functionBody(stack!), this.numeric, initial) : null;
     const previousLabel = this.funcLabel;
     this.funcLabel = 'fn';
     const body = this.compileStack(functionBody(stack!), '    ');
@@ -560,6 +798,8 @@ export class Codegen {
 
     this.paramSlots = null;
     this.funcLocals = null;
+    this.numeric = null;
+    this.typed = null;
     this.loopDepth = previousLoopDepth;
     return source;
   }
@@ -569,7 +809,85 @@ export class Codegen {
    * for a value function, still evaluates its return expression -- as entry does.
    */
   private endExecutor(): string {
-    return this.funcLabel ? `break ${this.funcLabel};` : 'return;';
+    return this.funcLabel ? `${this.hoist ? `{ ${this.writeBack()}break ${this.funcLabel}; }` : `break ${this.funcLabel};`}` : 'return;';
+  }
+
+  /** Puts held globals back, for a jump out of the loop holding them. */
+  private writeBack(): string {
+    if (!this.hoist) return '';
+    return [...this.hoist.written].map((index) => `if (w${index}) svv(v${index}, h${index}); `).join('');
+  }
+
+  /**
+   * A loop in a plain function whose blocks cannot throw, call out or read a
+   * variable behind the compiler's back keeps the globals it uses in locals and
+   * writes them back on every way out.
+   */
+  private hoisted(block: RawBlock, ind: string, compile: () => string): string {
+    if (!this.fast || !this.directPass || this.hoist || !this.input.hoistable) {
+      return compile();
+    }
+    const read = new Set<number>();
+    const written = new Set<number>();
+    const nullable = new Set<number>();
+    const listsRead = new Set<number>();
+    const listsChanged = new Set<number>();
+    const hoistable = this.input.hoistable;
+    const pureValue = (param: unknown): boolean => {
+      if (!isBlock(param)) return true;
+      if (!PURE_VALUES.has(param.type)) return false;
+      if (param.type === 'value_of_index_from_list') {
+        const index = this.globalRef(param.params[1]);
+        if (index !== null) listsRead.add(index);
+      }
+      if (param.type === 'get_variable') {
+        const index = this.globalRef(param.params[0]);
+        if (index !== null && hoistable.has(index)) read.add(index);
+      }
+      return param.params.every(pureValue);
+    };
+    const pureStack = (stack: RawBlock[] | undefined): boolean => (stack ?? []).every((inner) => {
+      if (carriedTrick(inner)) return true;
+      if (inner.type === 'wait_until_true' && slotTrick(inner.params[0])) return true;
+      if (!PURE_STATEMENTS.has(inner.type)) return false;
+      if (inner.type === 'add_value_to_list' || inner.type === 'change_value_list_index') {
+        for (const param of inner.params) {
+          const index = isBlock(param) ? null : this.globalRef(param);
+          if (index !== null) listsChanged.add(index);
+        }
+      }
+      if (inner.type === 'set_variable') {
+        const index = this.globalRef(inner.params[0]);
+        if (index !== null && hoistable.has(index)) {
+          written.add(index);
+          const value = inner.params[1];
+          if (isBlock(value) && !NON_NULL_VALUES.has(value.type)) nullable.add(index);
+        }
+      }
+      return inner.params.every(pureValue) && (inner.statements ?? []).every(pureStack);
+    });
+    if (!pureStack([block])) {
+      return compile();
+    }
+    for (const index of written) read.add(index);
+    const arrays = new Set([...listsRead].filter((index) => !listsChanged.has(index)));
+    if (!read.size && !arrays.size) {
+      return compile();
+    }
+    this.hoist = { read, written, nullable, arrays };
+    let body: string;
+    try {
+      body = compile();
+    } finally {
+      this.hoist = null;
+    }
+    const held = [...read].map((index) => {
+      return `h${index} = ${nullable.has(index) ? `v${index}.value` : `v${index}.value ?? 0`}`;
+    });
+    const flags = [...written].map((index) => `w${index} = false`);
+    for (const index of arrays) flags.push(`a${index} = v${index}.values`);
+    const back = [...written].map((index) => `if (w${index}) svv(v${index}, h${index});`).join(' ');
+    return `${ind}{ let ${[...held, ...flags].join(', ')};\n${body}${ind}${back}\n${ind}}\n`;
   }
 
   private compileStack(blocks: RawBlock[], indent = '  '): string {
@@ -699,9 +1017,9 @@ export class Codegen {
       case 'wait_second':
         return line(`yield* O.waitSecond(${this.num(p[0])});`);
       case 'repeat_basic':
-        return this.repeatBasic(block, ind);
+        return this.hoisted(block, ind, () => this.repeatBasic(block, ind));
       case 'repeat_inf':
-        return this.loop(`while (true) {`, block.statements?.[0] ?? [], ind);
+        return this.hoisted(block, ind, () => this.loop(`while (true) {`, block.statements?.[0] ?? [], ind));
       // The maze lesson's loop never sets entry's `isLooped`, so a round of it costs
       // no frame; the spin guard keeps a body that never breaks from holding the
       // frame for good. An empty body is skipped, as entry's own func skips it.
@@ -710,7 +1028,7 @@ export class Codegen {
           ? this.loop(`while (true) {`, block.statements[0], ind, true)
           : '';
       case 'repeat_while_true':
-        return this.repeatWhile(block, ind);
+        return this.hoisted(block, ind, () => this.repeatWhile(block, ind));
       case '_if':
         return (
           line(`if (${this.bool(p[0])}) {`) +
@@ -768,6 +1086,12 @@ export class Codegen {
       case 'set_variable': {
         const index = this.globalRef(p[0]);
         if (index !== null) {
+          if (this.hoist?.written.has(index)) {
+            return line(`h${index} = ${this.raw(p[1])}; w${index} = true;`);
+          }
+          if (this.fast) {
+            return line(`svv(v${index}, ${this.raw(p[1])});`);
+          }
           return line(`sv(${index}, ${this.raw(p[1])});`);
         }
         return line(`O.setVariable(e, ${this.varRef(p[0])}, ${this.raw(p[1])});`);
@@ -794,8 +1118,16 @@ export class Codegen {
         return line(`yield* O.askAndWait(e, ${this.raw(p[0])});`);
       case 'set_visible_answer':
         return line(`O.showAnswer(${this.field(p[0])} !== 'HIDE');`);
-      case 'set_func_variable':
+      case 'set_func_variable': {
+        const value = p[1];
+        if (this.numeric?.has(text(p[0])) && !isBlock(value) && CANONICAL_INT.test(String(value))) {
+          return line(`${this.funcVar(p[0])} = ${Number(value)};`);
+        }
+        if (this.numeric?.has(text(p[0])) && isBlock(value) && (value.type === 'number' || value.type === 'text') && CANONICAL_INT.test(text(value.params[0]))) {
+          return line(`${this.funcVar(p[0])} = ${Number(text(value.params[0]))};`);
+        }
         return line(`${this.funcVar(p[0])} = ${this.raw(p[1])};`);
+      }
 
       // ----- text boxes -----
       case 'text_write':
@@ -957,7 +1289,7 @@ export class Codegen {
     const spins = `s${depth}`;
     const mark = `m${depth}`;
     if (this.directPass) {
-      return `${ind}  if ((${spins} += 1) >= ${DIRECT_SPIN_LIMIT}) { throw O.spinOut(); }\n`;
+      return `${ind}  if ((${spins} += 1) >= ${DIRECT_SPIN_LIMIT}) { ${this.writeBack()}throw O.spinOut(); }\n`;
     }
     if (counted) {
       return `${ind}  if ((${spins} += 1) >= ${SPIN_LIMIT}) { ${spins} = 0; yield 0; }\n`;
@@ -1136,6 +1468,15 @@ export class Codegen {
     return index !== undefined && this.globals.has(index) ? index : null;
   }
 
+  /** A `MULTI` operand for `im`: a constant folds as `num` would; anything else goes raw. */
+  private mulOperand(param: unknown): string {
+    const value = this.value(param);
+    if (value.constant !== undefined) {
+      return String(parseFloat(text(value.constant)) || 0);
+    }
+    return value.code;
+  }
+
   /** A list index slot; a constant that is not a keyword folds to its `Number`. */
   private listIndex(param: unknown): string {
     const value = this.value(param);
@@ -1177,10 +1518,24 @@ export class Codegen {
 
   private comparison(fn: string, left: unknown, right: unknown): Value {
     const fast = this.fast ? pick(FAST_COMPARE, fn) : undefined;
+    if (fast && this.typed && this.typedOperand(left) && this.typedOperand(right)) {
+      const a = this.compareOperand(left);
+      const b = this.compareOperand(right);
+      if ((/^l\d+$/.test(a) || NUM_LITERAL.test(a)) && (/^l\d+$/.test(b) || NUM_LITERAL.test(b))) {
+        return { code: `(${a} ${CMP_OP[fast]![0]} ${b})`, kind: 'bool' };
+      }
+    }
     if (fast) {
       return { code: `${fast}(${this.compareOperand(left)}, ${this.compareOperand(right)})`, kind: 'bool' };
     }
     return { code: `C.${fn}(${this.raw(left)}, ${this.raw(right)})`, kind: 'bool' };
+  }
+
+  /** A local proven to hold a number, or a number literal. */
+  private typedOperand(param: unknown): boolean {
+    if (!isBlock(param)) return NUM_LITERAL.test(String(param));
+    if (param.type === 'get_func_variable') return this.typed!.has(text(param.params[0]));
+    return (param.type === 'number' || param.type === 'text') && NUM_LITERAL.test(text(param.params[0]));
   }
 
   private tableRef(param: unknown): string {
@@ -1282,6 +1637,9 @@ export class Codegen {
       case 'calc_minus':
         return { code: `C.subNum(${this.num(p[0])}, ${this.num(p[2])})`, kind: 'num' };
       case 'calc_times':
+        if (this.fast) {
+          return { code: `im(${this.mulOperand(p[0])}, ${this.mulOperand(p[2])})`, kind: 'num' };
+        }
         return { code: `C.mulNum(${this.num(p[0])}, ${this.num(p[2])})`, kind: 'num' };
       case 'calc_divide':
         return { code: `C.divNum(${this.num(p[0])}, ${this.num(p[2])})`, kind: 'num' };
@@ -1408,6 +1766,13 @@ export class Codegen {
       case 'get_variable': {
         const index = this.globalRef(p[0]);
         if (index !== null) {
+          if (this.hoist?.read.has(index)) {
+            if (!this.hoist.nullable.has(index)) return { code: `h${index}`, kind: 'any' };
+            return { code: `(h${index} ?? 0)`, kind: 'any' };
+          }
+          if (this.fast) {
+            return { code: `(v${index}.value ?? 0)`, kind: 'any' };
+          }
           return { code: `(V[${index}].value ?? 0)`, kind: 'any' };
         }
         return { code: `O.getVariable(e, ${this.varRef(p[0])})`, kind: 'any' };
@@ -1415,7 +1780,12 @@ export class Codegen {
       case 'value_of_index_from_list': {
         const index = this.globalRef(p[1]);
         if (index !== null) {
-          return { code: `lv(e, ${index}, ${this.listIndex(p[3])})`, kind: 'any' };
+          const at = this.listIndex(p[3]);
+          if (this.fast && /^(?:l\d+|-?\d+(?:\.\d+)?|ip\(l\d+, -?\d+\))$/.test(at)) {
+            if (this.hoist?.arrays.has(index)) return { code: `la(a${index}, e, ${index}, ${at})`, kind: 'any' };
+            return { code: `lr(v${index}, e, ${index}, ${at})`, kind: 'any' };
+          }
+          return { code: `lv(e, ${index}, ${at})`, kind: 'any' };
         }
         return { code: `O.listValue(e, ${this.varRef(p[1])}, ${this.raw(p[3])})`, kind: 'any' };
       }
@@ -1548,6 +1918,9 @@ export class Codegen {
     const right = block.params[2];
     if (operator === 'PLUS') {
       return this.plus(left, right);
+    }
+    if (operator === 'MULTI' && this.fast) {
+      return { code: `im(${this.mulOperand(left)}, ${this.mulOperand(right)})`, kind: 'num' };
     }
     const l = this.num(left);
     const r = this.num(right);

@@ -224,6 +224,60 @@ test('빠른 코드의 덧셈·비교·리스트 읽기는 글자 섞인 값에�
   assert.equal(snapshot(fast), snapshot(slow));
 });
 
+const HELD = `
+function 돌기():
+  var i = 0
+  var j = 0
+  while (i < 40):
+    i += 1
+    j = 0
+    while (j < 4):
+      j += 1
+      g = g + L[j] * h
+      m = m * i
+      skip
+    end
+    if (g > 500):
+      break
+    end
+    skip
+  end
+  k = g + "끝"
+end
+
+function 멈춤():
+  var i = 0
+  while (true):
+    i += 1
+    g2 = g2 + i * 3
+    if (i == 25):
+      stop
+    end
+    skip
+  end
+end
+` + wrap(
+  '돌기()\n멈춤()\nf = 1',
+  'var g = 0\nvar g2 = "1"\nvar h = "3"\nvar m = "2.5"\nvar k = 0\nvar f = 0\nlist L = [1, "2", "가", 0.5]',
+);
+
+test('반복이 전역 변수를 지역에 담아 돌아도 빠져나온 뒤 값이 예전과 같다', () => {
+  const project = projectOf(HELD);
+  const vm = new Vm({ renderer: null, audio: null, fastPaths: true });
+  vm.load(project);
+  const source = vm.compiledSource(project);
+  assert.match(source, /\{ let h\d+ = v\d+\.value/);
+  assert.match(source, /if \(w\d+\) svv\(/);
+  const slow = runVm(HELD, false);
+  const fast = runVm(HELD, true);
+  for (let frame = 0; frame < 4; frame += 1) {
+    assert.equal(snapshot(fast), snapshot(slow), `${frame} 번째 프레임`);
+    slow.tick();
+    fast.tick();
+  }
+  assert.equal(Number(fast.variables.find((item) => item.name === 'f')!.getValue()), 1);
+});
+
 test('지역 변수 id 가 Object.prototype 의 이름이어도 빠른 코드는 같은 값을 낸다', () => {
   const project = projectOf(PROGRAM) as unknown as {
     functions: Array<{ content: string; localVariables?: Array<{ id: string }> }>;

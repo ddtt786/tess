@@ -12,6 +12,7 @@
     "packages/*/index.ts",
     "packages/*/src/**/*.ts",
     "packages/extension/*.ts",
+    "packages/tessvm/bench/*.ts",
     "test/**/*.ts",
     "editors/vscode/**/*.ts"
   ],
