@@ -180,6 +180,70 @@ test('빠른 경로는 리스트 항목을 값 그대로 두고, 리스트 블�
   assert.deepEqual(list.values, [5]);
 });
 
+const MIXED = `
+function 섞기(x):
+  var t = 0
+  var u = "10"
+  t = x + 1
+  if (u > 9):
+    t = t + "가"
+  end
+  if (x == "2"):
+    t = t + 0.1
+  end
+  if ("abc" == "ABC"):
+    t = 0
+  end
+  return t
+end
+` + wrap(
+  'a = 섞기("2")\nb = 섞기(2.5)\nc = "3" + 4\nd = L["2"] + L[3]\ne = 0.1 + 0.2\nif (" " == 0):\n  f = 1\nend\ng = 2147483647 + 1',
+  'var a = 0\nvar b = 0\nvar c = 0\nvar d = 0\nvar e = 0\nvar f = 0\nvar g = 0\nlist L = [1, "2", "가"]',
+);
+
+test('빠른 코드는 지역 변수를 자바스크립트 변수로 두고, 꺼진 작품의 코드는 그대로다', () => {
+  const project = projectOf(MIXED);
+  const source = (fastPaths: boolean) => {
+    const vm = new Vm({ renderer: null, audio: null, fastPaths });
+    vm.load(project);
+    return vm.compiledSource(project);
+  };
+  const fast = source(true);
+  const plain = source(false);
+  assert.match(fast, /let l0 = /);
+  assert.match(fast, /const ip = /);
+  assert.doesNotMatch(plain, /const ip = |\bsv\(|\blv\(|let l0 = /);
+  assert.match(plain, /const L = \{/);
+});
+
+test('빠른 코드의 덧셈·비교·리스트 읽기는 글자 섞인 값에서도 예전과 같다', () => {
+  const slow = runVm(MIXED, false);
+  const fast = runVm(MIXED, true);
+  slow.tick();
+  fast.tick();
+  assert.equal(snapshot(fast), snapshot(slow));
+});
+
+test('지역 변수 id 가 Object.prototype 의 이름이어도 빠른 코드는 같은 값을 낸다', () => {
+  const project = projectOf(PROGRAM) as unknown as {
+    functions: Array<{ content: string; localVariables?: Array<{ id: string }> }>;
+  };
+  for (const fn of project.functions) {
+    const local = fn.localVariables?.[0];
+    if (!local) continue;
+    fn.content = fn.content.split(JSON.stringify(local.id)).join('"constructor"');
+    local.id = 'constructor';
+  }
+  const run = (fastPaths: boolean) => {
+    const vm = new Vm({ renderer: null, audio: null, fastPaths });
+    vm.load(structuredClone(project) as never);
+    vm.start();
+    for (let frame = 0; frame < 12; frame += 1) vm.tick();
+    return snapshot(vm);
+  };
+  assert.equal(run(true), run(false));
+});
+
 test('문자열 없이 맞춘 자릿수는 toFixed 를 거친 값과 비트까지 같다', () => {
   let seed = 1;
   const random = () => {

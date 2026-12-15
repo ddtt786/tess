@@ -13,14 +13,16 @@ define(
     code: (a) => [a.NAME, Order.ATOMIC],
   },
   {
-    // A variable read as true or false, for conditions: Tess compares it with TRUE there.
+    // A variable read as true or false, for conditions: `bool(이름)`.
     type: 'data_variable_true',
     category: 'data',
     message: '%1 이(가) 참인가?',
     args: [pick('NAME', 'variable')],
     shape: 'boolean',
     order: Order.ATOMIC,
-    code: (a) => [a.NAME, Order.ATOMIC],
+    // Compiles to the bare variable block, which `data_variable` already stands for on import.
+    unlearned: true,
+    code: (a) => [`bool(${a.NAME})`, Order.ATOMIC],
   },
   {
     type: 'data_set_variable',

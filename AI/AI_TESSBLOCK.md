@@ -1057,8 +1057,10 @@ tessblock 은 npm `blockly` 대신 `packages/blockly` 의 포크를 쓴다.
 - **Shift 이동 스냅**(painter `SelectTool`): Shift 로 옮기면 고른 것의 왼·가운데·오른(위·가운데·아래)이 다른 도형과 시트의
   같은 선에 8px 안이면 붙고 안내선(`drawLines`). 예전 Shift 의 가로/세로 고정은 없앴다. Shift 없이는 예전처럼 시트 가운데만.
 - **폴더 표시**: 오브젝트 정보 이름 칸 앞 `폴더/`(`.detail-folder`), 편집 탭 오른쪽 위 `폴더/이름`.
-- **변수를 참/거짓으로**: `data_variable_true`("%1 이(가) 참인가?", 육각형) — 변수 이름만 쓰고, Tess 컴파일러가 조건 자리에서
-  `== TRUE` 로 바꾼다(`not`·`and` 안도 같음).
+- **변수를 참/거짓으로**: `data_variable_true`("%1 이(가) 참인가?", 육각형) — `bool(이름)` 을 쓴다. 엔트리 블록으로는 판단 칸의
+  변수 블록이라 `data_variable` 과 같은 모양이므로 패턴 학습에서 빼고(`unlearned`), 가져올 때 판단 칸의 `data_variable` 을
+  이 블록으로 바꾼다(`judgement()`). 다른 값은 `judge_value`("%1 (이)가 참인가?", `bool(값)`).
+- **판단의 글자**: `calc_judgement_text`("%1 의 값", `str(판단)`) — 엔트리 `get_boolean_value` 는 이 블록으로 가져온다.
 - **참/거짓을 돌려주는 함수**: 돌려주기 값이 육각형 블록(또는 그런 함수의 호출)이면 값 호출 블록 출력이 `Boolean`
   (`returnsBoolean` — 인라인은 정의 블록에서, 저장된 함수는 상태에서). 바뀌면 놓인 호출 블록을 다시 만든다(`refreshCallBlocks`).
 - **돌려주기는 끝에 하나**: 엔트리 함수의 결과는 본문 뒤 식 하나. `func_return` 은 아래 연결이 없고, 정의 블록 본문 자체에 있을

@@ -1,5 +1,5 @@
 /** Calc category: numbers, text, colours and everything read off the stage. */
-import { colourField, colourIn, define, emptyIn, menu, numField, numIn, pick, textField, textIn } from '../spec.ts';
+import { boolIn, colourField, colourIn, define, emptyIn, menu, numField, numIn, pick, textField, textIn } from '../spec.ts';
 import { Order, type OrderValue } from '../../codegen/order.ts';
 import { num, quote } from '../../codegen/quote.ts';
 
@@ -233,6 +233,15 @@ define(
     shape: 'value',
     order: Order.ATOMIC,
     code: (a) => [`slice(${a.TEXT}, ${a.FROM}, ${a.TO})`, Order.ATOMIC],
+  },
+  {
+    type: 'calc_judgement_text',
+    category: 'calc',
+    message: '%1 의 값',
+    args: [boolIn('BOOL')],
+    shape: 'value',
+    order: Order.ATOMIC,
+    code: (a) => [`str(${a.BOOL})`, Order.ATOMIC],
   },
   {
     type: 'calc_length',

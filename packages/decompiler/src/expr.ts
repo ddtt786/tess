@@ -204,9 +204,10 @@ function countedJudgement(left: unknown, right: unknown, ctx: DecompileContext):
 }
 
 /**
- * A judgement slot. Entry reads a value there with `getBooleanValue` (0, "0" and
- * "" are false, other text true), which is what `!= 0` compares; Tess would
- * compare a bare value with "TRUE".
+ * A judgement slot. A value block there is read with Entry's `getBooleanValue`
+ * (0, "0", "" and false are false, other text true); Tess puts a computed value
+ * there as is, while a bare literal would become a true block, so a literal is
+ * written `bool(값)`.
  */
 export function condOf(block: any, ctx: DecompileContext): string {
   const expr = exprOf(block, ctx);
@@ -216,7 +217,8 @@ export function condOf(block: any, ctx: DecompileContext): string {
     if (isBooleanBlockType(type) || type === 'function_field_string') return expr;
   }
   if (expr === 'true' || expr === 'false') return expr;
-  return `(${expr} != 0)`;
+  const literal = typeof block !== 'object' || ['number', 'text', 'angle'].includes(String(block.type ?? ''));
+  return literal ? `bool(${expr})` : expr;
 }
 
 function placeholder(ctx: DecompileContext, block: RawBlock | undefined): string {
@@ -254,7 +256,6 @@ export function exprOf(block: any, ctx: DecompileContext): string {
      */
     case 'number': case 'text': {
       const raw = String(at(0) ?? '');
-      if (raw === 'true' || raw === 'false') return raw;
       if (raw === 'transparent') return 'transparent';
       if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw;
       return isExactNumber(raw) ? raw : tessString(raw);
@@ -343,7 +344,7 @@ export function exprOf(block: any, ctx: DecompileContext): string {
     case 'True': return 'true';
     case 'False': return 'false';
     /** Wrapper for a judgement used as a value; Tess allows judgements there, so only the inner expression is converted. */
-    case 'get_boolean_value': return exprOf(at(0), ctx);
+    case 'get_boolean_value': return `str(${condOf(at(0), ctx)})`;
     case 'is_clicked': case 'is_object_clicked': case 'is_boost_mode':
     case 'is_touch_supported': case 'get_user_name': case 'get_nickname':
     case 'get_project_timer_value': case 'get_canvas_input_value':
@@ -471,14 +472,19 @@ export function exprOf(block: any, ctx: DecompileContext): string {
       if (block.type.startsWith('func_')) {
         const fn = ctx.functionsById.get(block.type.slice('func_'.length));
         if (fn) {
-          const args = p.filter((_: unknown, i: number) => i < fn.params.length)
-            .map((param: unknown) => exprOf(param, ctx));
-          return `${fn.name}(${args.join(', ')})`;
+          return `${fn.name}(${callArguments(fn.params, p, ctx).join(', ')})`;
         }
       }
       return placeholder(ctx, block);
     }
   }
+}
+
+/** Arguments of a user function call; a `name?` parameter is a judgement slot. */
+export function callArguments(params: string[], values: unknown[], ctx: DecompileContext): string[] {
+  return values
+    .filter((_: unknown, i: number) => i < params.length)
+    .map((value: unknown, i: number) => (params[i]!.endsWith('?') ? condOf(value, ctx) : exprOf(value, ctx)));
 }
 
 /** An expansion block written as a call: fields as strings, value slots as expressions. */

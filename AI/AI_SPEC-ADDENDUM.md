@@ -336,8 +336,8 @@ Tess 문법 하나가 엔트리 블록 하나로 안 끝나고, 컴파일러가 
 | `draw_color`·`fill_color`·`draw_width`·`draw_alpha` 를 오브젝트 선언 맨 위에 쓰기 | 엔트리 `project.json` 에는 붓의 "기본값"을 적어 둘 자리가 없어서(항상 빨간 붓 `#ff0000`, 굵기 1 로 시작 — `entryjs` 의 `Entry.setBasicBrush`), 컴파일러가 **`when start` 스크립트를 만들어 그 값을 제일 먼저 정하게** 합니다. `object "치로": draw_color = #ff0000 end` 와 `when start do draw_color = #ff0000 end` 는 컴파일 결과가 완전히 같습니다 |
 | `type(V) == "number"` · `"ko"` · `"en"`                                          | 엔트리의 `is_type` 판단 블록(`<( ) (이)가 [한글/숫자/영어] 인가?>`)이 됩니다. 한글("한글", "숫자", "영어") 및 영문("korean", "english") 별칭도 지원합니다 |
 | `device == "mobile"`                                                              | `is_current_device_type` 판단 블록. `device` 를 홀로 쓰면 에러                                                                                                                                                                                                                                                                                       |
-| 판단 자리에 값을 쓰기                                                             | `true`/`false` 는 엔트리의 참/거짓 블록, 그 밖의 **리터럴**(`"살아있음"`, `1` …)은 참 블록이 됩니다(문자열을 참으로 보는 전통). 실행해 봐야 아는 값(변수·매개변수)은 `값 == "TRUE"` 비교로 감쌉니다                                                                                                                                                  |
-| 값 자리에 판단을 쓰기                                                             | 엔트리의 `(<판단>의 값)`(`get_boolean_value`) 블록으로 감쌉니다 — 결과는 `"TRUE"`/`"FALSE"` 문자열입니다. 그래서 Tess 의 `true`/`false` 도 값이 될 때는 늘 `"TRUE"`/`"FALSE"` 입니다                                                                                                                                                                 |
+| 판단 자리에 값을 쓰기 | `true`/`false` 는 엔트리의 참/거짓 블록, 그 밖의 **리터럴**(`"살아있음"`, `1` …)은 참 블록이 됩니다(문자열을 참으로 보는 전통). 실행해 봐야 아는 값(변수·매개변수·계산)은 값 블록을 판단 칸에 **그대로** 꽂습니다 — 엔트리는 `getBooleanValue`(숫자로 바꿔 0 이면 거짓, 숫자가 아닌 글자는 참 — `"FALSE"` 도 참)로 읽습니다. 리터럴도 그렇게 읽히게 하려면 `bool(값)` |
+| 값 자리에 판단을 쓰기 | 판단 블록을 값 칸에 **그대로** 꽂습니다 — 엔트리 실행기는 칸의 종류를 검사하지 않으므로 `true`/`false` 가 그대로 담깁니다(편집기에서는 끼울 수 없고 JSON 으로만 되는 구조). `"TRUE"`/`"FALSE"` 글자가 필요하면 `str(판단)`(`(<판단>의 값)`, `get_boolean_value`). 값 자리의 `bool(값)` 은 `not (not 값)` 블록입니다. 초기값 `var v = true`/`false` 는 JSON 불리언으로 저장되고, 엔트리는 불러올 때 `false` 를 0 으로 바꿉니다(`Variable` 생성자). 테이블 칸의 `true`/`false` 만 예전처럼 `"TRUE"`/`"FALSE"` 글자입니다 |
 | `function 스폰(a, 체력)`                                                          | 제자리 자동 이름(`a`, `b`, … `z`, `a1`, `a2` …)이 아닌 매개변수는 그 이름을 **라벨**로 달아서, 엔트리에서 `스폰 (인수) 체력 (인수)` 로 보이게 합니다 (4.6 참고)                                                                                                                                                                                      |
 | `function 스폰(살았나?)`                                                          | 이름 뒤의 `?` 는 그 자리를 엔트리의 **판단 칸**으로 만듭니다 (4.6 참고)                                                                                                                                                                                                                                                                              |
 
@@ -689,6 +689,9 @@ _if( boolean_basic_operator( func_<id>(3), EQUAL, text("") ) ) { }   // 몸통�
 | 문장 자리의 `do(…)` | `_if(function_field_boolean 체인) { }` | 블록 묶기 — 문장 여럿을 블록 하나에 |
 | `wait do(…)` | `wait_until_true(체인)` | 영원히 기다리며 매 프레임 문장을 돌린다 |
 | `num(<판단>)` | `calc_basic(<판단>, PLUS, 0)` | 1 또는 0 |
+| `str(<판단>)` | `get_boolean_value(<판단>)` | `"TRUE"` 또는 `"FALSE"` |
+| 판단 자리의 `bool(값)` | 값 블록을 판단 칸에 그대로(리터럴도) | `getBooleanValue(값)` |
+| 값 자리의 `bool(값)` | `boolean_not(boolean_not(값))` | `true` 또는 `false` |
 
 - `function_field_*` 는 함수 정의 머리의 칸 블록입니다. `PARAM`(0) 에 블록 하나, `NEXT`(1) 에 다음 칸.
   스키마에 `func` 가 없어서 `run` 은 두 칸을 읽고 `undefined` 를 돌려줍니다. 한 칸에 문장을 몇 개든
@@ -698,13 +701,14 @@ _if( boolean_basic_operator( func_<id>(3), EQUAL, text("") ) ) { }   // 몸통�
   `break`·`continue`·`stop` 등) — 엔트리는 값 칸에서 이것들을 시작만 하고 끝까지 돌리지 않습니다.
 - `num()` 은 판단만 받습니다. `calc_basic` 의 PLUS 는 `Entry.Utils.isNumber` 가 아닌 쪽을 그대로 두고
   `true + 0` 을 JS 로 더해 1 이 됩니다. 다른 연산자는 `getNumberValue(true)` = 0 이라 `+ 0` 이 필요합니다.
-  Tess 에서 판단을 값 자리에 쓰면 `"TRUE"`/`"FALSE"`(§판단 자리) 이므로 이 함수로만 1/0 이 됩니다.
+  값 자리의 판단은 `true`/`false` 그대로 담기므로(§판단 자리), 1/0 이 필요할 때 이 함수를 씁니다.
 - 디컴파일: `function_field_*` → `do(...)`, 빈 `_if` 의 판단 칸이 체인이면 문장 `do(...)`, 하드웨어처럼
   옮기지 못하는 블록이 값 칸에 문장만 싣고 다른 칸이 비활성이면 그 문장들을 `do(...)` 하나로(알림).
   체인 속 값 블록은 읽어도 아무 일이 없으므로 버립니다. `<판단> + 0` 은 `num(...)`, `<판단> + 숫자` 는
   `num(...) + 숫자`. `wait_second` 칸의 체인은 `do(...)` 다음 `wait 0`.
-- 판단 칸의 값 블록(`항목 수` 등)은 `(값 != 0)` 으로 읽습니다. `getBooleanValue` 와 `!= 0` 은
-  `undefined` 를 빼고 같은 답을 냅니다(0·"0"·""·" " 거짓, 나머지 글자 참). 그대로 두면 Tess 가 `== "TRUE"` 로 감쌉니다.
+- 판단 칸의 값 블록(`항목 수` 등)은 값 그대로(숫자·글자 블록만 `bool(값)`), `get_boolean_value` 는 `str(판단)`, 값 칸에 바로 꽂힌
+  판단 블록은 판단 그대로 옮깁니다. 셋 다 다시 컴파일하면 같은 블록이 나오므로, 확장이 작품을 Tess 로
+  돌려 실행해도 엔트리와 같은 값이 담깁니다. 글자 `"TRUE"`/`"true"` 는 글자 리터럴로 옮깁니다.
 - tessblock 은 문장 `do(...)` 를 순서대로 펼쳐 넣습니다. 값 칸의 `do(...)` 는 블록이 없어 빠집니다(`missed`).
 - 예제: `examples/value_slot.tess`. 테스트: `test/parked-statement.test.ts`.
 

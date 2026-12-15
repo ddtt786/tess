@@ -1,5 +1,5 @@
 /** Converts Entry statement blocks to Tess: a block array becomes unindented lines. */
-import { condOf, expansionCall, exprOf, targetName } from "./expr.ts";
+import { callArguments, condOf, expansionCall, exprOf, targetName } from "./expr.ts";
 import { UNPARKABLE_BLOCKS, expansionBlock } from "@tess/core";
 import {
   append,
@@ -927,9 +927,5 @@ function functionCallStatement(
   if (!fn) return unsupported(ctx, block);
   // Saving is calling the save manager's empty function.
   if (fn.saveKind && !fn.saveBody) return [fn.saveKind === "async" ? "save async" : "save"];
-  const p = block.params ?? [];
-  const args = p
-    .filter((_: unknown, i: number) => i < fn.params.length)
-    .map((param: unknown) => exprOf(param, ctx));
-  return [`${fn.name}(${args.join(", ")})`];
+  return [`${fn.name}(${callArguments(fn.params, block.params ?? [], ctx).join(", ")})`];
 }

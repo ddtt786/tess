@@ -254,7 +254,10 @@ function collectTable(node: TableDeclNode, ctx: Context): EntryTable | null {
   }
   const cells = (row: Expr[]) => {
     const values = row.map((cell) => constantOf(cell, ctx));
-    return values.some((value) => value === null) ? null : values.map((value) => String(value));
+    // Table cells are text; a boolean is written as `(<판단>의 값)` writes it.
+    return values.some((value) => value === null)
+      ? null
+      : values.map((value) => (typeof value === 'boolean' ? BOOLEAN_TEXT[String(value)]! : String(value)));
   };
 
   const fields = cells(node.columns);
@@ -325,7 +328,7 @@ function makeVariable(
       ...base,
       value: 0,
       variableType: 'list',
-      array: (items as Array<string | number>).map((data) => ({ data })),
+      array: (items as Array<string | number | boolean>).map((data) => ({ data })),
       // `size W H` — entry keeps a list box no smaller than 100 either way.
       width: node.size ? Math.max(100, Number(constantOf(node.size.width, ctx) ?? 100)) : 100,
       height: node.size ? Math.max(100, Number(constantOf(node.size.height, ctx) ?? 120)) : 120,
@@ -356,12 +359,12 @@ function makeVariable(
 }
 
 /** Whether a declaration initialiser is a constant, as a primitive. */
-function constantOf(node: Expr, ctx: Context): string | number | null {
+function constantOf(node: Expr, ctx: Context): string | number | boolean | null {
   switch (node.type) {
     case 'Number': return node.value;
     case 'String': return node.value;
-    // Initial values use the same text as assignments; true is "TRUE" in Entry (see expression.ts).
-    case 'Boolean': return BOOLEAN_TEXT[String(node.value)];
+    // Kept as a JSON boolean; entry loads `false` as 0 and `true` as is.
+    case 'Boolean': return node.value;
     case 'Color': return node.value;
     case 'Transparent': return 'transparent';
     case 'Unary':

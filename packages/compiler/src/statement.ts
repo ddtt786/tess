@@ -212,7 +212,7 @@ function compile(node: Stmt, ctx: Context): EntryBlock[] | null {
     }
 
     case "Wait": {
-      // A value gives wait N seconds, a judgement wait until; the block before get_boolean_value wrapping decides.
+      // A value gives wait N seconds, a judgement wait until.
       // `wait do(...)` is a judgement: the statements run every frame, forever.
       const value = node.value.type === "Do"
         ? compileBoolean(node.value, ctx)

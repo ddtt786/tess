@@ -434,7 +434,8 @@ export class Vm implements Project {
       }
       variable.isCloud = Boolean(raw.isCloud);
       variable.isRealTime = Boolean(raw.isRealTime);
-      variable.value = (raw.value as string | number) ?? 0;
+      // Entry loads a `false` initial value as 0.
+      variable.value = raw.value === false ? 0 : ((raw.value as string | number) ?? 0);
       variable.array = ((raw.array as Array<{ data: string | number }>) ?? []).map((item) => ({
         data: item.data,
       }));
@@ -567,7 +568,7 @@ export class Vm implements Project {
         id: String(raw.id),
         script: raw.script as string | RawBlock[][],
       })),
-      variables: this.variables.map((variable) => ({ id: variable.id })),
+      variables: this.variables.map((variable) => ({ id: variable.id, objectId: variable.objectId })),
       functions: project.functions.map((fn) => ({
         id: String(fn.id),
         type: String(fn.type ?? 'normal'),
@@ -579,6 +580,7 @@ export class Vm implements Project {
       messages: this.messages,
       tables: this.tables,
       directCalls: this.fastPaths,
+      fastCode: this.fastPaths,
       reportCalls: this.reportCalls,
     };
     this.compileInput = input;
@@ -776,7 +778,7 @@ export class Vm implements Project {
         id: String(raw.id),
         script: raw.script as string | RawBlock[][],
       })),
-      variables: this.variables.map((variable) => ({ id: variable.id })),
+      variables: this.variables.map((variable) => ({ id: variable.id, objectId: variable.objectId })),
       functions: project.functions.map((fn) => ({
         id: String(fn.id),
         type: String(fn.type ?? 'normal'),
@@ -788,6 +790,7 @@ export class Vm implements Project {
       messages: this.messages,
       tables: this.tables,
       directCalls: this.wantsFastPaths(),
+      fastCode: this.wantsFastPaths(),
       reportCalls: this.reportCalls,
     };
     return new Codegen(input).compile().source;

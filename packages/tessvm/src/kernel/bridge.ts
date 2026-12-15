@@ -2,7 +2,10 @@
  * @fileoverview Attaches a built kernel: swaps `F[i]` for generators that sync shared state around
  * one wasm call, and falls back to the JavaScript function when the kernel bails out.
  */
-import { BAIL_SLOT, canonical, judged, type KernelPlan, type KernelSlot } from './plan.ts';
+import { BAIL_SLOT, bareJudged, canonical, judged, type KernelPlan, type KernelSlot } from './plan.ts';
+
+/** A list item of true/false, which the runtime holds although the model's item type leaves it out. */
+const asItem = (value: boolean) => value as unknown as string | number;
 import { decimals } from '../runtime/cast.ts';
 import { kernelOps } from './runtime-js.ts';
 import type { Variable } from '../runtime/model.ts';
@@ -171,6 +174,13 @@ function marshal(
       if (slot.judgement) {
         for (let at = 0; at < slot.length; at += 1) {
           const item = values ? values[at]! : array![at]!.data;
+          if (slot.bare) {
+            if (!bareJudged(item)) {
+              return 'skip';
+            }
+            cells[slot.base + at] = item ? 1 : 0;
+            continue;
+          }
           if (!judged(item)) {
             // A work that has not filled the list yet still carries whatever it
             // was saved with; javascript writes the words, and the kernel takes
@@ -222,12 +232,16 @@ function marshal(
       const values = variable.values;
       for (let at = 0; at < slot.length; at += 1) {
         const cell = cells[slot.base + at]!;
-        values[at] = slot.judgement ? (cell !== 0 ? 'TRUE' : 'FALSE') : cell;
+        values[at] = slot.bare ? asItem(cell !== 0) : slot.judgement ? (cell !== 0 ? 'TRUE' : 'FALSE') : cell;
       }
       variable.touch();
     } else if (slot.list) {
       const array = variable.array;
-      if (slot.judgement) {
+      if (slot.bare) {
+        for (let at = 0; at < slot.length; at += 1) {
+          array[at] = { data: asItem(cells[slot.base + at] !== 0) };
+        }
+      } else if (slot.judgement) {
         for (let at = 0; at < slot.length; at += 1) {
           array[at] = { data: cells[slot.base + at] !== 0 ? 'TRUE' : 'FALSE' };
         }

@@ -238,14 +238,46 @@ test('여러 칸에 하나씩 끼운 하드웨어 블록은 do(...) 하나로 �
   assert.deepEqual([...result.warnings], []);
 });
 
-test('판단 칸의 값 블록은 != 0 으로 읽힌다', () => {
+test('판단 칸의 값 블록은 값 그대로 읽힌다', () => {
   const loop = {
     type: 'repeat_while_true',
     params: [{ type: 'length_of_list', params: [null, 'l1', null] }, 'while', null],
     statements: [[{ type: 'remove_value_from_list', params: [num('1'), 'l1', null], statements: [] }]],
   };
   const result = decompileProject(rawProject([loop]) as any, [], { inline: true });
-  assert.match(result.source, /while \(length\(q\) != 0\):/);
+  assert.match(result.source, /while length\(q\):/);
+});
+
+test('판단과 값이 서로의 칸에 꽂힌 블록은 Tess 를 거쳐도 같은 블록으로 돌아온다', () => {
+  const key = { type: 'is_press_some_key', params: ['32', null] };
+  const getA = { type: 'get_variable', params: ['v1'] };
+  const say = { type: 'dialog', params: [num('1'), 'speak'], statements: [] };
+  const blocks = [
+    { type: 'set_variable', params: ['v1', key, null], statements: [] },
+    { type: '_if', params: [getA], statements: [[say]] },
+    { type: 'set_variable', params: ['v1', { type: 'get_boolean_value', params: [key] }, null], statements: [] },
+    { type: 'set_variable', params: ['v1', { type: 'get_boolean_value', params: [getA] }, null], statements: [] },
+    { type: '_if', params: [num('0')], statements: [[say]] },
+  ];
+  const result = decompileProject(rawProject(blocks) as any, [], { inline: true });
+  assert.match(result.source, /a = key_down\("space"\)$/m);
+  assert.match(result.source, /if a:/);
+  assert.match(result.source, /a = str\(key_down\("space"\)\)$/m);
+  assert.match(result.source, /a = str\(a\)$/m);
+  assert.match(result.source, /if bool\(0\):/);
+  const again = compileProject(result.source);
+  assert.deepEqual(again.errors, []);
+  const thread = JSON.parse(again.project!.objects[0].script)[0];
+  const shape = (block: any): unknown => (block && typeof block === 'object' && block.type
+    ? [block.type, ...(block.params ?? []).filter((param: unknown) => param && typeof param === 'object').map(shape)]
+    : null);
+  assert.deepEqual(thread.slice(1).map(shape), [
+    ['set_variable', ['is_press_some_key']],
+    ['_if', ['get_variable']],
+    ['set_variable', ['get_boolean_value', ['is_press_some_key']]],
+    ['set_variable', ['get_boolean_value', ['get_variable']]],
+    ['_if', ['number']],
+  ]);
 });
 
 test('판단 + 0 은 num(...) 으로, 판단 + 숫자는 num(...) + 숫자로 읽힌다', () => {

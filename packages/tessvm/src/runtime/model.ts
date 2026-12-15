@@ -646,7 +646,8 @@ export class Variable {
   isCloud = false;
   isRealTime = false;
   value: string | number = 0;
-  array: Array<{ data: string | number }> = [];
+  /** Items of a list that is not packed. */
+  private records: Array<{ data: string | number }> = [];
   /**
    * Items as bare values, set by `pack` on fast-path works. `array` then reads
    * as a copy and writes as a replacement.
@@ -731,20 +732,29 @@ export class Variable {
     return this.array;
   }
 
+  /**
+   * The items as records. Kept on the class rather than defined per object, so
+   * a packed list keeps V8's fast property layout.
+   */
+  get array(): Array<{ data: string | number }> {
+    return this.values === null ? this.records : this.values.map((data) => ({ data }));
+  }
+
+  set array(items: Array<{ data: string | number }>) {
+    if (this.values === null) {
+      this.records = items;
+    } else {
+      this.values = items.map((item) => item.data);
+    }
+  }
+
   /** Stores the list's items as bare values in `values` (fast paths only). */
   pack(): void {
     if (!this.isList || this.values) {
       return;
     }
-    this.values = this.array.map((item) => item.data);
-    Object.defineProperty(this, 'array', {
-      configurable: true,
-      enumerable: true,
-      get: () => this.values!.map((data) => ({ data })),
-      set: (items: Array<{ data: string | number }>) => {
-        this.values = items.map((item) => item.data);
-      },
-    });
+    this.values = this.records.map((item) => item.data);
+    this.records = [];
   }
 
   /** Item count, however the items are stored. */

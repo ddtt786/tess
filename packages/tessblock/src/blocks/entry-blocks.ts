@@ -668,8 +668,6 @@ export function convertValue(node: unknown, ctx: ConvertContext): BlockJson | nu
       extraState: { param: id },
     };
   }
-  // The compiler adds this around a judgement used as a value; the judgement is enough.
-  if (block.type === 'get_boolean_value') return convertValue(params[0], ctx);
   // Entry's costume and sound menus are blocks of their own.
   if (block.type === 'get_pictures') return { type: 'looks_costume_menu', fields: { COSTUME: String(params[0] ?? '') } };
   if (block.type === 'get_sounds') return { type: 'sound_menu', fields: { SOUND: String(params[0] ?? '') } };
@@ -717,6 +715,7 @@ function callBlock(block: EntryBlock, type: string, ctx: ConvertContext): BlockJ
 /** A block that fits a judgement slot; plain values ride in `judge_value`. */
 function judgement(block: BlockJson | null): BlockJson | null {
   if (!block || isJudgement(block.type)) return block;
+  if (block.type === 'data_variable') return { type: 'data_variable_true', fields: block.fields };
   return { type: 'judge_value', inputs: { VALUE: { block } } };
 }
 

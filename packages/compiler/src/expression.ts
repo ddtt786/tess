@@ -36,8 +36,7 @@ interface TargetOptions {
 const LITERAL_TYPES = new Set(['Number', 'String', 'Color', 'Transparent']);
 
 /**
- * Tess true/false as Entry's "TRUE"/"FALSE" text, which `(<판단>의 값)` (get_boolean_value)
- * returns, so literals and comparisons yield the same text.
+ * The text `(<판단>의 값)` (get_boolean_value) returns, which `str(판단)` compiles to.
  *
  * @example
  * const trueString = BOOLEAN_TEXT.true; // "TRUE"
@@ -94,8 +93,8 @@ export function isBooleanBlock(node: EntryParam): boolean {
 }
 
 /**
- * Compiles an expression for a judgement slot: true/false become their blocks, other literals true,
- * and runtime values are wrapped as `== "TRUE"`.
+ * Compiles an expression for a judgement slot: true/false become their blocks, other literals true;
+ * a computed value goes in the slot itself, where Entry reads it with `getBooleanValue`.
  *
  * @param node - AST node
  * @param ctx - compile context
@@ -108,15 +107,20 @@ export function compileBoolean(node: Expr | null | undefined, ctx: Context): Ent
   if (node?.type === 'Boolean') return ctx.block(node.value ? 'True' : 'False', [null]);
   if (node && LITERAL_TYPES.has(node.type)) return ctx.block('True', [null]);
 
-  const compiled = compileAnyValue(node, ctx);
-  if (compiled === null) return null;
-  if (isBooleanBlock(compiled)) return compiled;
-  return ctx.block('boolean_basic_operator', [compiled, 'EQUAL', ctx.text(BOOLEAN_TEXT.true)]);
+  if (node?.type === 'Call' && node.callee === 'bool' && !ctx.functionByName.has('bool')) {
+    if (node.arguments.length !== 1) {
+      return ctx.error(node, `bool() 는 인자가 1개여야 합니다. (${node.arguments.length}개를 받았습니다)`);
+    }
+    // Entry reads a value in a judgement slot with `getBooleanValue`.
+    return compileAnyValue(node.arguments[0], ctx);
+  }
+
+  return compileAnyValue(node, ctx);
 }
 
 /**
- * Compiles an expression for a value slot; judgement results are wrapped in `(<판단>의 값)`,
- * yielding "TRUE" or "FALSE".
+ * Compiles an expression for a value slot. A judgement goes in as is, so the slot holds
+ * true/false; `str(판단)` gives the "TRUE"/"FALSE" text instead.
  *
  * @param node - AST node
  * @param ctx - compile context
@@ -125,9 +129,7 @@ export function compileBoolean(node: Expr | null | undefined, ctx: Context): Ent
  * const valueBlock = compileValue(exprNode, ctx);
  */
 export function compileValue(node: Expr | null | undefined, ctx: Context): EntryBlock | null {
-  const compiled = compileAnyValue(node, ctx);
-  if (compiled === null) return null;
-  return isBooleanBlock(compiled) ? ctx.block('get_boolean_value', [compiled]) : compiled;
+  return compileAnyValue(node, ctx);
 }
 
 /**
@@ -740,6 +742,22 @@ function compileCall(node: CallNode, ctx: Context): EntryBlock | null {
         return ctx.error(node, 'num() 은 판단(참/거짓)을 1 과 0 으로 바꿉니다. 판단을 넣어 주세요.');
       }
       return ctx.block('calc_basic', [judgement, 'PLUS', ctx.number(0)]);
+    }
+
+    case 'str': {
+      // `(<판단>의 값)`: "TRUE" or "FALSE".
+      if (!arity(1)) return null;
+      const judgement = compileBoolean(args[0], ctx);
+      return judgement && ctx.block('get_boolean_value', [judgement]);
+    }
+
+    case 'bool': {
+      // As a value: `not (not 값)`, which reads the value as a judgement slot does.
+      if (!arity(1)) return null;
+      const judgement = compileBoolean(node, ctx);
+      return judgement && (isBooleanBlock(judgement)
+        ? judgement
+        : ctx.block('boolean_not', [null, ctx.block('boolean_not', [null, judgement, null]), null]));
     }
 
     case 'key_down': {

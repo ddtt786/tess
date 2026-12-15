@@ -146,10 +146,8 @@ export function ownsResource(ctx: DecompileContext, info: ResourceInfo | undefin
 export function tessLiteral(value: unknown): string {
   if (typeof value === 'number') return tessNumber(value);
   if (typeof value === 'boolean') return value ? 'true' : 'false';
+  // Text such as "TRUE" stays text; Tess `true` is a judgement, not this text.
   const text = String(value ?? '');
-  // Entry booleans as values are "TRUE"/"FALSE"; older works use lowercase too.
-  if (text === 'TRUE' || text === 'true') return 'true';
-  if (text === 'FALSE' || text === 'false') return 'false';
   if (PLAIN_DECIMAL.test(text)) return text;
   return tessString(text);
 }

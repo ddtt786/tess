@@ -95,12 +95,11 @@ define(
     // A value in a judgement slot, as a compiled work may put there.
     type: 'judge_value',
     category: 'judge',
-    message: '%1',
-    args: [emptyIn('VALUE', 'false')],
+    message: '%1 (이)가 참인가?',
+    args: [emptyIn('VALUE', '0')],
     shape: 'boolean',
     order: Order.ATOMIC,
-    hidden: true,
-    code: (a, block, generator) => [generator.expr(block, 'VALUE', Order.ATOMIC, 'false'), Order.ATOMIC],
+    code: (a) => [`bool(${a.VALUE})`, Order.ATOMIC],
   },
   {
     type: 'judge_boost_mode',

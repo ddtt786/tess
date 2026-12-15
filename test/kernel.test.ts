@@ -436,8 +436,8 @@ list inside = ["FALSE", "FALSE", "FALSE", "FALSE"]
 var hits = 0
 
 function step():
-  inside[i] = ((point[i] > -10) and (point[i] < 10))
-  if inside[i]:
+  inside[i] = str((point[i] > -10) and (point[i] < 10))
+  if inside[i] == "TRUE":
     hits += 1
   end
   i += 1
@@ -472,6 +472,25 @@ test('판단 리스트는 엔트리처럼 TRUE·FALSE 글자로 남는다', { sk
   const vm = assertSameAsJavascript(JUDGED, 6);
   const inside = vm.variables.find((variable) => variable.name === 'inside')!;
   assert.deepEqual(inside.array.map((item) => item.data), ['TRUE', 'TRUE', 'FALSE', 'FALSE']);
+});
+
+test('판단을 그대로 담는 리스트도 커널이 가져가고 true·false 로 남는다', { skip: !hasMoon }, () => {
+  const bare = JUDGED
+    .replace('inside[i] = str((point[i] > -10) and (point[i] < 10))', 'inside[i] = ((point[i] > -10) and (point[i] < 10))')
+    .replace('if inside[i] == "TRUE":', 'if bool(inside[i]):');
+  assert.ok(planOf(bare).roots.size > 0);
+  const vm = assertSameAsJavascript(bare, 6);
+  assert.ok(vm.kernel!.stats.runs > 0, '커널이 돌지 않았습니다');
+  const inside = vm.variables.find((variable) => variable.name === 'inside')!;
+  assert.deepEqual(inside.array.map((item) => item.data), [true, true, false, false]);
+  assert.equal(Number(vm.variables.find((variable) => variable.name === 'hits')!.getValue()), 2 * 6);
+});
+
+test('true·false 리스트를 판단 밖에서 읽는 함수는 커널이 맡지 않는다', () => {
+  const plain = JUDGED
+    .replace('inside[i] = str((point[i] > -10) and (point[i] < 10))', 'inside[i] = ((point[i] > -10) and (point[i] < 10))')
+    .replace('if inside[i] == "TRUE":', 'if (inside[i] + 0) == 1:');
+  assert.equal(planOf(plain).roots.size, 0);
 });
 
 /**

@@ -4,6 +4,7 @@
  */
 import { SAVE_FUNCTIONS, functionLabel, saveFunctionKind } from '../runtime/save.ts';
 import { EXPANSION_API_BLOCKS } from '../runtime/expansion.ts';
+import { isNumber, num as numberOf } from '../runtime/cast.ts';
 
 /** A block as it appears in `project.json`. */
 export interface RawBlock {
@@ -22,13 +23,18 @@ export interface FunctionEntry {
 
 export interface CompileInput {
   objects: Array<{ id: string; script: string | RawBlock[][] }>;
-  variables: Array<{ id: string; variableType?: string }>;
+  variables: Array<{ id: string; variableType?: string; objectId?: string | null }>;
   functions: FunctionEntry[];
   scenes: Array<{ id: string }>;
   messages: Array<{ id: string }>;
   tables: Array<{ id: string }>;
   /** Compiles functions that never give up a frame and never recurse as plain functions. */
   directCalls?: boolean;
+  /**
+   * Reads global variables and lists in place, keeps function locals in `let`
+   * bindings, folds literal operands and takes integer shortcuts. Same results.
+   */
+  fastCode?: boolean;
   /** Function ids whose calls are reported through `O.funcCall`. */
   reportCalls?: ReadonlySet<string>;
 }
@@ -111,6 +117,39 @@ interface Value {
 }
 
 const NULL_VALUE: Value = { code: 'undefined', kind: 'any' };
+
+/**
+ * Helpers of `CompileInput.fastCode`. Each takes the case it can answer the same
+ * way inline and hands every other one to the function it stands for.
+ */
+const FAST_PRELUDE = [
+  // `calcPlus` reads two int32 numbers as `(a || 0) + (b || 0)`; `| 0` is the same there.
+  'const ip = (a, b) => typeof a === "number" && typeof b === "number" && (a | 0) === a && (b | 0) === b ? (a | 0) + (b | 0) : C.calcPlus(a, b);',
+  // `comparable` leaves numbers as they are.
+  'const ceq = (a, b) => typeof a === "number" && typeof b === "number" ? a === b : C.cmpEqual(a, b);',
+  'const cne = (a, b) => typeof a === "number" && typeof b === "number" ? a !== b : C.cmpNotEqual(a, b);',
+  'const cgt = (a, b) => typeof a === "number" && typeof b === "number" ? a > b : C.cmpGreater(a, b);',
+  'const clt = (a, b) => typeof a === "number" && typeof b === "number" ? a < b : C.cmpLess(a, b);',
+  'const cge = (a, b) => typeof a === "number" && typeof b === "number" ? a >= b : C.cmpGreaterEqual(a, b);',
+  'const cle = (a, b) => typeof a === "number" && typeof b === "number" ? a <= b : C.cmpLessEqual(a, b);',
+  // `listValue` of a list no clone has a copy of: a number index reads the item directly.
+  'const lv = (e, k, i) => { if (typeof i !== "number") return O.listValue(e, k, i); const l = V[k]; const vs = l.values; return (vs !== null ? vs[i - 1] : l.array[i - 1]?.data) ?? 0; };',
+  'const sv = (k, x) => { const v = V[k]; v.setValue(x); v.onStoreChange?.({ type: "set", value: v.value }); };',
+].join('\n');
+
+const FAST_COMPARE: Record<string, string> = {
+  cmpEqual: 'ceq',
+  cmpNotEqual: 'cne',
+  cmpGreater: 'cgt',
+  cmpLess: 'clt',
+  cmpGreaterEqual: 'cge',
+  cmpLessEqual: 'cle',
+};
+
+/** A number as javascript source, `-0` included. */
+function numberLiteral(value: number): string {
+  return Object.is(value, -0) ? '-0' : String(value);
+}
 
 function literal(value: unknown): string {
   return JSON.stringify(value === undefined ? null : value);
@@ -271,11 +310,23 @@ export class Codegen {
   private readonly spinning: boolean[] = [];
   /** Set while compiling a function body; ending the executor jumps to this label. */
   private funcLabel: string | null = null;
+  /** `CompileInput.fastCode`. */
+  private readonly fast: boolean;
+  /** Variables no object owns, which no clone keeps a copy of. */
+  private readonly globals = new Set<number>();
+  /** `let` binding of each function local in the body being compiled, under `fast`. */
+  private localNames: Map<string, string> | null = null;
+  /** A local id that a `let` binding cannot stand for; the function keeps `L`. */
+  private localsUnsafe = false;
 
   constructor(input: CompileInput) {
     this.input = input;
+    this.fast = Boolean(input.fastCode);
     input.variables.forEach((variable, index) => {
       this.varIndex.set(variable.id, index);
+      if (!variable.objectId) {
+        this.globals.add(index);
+      }
     });
     input.objects.forEach((object, index) => {
       this.targetIndex.set(object.id, index);
@@ -346,6 +397,9 @@ export class Codegen {
     parts.push('"use strict";');
     parts.push('const O = R.ops, V = R.variables, T = R.targets, C = R.cast;');
     parts.push('const n = C.num, s = C.str, b = C.bool, nf = C.field;');
+    if (this.fast) {
+      parts.push(FAST_PRELUDE);
+    }
     parts.push('const F = [], FP = [];');
     this.functionSources.forEach((source, index) => {
       parts.push(`F[${index}] = ${source};`);
@@ -430,6 +484,26 @@ export class Codegen {
   }
 
   private compileFunction(fn: FunctionEntry, plain = false): string {
+    if (this.fast) {
+      this.localNames = new Map();
+      this.localsUnsafe = false;
+      const unknown = new Map(this.unknown);
+      const source = this.compileFunctionBody(fn, plain);
+      this.localNames = null;
+      if (!this.localsUnsafe) {
+        return source;
+      }
+      // A second pass must not count unknown blocks twice.
+      this.unknown.clear();
+      for (const [type, count] of unknown) {
+        this.unknown.set(type, count);
+      }
+      return this.compileFunctionBody(fn, plain);
+    }
+    return this.compileFunctionBody(fn, plain);
+  }
+
+  private compileFunctionBody(fn: FunctionEntry, plain: boolean): string {
     // Save hooks run before the function's authored statements.
     const saving = saveFunctionKind(functionLabel(fn.content));
     const save = saving === 'wait' ? '  yield* O.saveStoreWait();\n'
@@ -446,24 +520,40 @@ export class Codegen {
     const previousLoopDepth = this.loopDepth;
     this.loopDepth = 0;
 
-    const locals = (fn.localVariables ?? [])
+    const declared = fn.localVariables ?? [];
+    const locals = declared
       .map((local) => `${literal(text(local.id))}: ${literal(local.value ?? 0)}`)
       .join(', ');
+    // Declared locals take their bindings first, in order; a repeated id keeps
+    // its last value, as the object literal does.
+    const initial = new Map<string, string>();
+    if (this.localNames) {
+      for (const local of declared) {
+        this.localName(text(local.id));
+        initial.set(text(local.id), literal(local.value ?? 0));
+      }
+    }
     const previousLabel = this.funcLabel;
     this.funcLabel = 'fn';
     const body = this.compileStack(functionBody(stack!), '    ');
     this.funcLabel = previousLabel;
+    const result = define.type === 'function_create_value' ? this.value(define.params[3]) : null;
 
     // Past the depth limit the call runs nothing and gives no value, which is
     // what the caller sees from entry once its stack has run out.
+    let frame = `  const L = {${locals}};\n`;
+    if (this.localNames && !this.localsUnsafe) {
+      // A local no declaration names reads as `undefined`, as a missing key does.
+      const bindings = [...this.localNames].map(([id, name]) => `${name} = ${initial.get(id) ?? 'undefined'}`);
+      frame = bindings.length ? `  let ${bindings.join(', ')};\n` : '';
+    }
     let source =
       `${plain ? 'function' : 'function*'} (e, th, P) {\n` +
       `  if (th.depth >= ${CALL_DEPTH_LIMIT}) return;\n` +
       `  th.depth += 1;\n` +
       `  try {\n` + save +
-      `  const L = {${locals}};\n  fn: {\n${body}  }\n`;
-    if (define.type === 'function_create_value') {
-      const result = this.value(define.params[3]);
+      `${frame}  fn: {\n${body}  }\n`;
+    if (result) {
       source += `  return ${result.code};\n`;
     }
     source += '  } finally { th.depth -= 1; }\n}';
@@ -675,8 +765,13 @@ export class Codegen {
         return line(`e = O.entityOf(${this.field(p[0])}) || e;`);
 
       // ----- variables -----
-      case 'set_variable':
+      case 'set_variable': {
+        const index = this.globalRef(p[0]);
+        if (index !== null) {
+          return line(`sv(${index}, ${this.raw(p[1])});`);
+        }
         return line(`O.setVariable(e, ${this.varRef(p[0])}, ${this.raw(p[1])});`);
+      }
       case 'change_variable':
         return line(`O.changeVariable(e, ${this.varRef(p[0])}, ${this.raw(p[1])});`);
       case 'show_variable':
@@ -700,7 +795,7 @@ export class Codegen {
       case 'set_visible_answer':
         return line(`O.showAnswer(${this.field(p[0])} !== 'HIDE');`);
       case 'set_func_variable':
-        return line(`L[${this.funcVarKey(p[0])}] = ${this.raw(p[1])};`);
+        return line(`${this.funcVar(p[0])} = ${this.raw(p[1])};`);
 
       // ----- text boxes -----
       case 'text_write':
@@ -858,11 +953,14 @@ export class Codegen {
    * The line that keeps a loop which need not yield from holding the frame. It
    * sits at the top of the body so a `continue` cannot slip past it.
    */
-  private spinGuard(depth: number, ind: string): string {
+  private spinGuard(depth: number, ind: string, counted = false): string {
     const spins = `s${depth}`;
     const mark = `m${depth}`;
     if (this.directPass) {
       return `${ind}  if ((${spins} += 1) >= ${DIRECT_SPIN_LIMIT}) { throw O.spinOut(); }\n`;
+    }
+    if (counted) {
+      return `${ind}  if ((${spins} += 1) >= ${SPIN_LIMIT}) { ${spins} = 0; yield 0; }\n`;
     }
     return (
       `${ind}  if (${mark} !== O.frame()) { ${mark} = O.frame(); ${spins} = 0; }\n` +
@@ -871,11 +969,21 @@ export class Codegen {
   }
 
   /** The frame a loop round ends on; a plain body drops it when the round always jumps first. */
-  private loopTail(inner: string, ind: string): string {
+  private loopTail(inner: string, ind: string, counted = -1): string {
     if (this.directPass && /(?:^|\n)\s*(?:continue|break(?: fn)?);\n$/.test(inner)) {
       return '';
     }
-    return `${ind}  yield 0;\n`;
+    // A counted guard is told of the new frame here: the next round starts it at 0.
+    return counted >= 0 && !this.directPass ? `${ind}  s${counted} = -1; yield 0;\n` : `${ind}  yield 0;\n`;
+  }
+
+  /**
+   * Whether a guarded loop can count rounds instead of reading the frame. With
+   * no `yield` in its head or body, only its own guard and tail end a frame; a
+   * plain body never reads the frame at all.
+   */
+  private countedGuard(head: string, inner: string): boolean {
+    return this.fast && (Boolean(this.directPass) || (!/\byield\b/.test(head) && !/\byield\b/.test(inner)));
   }
 
   private repeatBasic(block: RawBlock, ind: string): string {
@@ -887,13 +995,14 @@ export class Codegen {
     const inner = this.compileStack(block.statements?.[0] ?? [], `${ind}  `);
     const spins = this.spinning.pop() ?? false;
     this.loopDepth -= 1;
-    const head = spins ? `, s${depth} = 0, m${depth} = O.frame()` : '';
+    const counted = spins && this.countedGuard('', inner);
+    const head = !spins ? '' : counted ? `, s${depth} = 0` : `, s${depth} = 0, m${depth} = O.frame()`;
     return (
       `${ind}{ let ${varName} = Math.floor(${count})${head};\n` +
       `${ind}while (${varName} !== 0 && !(${varName} < 0)) { ${varName}--;\n` +
-      (spins ? this.spinGuard(depth, ind) : '') +
+      (spins ? this.spinGuard(depth, ind, counted) : '') +
       inner +
-      `${this.loopTail(inner, ind)}${ind}} }\n`
+      `${this.loopTail(inner, ind, counted ? depth : -1)}${ind}} }\n`
     );
   }
 
@@ -912,13 +1021,16 @@ export class Codegen {
     const inner = this.compileStack(body, `${ind}  `);
     const spins = (this.spinning.pop() ?? false) || frameless;
     this.loopDepth -= 1;
-    const tail = frameless ? '' : this.loopTail(inner, ind);
     if (!spins) {
+      const tail = frameless ? '' : this.loopTail(inner, ind);
       return `${ind}${header}\n${inner}${tail}${ind}}\n`;
     }
+    const counted = this.countedGuard(header, inner);
+    const tail = frameless ? '' : this.loopTail(inner, ind, counted ? depth : -1);
+    const marks = counted ? `let s${depth} = 0;` : `let s${depth} = 0, m${depth} = O.frame();`;
     return (
-      `${ind}{ let s${depth} = 0, m${depth} = O.frame();\n` +
-      `${ind}${header}\n${this.spinGuard(depth, ind)}${inner}${tail}${ind}} }\n`
+      `${ind}{ ${marks}\n` +
+      `${ind}${header}\n${this.spinGuard(depth, ind, counted)}${inner}${tail}${ind}} }\n`
     );
   }
 
@@ -1015,6 +1127,62 @@ export class Codegen {
     return `${index}`;
   }
 
+  /** Index of a variable no object owns, under `fast`; null for any other. */
+  private globalRef(param: unknown): number | null {
+    if (!this.fast) {
+      return null;
+    }
+    const index = this.varIndex.get(text(param));
+    return index !== undefined && this.globals.has(index) ? index : null;
+  }
+
+  /** A list index slot; a constant that is not a keyword folds to its `Number`. */
+  private listIndex(param: unknown): string {
+    const value = this.value(param);
+    const constant = value.constant;
+    if (typeof constant === 'string' && constant !== 'FIRST' && constant !== 'LAST' && constant !== 'RANDOM') {
+      return numberLiteral(number(constant));
+    }
+    return value.code;
+  }
+
+  /** A `PLUS` operand under `fast`: a constant `calcPlus` reads as a number folds to it. */
+  private plusOperand(param: unknown): string {
+    const value = this.value(param);
+    if (typeof value.constant === 'string' && isNumber(value.constant)) {
+      return numberLiteral(numberOf(value.constant));
+    }
+    return value.code;
+  }
+
+  /** A comparison operand under `fast`: a constant `comparable` reads as a number folds to it. */
+  private compareOperand(param: unknown): string {
+    const value = this.value(param);
+    const constant = value.constant;
+    if (typeof constant === 'string' && constant.length) {
+      const folded = number(constant);
+      if (!Number.isNaN(folded)) {
+        return numberLiteral(folded);
+      }
+    }
+    return value.code;
+  }
+
+  private plus(left: unknown, right: unknown): Value {
+    if (this.fast) {
+      return { code: `ip(${this.plusOperand(left)}, ${this.plusOperand(right)})`, kind: 'any' };
+    }
+    return { code: `C.calcPlus(${this.raw(left)}, ${this.raw(right)})`, kind: 'any' };
+  }
+
+  private comparison(fn: string, left: unknown, right: unknown): Value {
+    const fast = this.fast ? pick(FAST_COMPARE, fn) : undefined;
+    if (fast) {
+      return { code: `${fast}(${this.compareOperand(left)}, ${this.compareOperand(right)})`, kind: 'bool' };
+    }
+    return { code: `C.${fn}(${this.raw(left)}, ${this.raw(right)})`, kind: 'bool' };
+  }
+
   private tableRef(param: unknown): string {
     const id = text(param);
     const index = this.tableIndex.get(id);
@@ -1027,6 +1195,28 @@ export class Codegen {
 
   private funcVarKey(param: unknown): string {
     return literal(text(param));
+  }
+
+  /** A function local as code: its `let` binding under `fast`, else a key of `L`. */
+  private funcVar(param: unknown): string {
+    if (this.localNames && !this.localsUnsafe) {
+      return this.localName(text(param));
+    }
+    return `L[${this.funcVarKey(param)}]`;
+  }
+
+  /** Binding for a local id; an id `Object.prototype` answers for keeps the object. */
+  private localName(id: string): string {
+    const names = this.localNames!;
+    let name = names.get(id);
+    if (name === undefined) {
+      if (id in Object.prototype) {
+        this.localsUnsafe = true;
+      }
+      name = `l${names.size}`;
+      names.set(id, name);
+    }
+    return name;
   }
 
   private value(param: unknown): Value {
@@ -1088,7 +1278,7 @@ export class Codegen {
         return { code: `Math.floor(${this.num(p[0])} / ${this.num(p[2])})`, kind: 'num' };
       // The pre-`calc_basic` operator blocks: one block per operator, operands at 0 and 2.
       case 'calc_plus':
-        return { code: `C.calcPlus(${this.raw(p[0])}, ${this.raw(p[2])})`, kind: 'any' };
+        return this.plus(p[0], p[2]);
       case 'calc_minus':
         return { code: `C.subNum(${this.num(p[0])}, ${this.num(p[2])})`, kind: 'num' };
       case 'calc_times':
@@ -1200,11 +1390,11 @@ export class Codegen {
         return { code: `C.orOf(${this.raw(p[0])}, ${this.raw(p[2])})`, kind: 'bool' };
       // The pre-`boolean_basic_operator` comparisons, same operand slots.
       case 'boolean_equal':
-        return { code: `C.cmpEqual(${this.raw(p[0])}, ${this.raw(p[2])})`, kind: 'bool' };
+        return this.comparison('cmpEqual', p[0], p[2]);
       case 'boolean_bigger':
-        return { code: `C.cmpGreater(${this.raw(p[0])}, ${this.raw(p[2])})`, kind: 'bool' };
+        return this.comparison('cmpGreater', p[0], p[2]);
       case 'boolean_smaller':
-        return { code: `C.cmpLess(${this.raw(p[0])}, ${this.raw(p[2])})`, kind: 'bool' };
+        return this.comparison('cmpLess', p[0], p[2]);
       case 'boolean_not':
         return { code: `(!${this.bool(p[1])})`, kind: 'bool' };
       case 'is_boost_mode':
@@ -1215,10 +1405,20 @@ export class Codegen {
         return { code: 'O.isTouchSupported()', kind: 'bool' };
 
       // ----- variables -----
-      case 'get_variable':
+      case 'get_variable': {
+        const index = this.globalRef(p[0]);
+        if (index !== null) {
+          return { code: `(V[${index}].value ?? 0)`, kind: 'any' };
+        }
         return { code: `O.getVariable(e, ${this.varRef(p[0])})`, kind: 'any' };
-      case 'value_of_index_from_list':
+      }
+      case 'value_of_index_from_list': {
+        const index = this.globalRef(p[1]);
+        if (index !== null) {
+          return { code: `lv(e, ${index}, ${this.listIndex(p[3])})`, kind: 'any' };
+        }
         return { code: `O.listValue(e, ${this.varRef(p[1])}, ${this.raw(p[3])})`, kind: 'any' };
+      }
       case 'length_of_list':
         return { code: `O.listLength(e, ${this.varRef(p[1])})`, kind: 'num' };
       case 'is_included_in_list':
@@ -1226,7 +1426,7 @@ export class Codegen {
       case 'get_canvas_input_value':
         return { code: 'O.answer()', kind: 'any' };
       case 'get_func_variable':
-        return { code: `L[${this.funcVarKey(p[0])}]`, kind: 'any' };
+        return { code: this.funcVar(p[0]), kind: 'any' };
 
       // ----- text boxes -----
       case 'text_read':
@@ -1347,7 +1547,7 @@ export class Codegen {
     const left = block.params[0];
     const right = block.params[2];
     if (operator === 'PLUS') {
-      return { code: `C.calcPlus(${this.raw(left)}, ${this.raw(right)})`, kind: 'any' };
+      return this.plus(left, right);
     }
     const l = this.num(left);
     const r = this.num(right);
@@ -1362,8 +1562,6 @@ export class Codegen {
   }
 
   private compare(block: RawBlock): Value {
-    const left = this.raw(block.params[0]);
-    const right = this.raw(block.params[2]);
     const table: Record<string, string> = {
       EQUAL: 'cmpEqual',
       NOT_EQUAL: 'cmpNotEqual',
@@ -1373,7 +1571,7 @@ export class Codegen {
       LESS_OR_EQUAL: 'cmpLessEqual',
     };
     const fn = pick(table, text(block.params[1] ?? 'EQUAL')) ?? 'cmpEqual';
-    return { code: `C.${fn}(${left}, ${right})`, kind: 'bool' };
+    return this.comparison(fn, block.params[0], block.params[2]);
   }
 
   private callFunction(block: RawBlock, ind: string, asValue: boolean): { code: string } {

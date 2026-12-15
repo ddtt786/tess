@@ -56,6 +56,8 @@ export const BUILTIN_FUNCTIONS = new Set([
   "abs",
   "factorial",
   "num",
+  "str",
+  "bool",
   "random",
   "root",
   "x",

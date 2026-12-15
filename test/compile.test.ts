@@ -1023,7 +1023,7 @@ function firstBlocks(source: string) {
   return { project, thread: JSON.parse(project!.objects[0].script)[0] };
 }
 
-test('판단 자리의 리터럴은 참/거짓 블록이 되고, 계산되는 값은 == "TRUE" 로 감싼다', () => {
+test('판단 자리의 리터럴은 참/거짓 블록이 되고, bool(값) 은 리터럴도 값 블록으로 둔다', () => {
   const { thread } = firstBlocks(`    var flag = false
     when start do
       if true then
@@ -1035,30 +1035,78 @@ test('판단 자리의 리터럴은 참/거짓 블록이 되고, 계산되는 �
       if 1 then
         say "c"
       end
-      if flag then
+      if bool(flag) then
         say "d"
+      end
+      if bool(0) then
+        say "e"
       end
     end`);
   const conditions = thread.slice(1).map((block: any) => block.params[0]);
   assert.deepEqual(conditions.slice(0, 3).map((c: any) => c.type), ['True', 'True', 'True']);
-  assert.equal(conditions[3].type, 'boolean_basic_operator');
-  assert.equal(conditions[3].params[2].params[0], 'TRUE');
+  assert.equal(conditions[3].type, 'get_variable');
+  assert.equal(conditions[4].type, 'number');
 });
 
-test('값 자리의 판단은 (<판단>의 값) 으로 감싸고, true/false 는 "TRUE"/"FALSE" 가 된다', () => {
+test('판단 자리의 계산되는 값은 값 블록 그대로 판단 칸에 꽂힌다', () => {
+  const { thread } = firstBlocks(`    var flag = 0
+    when start do
+      if flag then
+        say "a"
+      end
+      if not flag then
+        say "b"
+      end
+    end`);
+  assert.equal(thread[1].params[0].type, 'get_variable');
+  assert.equal(thread[2].params[0].type, 'boolean_not');
+  assert.equal(thread[2].params[0].params[1].type, 'get_variable');
+});
+
+test('값 자리의 판단은 그대로 담기고, 초기값 true/false 는 JSON 불리언이 된다', () => {
   const { project, thread } = firstBlocks(`    var flag = true
+    var off = false
     when start do
       flag = false
       flag = x > 3
     end`);
-  // The initial value must have the same text as the assignment for if flag to match.
-  assert.equal(project!.variables.find((v) => v.name === 'flag')!.value, 'TRUE');
+  assert.equal(project!.variables.find((v) => v.name === 'flag')!.value, true);
+  assert.equal(project!.variables.find((v) => v.name === 'off')!.value, false);
 
   const [, assignLiteral, assignCompare] = thread;
-  assert.equal(assignLiteral.params[1].type, 'get_boolean_value');
-  assert.equal(assignLiteral.params[1].params[0].type, 'False');
-  assert.equal(assignCompare.params[1].type, 'get_boolean_value');
-  assert.equal(assignCompare.params[1].params[0].type, 'boolean_basic_operator');
+  assert.equal(assignLiteral.params[1].type, 'False');
+  assert.equal(assignCompare.params[1].type, 'boolean_basic_operator');
+});
+
+test('str(판단) 은 (<판단>의 값), 값 자리의 bool(값) 은 아니다를 두 번 쓴 판단이다', () => {
+  const { thread } = firstBlocks(`    var flag = 0
+    when start do
+      flag = str(x > 3)
+      flag = str(bool(flag))
+      flag = bool(flag)
+    end`);
+  const [, text, textOfValue, judged] = thread;
+  assert.equal(text.params[1].type, 'get_boolean_value');
+  assert.equal(text.params[1].params[0].type, 'boolean_basic_operator');
+  assert.equal(textOfValue.params[1].type, 'get_boolean_value');
+  assert.equal(textOfValue.params[1].params[0].type, 'get_variable');
+  assert.equal(judged.params[1].type, 'boolean_not');
+  assert.equal(judged.params[1].params[1].type, 'boolean_not');
+  assert.equal(judged.params[1].params[1].params[1].type, 'get_variable');
+});
+
+test('str(값) 은 값 블록을 (<판단>의 값) 에 그대로 꽂는다', () => {
+  const { thread } = firstBlocks('    var flag = 0\n    when start do\n      flag = str(flag)\n    end');
+  assert.equal(thread[1].params[1].type, 'get_boolean_value');
+  assert.equal(thread[1].params[1].params[0].type, 'get_variable');
+});
+
+test('테이블 칸의 true/false 는 예전처럼 TRUE/FALSE 글자다', () => {
+  const { project } = compileProject(
+    'table T:\n  columns "a", "b"\n  row true, false\nend\nscene "s":\n  object "o":\n    when start do\n      say 1\n    end\n  end\nend',
+    { path: 'x.tess' },
+  );
+  assert.ok(JSON.stringify(project?.tables ?? []).includes('"TRUE"'));
 });
 
 test('wait 은 판단을 감싸지 않고 "~까지 기다리기" 로 남는다', () => {

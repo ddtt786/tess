@@ -732,7 +732,7 @@ test('되돌린 함수 머리는 다시 컴파일하면 원래 사슬로 돌아�
   assert.deepEqual(chain, ['label:스폰', 'param', 'label:체력', 'param']);
 });
 
-test('참/거짓 블록과 (<판단>의 값) 껍데기를 벗겨서 옮긴다', () => {
+test('(<판단>의 값) 은 str(판단) 으로 옮긴다', () => {
   const field = fieldLabel('스폰', fieldString('p1', null));
   const body = [{
     type: 'dialog',
@@ -741,7 +741,18 @@ test('참/거짓 블록과 (<판단>의 값) 껍데기를 벗겨서 옮긴다', 
   }];
   const result = decompileProject(functionHeadProject(field, body), []);
   assert.deepEqual(result.warnings, []);
-  assert.match(result.source, /^ {2}say true$/m);
+  assert.match(result.source, /^ {2}say str\(true\)$/m);
+});
+
+test('값 칸에 바로 꽂힌 판단은 판단 그대로, 글자 TRUE 는 글자로 옮긴다', () => {
+  const field = fieldLabel('스폰', fieldString('p1', null));
+  const body = [
+    { type: 'dialog', params: [{ type: 'is_press_some_key', params: ['32', null] }, 'speak'], statements: [] },
+    { type: 'dialog', params: [{ type: 'text', params: ['TRUE'] }, 'speak'], statements: [] },
+  ];
+  const result = decompileProject(functionHeadProject(field, body), []);
+  assert.match(result.source, /^ {2}say key_down\("space"\)$/m);
+  assert.match(result.source, /^ {2}say "TRUE"$/m);
 });
 
 test('when 본문은 한 단 들여쓰고, 선언 뭉치 뒤에는 두 줄을 띄운다', () => {

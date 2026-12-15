@@ -126,6 +126,8 @@ export interface KernelSlot {
    * `String(1)`, so those cross back as booleans.
    */
   judgement: boolean;
+  /** A judgement list holding true/false itself rather than the two words. */
+  bare: boolean;
   /** Slot holding how many decimals the stored text carries, or -1 for none. */
   places: number;
   /**
@@ -284,6 +286,16 @@ export function judged(value: unknown): boolean {
   return value === 'TRUE' || value === 'FALSE';
 }
 
+/** Whether a slot holds `(<판단>의 값)`, which stores one of the two words. */
+function isWord(param: unknown): boolean {
+  return isBlock(param) && param.type === 'get_boolean_value';
+}
+
+/** Whether a value is what a judgement stored as is leaves: true or false. */
+export function bareJudged(value: unknown): boolean {
+  return value === true || value === false;
+}
+
 /** Whether a value prints back as the text it is stored as. */
 export function canonical(value: unknown): boolean {
   if (typeof value === 'number') {
@@ -346,6 +358,8 @@ export function planKernel(
   const changed = new Set<number>();
   /** Lists the kernel fills with judgements, learned before anything is judged. */
   const judgements = new Set<number>();
+  /** Of those, the lists filled with true/false as is rather than `(<판단>의 값)`. */
+  const bareJudgements = new Set<number>();
   /** True while the first walk is only there to learn what each list holds. */
   let learning = false;
   /** Which of the two targets the current walk is writing. */
@@ -368,7 +382,8 @@ export function planKernel(
       // right now is checked again on the way in, since a work that has not run
       // yet still carries the `"FALSE"` its file was saved with.
       const items = variable.values ?? variable.array.map((item) => item.data);
-      return items.every((item) => canonical(item)) || items.every((item) => judged(item));
+      return items.every((item) => canonical(item)) || items.every((item) => judged(item))
+        || items.every((item) => bareJudged(item));
     }
     // A variable keeps its own text: the places it was written with cross over
     // with the value and `toFixed` writes the same thing again.
@@ -463,8 +478,12 @@ export function planKernel(
    * `parseFloat(…) || 0`, which is where `NaN` and `-0` fall to zero — without
    * that a `0 / 0` spreads through the work instead of stopping at the slot.
    */
-  function value(param: unknown, slot: Slot = 'num'): KValue {
+  function value(param: unknown, slot: Slot = 'num', item = false): KValue {
     const read = readValue(param, slot);
+    // A judgement stored as is stays true/false; only a list item can carry that across.
+    if (!item && slot === 'raw' && read.kind === 'bool' && !isWord(param)) {
+      fail('judgement stored as a value');
+    }
     if (slot !== 'num' || read.clean || read.kind === 'bool') {
       return read;
     }
@@ -563,6 +582,13 @@ export function planKernel(
         const at = slotOf(index);
         const where = asNum(value(p[3], 'index'));
         const item = `ld_item(${at?.base ?? 0}, ${at?.length ?? 0}, ${where})`;
+        if (bareJudgements.has(index)) {
+          // true/false read as a judgement is itself; anywhere else the list stays behind.
+          if (slot !== 'bool') {
+            fail(`list ${text(p[1])} holds true/false`);
+          }
+          return { code: `(${item} != 0.0)`, kind: 'bool' };
+        }
         if (!judgements.has(index)) {
           // The index is read twice, so it may not be something that does
           // anything — every kernel expression but a call to another kernel
@@ -762,15 +788,21 @@ export function planKernel(
         }
         writes.add(index);
         const at = slotOf(index);
-        const stored = value(p[2], 'raw');
+        const stored = value(p[2], 'raw', true);
+        const bare = stored.kind === 'bool' && !isWord(p[2]);
         if (learning) {
           if (stored.kind === 'bool') {
             judgements.add(index);
+          }
+          if (bare) {
+            bareJudgements.add(index);
           }
         } else if ((stored.kind === 'bool') !== judgements.has(index)) {
           // Numbers and judgements in the same list have no one shape to cross
           // back as, so the kernel leaves that list alone.
           fail(`list ${text(p[0])} holds both`);
+        } else if (stored.kind === 'bool' && bare !== bareJudgements.has(index)) {
+          fail(`list ${text(p[0])} holds words and true/false`);
         }
         return `${indent}st_item(${at?.base ?? 0}, ${at?.length ?? 0}, ` +
           `${asNum(value(p[1], 'index'))}, ${asNum(stored)})${dialect.end}\n`;
@@ -963,6 +995,7 @@ export function planKernel(
       length,
       list: variable.isList,
       judgement: judgements.has(index),
+      bare: bareJudgements.has(index),
       places: variable.isList ? -1 : next + 1,
       tails: tabled ? next + length : -1,
       read: reads.has(index),
