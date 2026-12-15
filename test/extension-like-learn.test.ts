@@ -102,12 +102,13 @@ test('an object at start that only asks for a like is hidden, its timing kept', 
   assert.equal(objectOf(entry, 'player').entity?.visible, undefined);
 });
 
-test('like objects that write other text, are named by others, or come later are kept', () => {
+test('like objects that write other text, are named by others, come later or end the work are kept', () => {
   const cases = [
     work('w', [overlay('좋아요 눌러주세요', [[hat(), block('text_write', text('점수'), null)]])]),
     work('w', [overlay('좋아요 눌러주세요', []), overlay('enemy', [[hat(), block('reach_something', null, '좋아요 눌러주세요', null)]])]),
     work('w', [overlay('좋아요 눌러주세요', [], 's3')]),
     work('w', [overlay('하트', [])]),
+    work('w', [overlay('끝! 좋아요 눌러주세요', [[hat(), block('show', null)]], 's2')]),
   ];
   for (const entry of cases) assert.deepEqual(hideLikeOverlays(entry), []);
 });

@@ -278,6 +278,29 @@ export function startScenes(work: EntryWork): string[] {
   return sceneIds.filter((id) => found.has(id));
 }
 
+/** Hats that wait for the viewer. */
+const INPUT_HATS = new Set([
+  'when_object_click', 'when_object_click_canceled', 'when_some_key_pressed', 'mouse_clicked', 'mouse_click_cancled',
+]);
+
+/**
+ * Leading scenes that are not an ending: an ending is a later scene that
+ * neither moves on by itself nor waits for input.
+ */
+export function overlayScenes(work: EntryWork): string[] {
+  const objects = (work.objects ?? []) as unknown as WorkObject[];
+  const sceneIds = ((work.scenes ?? []) as Array<{ id: string }>).map((scene) => scene.id);
+  const parsed = new Map(objects.map((object) => [object, threadsOf(object)]));
+  return sceneIds.slice(0, LEADING_SCENES).filter((scene, at) => {
+    if (at === 0) return true;
+    const threads = sceneThreadsOf(objects, parsed, scene);
+    const leaves = threads.some((thread) =>
+      thread.blocks[0]?.type === 'when_scene_start' && exitFrom(thread.blocks.slice(1), scene, threads, sceneIds) !== null);
+    const input = threads.some((thread) => INPUT_HATS.has(thread.blocks[0]?.type ?? ''));
+    return leaves || input;
+  });
+}
+
 /** The object's name, text and picture names. */
 export function ownTexts(object: WorkObject): string[] {
   const texts: unknown[] = [object.name, object.entity?.text, ...(object.sprite?.pictures ?? []).map((picture) => picture.name)];
@@ -449,13 +472,13 @@ function names(threads: Block[][], id: string): boolean {
 }
 
 /**
- * Hides objects at the start of the work that only ask for a like, in place,
+ * Hides objects in `overlayScenes` that only ask for a like, in place,
  * and returns their ids. Their scripts keep running: shows become hides and
  * speech becomes the same wait, so nothing else in the work changes.
  */
 export function hideLikeOverlays(work: EntryWork): string[] {
   const objects = (work.objects ?? []) as unknown as WorkObject[];
-  const starts = new Set(startScenes(work));
+  const starts = new Set(overlayScenes(work));
   const parsed = new Map(objects.map((object) => [object, threadsOf(object)]));
   const overlays = objects.filter((object) =>
     starts.has(object.scene) && asksForLike(object) && writesOnlyLikes(liveThreads(parsed.get(object)!)));

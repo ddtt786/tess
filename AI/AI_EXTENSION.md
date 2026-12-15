@@ -328,7 +328,7 @@ VM은 브라우저와 같은 `kernel: () => null` 설정으로 실행합니다. 
 | 형태 | 조건 | 고친 모양 |
 | ---- | ---- | --------- |
 | 짧은 컷 장면 (`passiveExit`) | 시작 장면에 좋아요 요청 오브젝트가 있고, 장면 시작 스레드가 `PASSIVE` 블록(기다리기·보이기·소리·효과·모양·크기·이동·말하기·`repeat_basic`)만 실행한 뒤 장면을 떠남 | 연출 장면과 같이 장면 이동 하나로 바꿈(`timed`) |
-| 겹쳐 뜨는 안내 (`hideLikeOverlays`) | 시작 장면의 좋아요 요청 오브젝트 중, 실행되는 스레드(모자 블록 `when_*`/`mouse_click*` 아래)에 `func_*` 이 없고 쓰는 글(`text_write`·`text_append`·`text_prepend`·`dialog`·`dialog_time`)의 상수가 모두 `LIKE_WORDS` 에 맞으며, 다른(숨기지 않는) 오브젝트의 블록이 그 id 를 가리키지 않음 | `entity.visible = false`, `show`·`dialog` → `hide`, `dialog_time` → 같은 시간의 `wait_second`. 스크립트·변수·리스트 동작은 그대로 |
+| 겹쳐 뜨는 안내 (`hideLikeOverlays`) | `overlayScenes`(처음 두 장면 중 끝 장면이 아닌 것. 끝 장면 = 첫 장면이 아니고, 장면 시작 스레드가 떠나지 않고, 클릭·키 입력 모자 블록도 없는 장면)의 좋아요 요청 오브젝트 중, 실행되는 스레드(모자 블록 `when_*`/`mouse_click*` 아래)에 `func_*` 이 없고 쓰는 글(`text_write`·`text_append`·`text_prepend`·`dialog`·`dialog_time`)의 상수가 모두 `LIKE_WORDS` 에 맞으며, 다른(숨기지 않는) 오브젝트의 블록이 그 id 를 가리키지 않음 | `entity.visible = false`, `show`·`dialog` → `hide`, `dialog_time` → 같은 시간의 `wait_second`. 스크립트·변수·리스트 동작은 그대로 |
 
 `hideLikeOverlays` 는 `player.ts` 에서 `skipLikePrompts` 바로 다음에 같은 `skipLikes` 설정으로
 실행되며, 숨긴 오브젝트 id 를 돌려줍니다. 시작 버튼 모양은 바꾸지 않습니다.
