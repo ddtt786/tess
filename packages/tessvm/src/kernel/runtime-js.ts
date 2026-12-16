@@ -71,8 +71,12 @@ function factorial(n: number): number {
   return result;
 }
 
-/** Builds the helper set the generated javascript reads its world through. */
-export function kernelOps(cells: Float64Array): KernelOps {
+/**
+ * Builds the helper set the generated javascript reads its world through. `exact` takes the
+ * fast-path decimal operators, which need no counted tails.
+ */
+export function kernelOps(cells: Float64Array, exact = false): KernelOps {
+  const decimal = cast.exactArithmetic;
   const item = (base: number, length: number, index: number): number =>
     index !== Math.trunc(index) || index < 1 || index > length
       ? 0
@@ -89,9 +93,9 @@ export function kernelOps(cells: Float64Array): KernelOps {
       }
     },
     ld_tail: item,
-    add_num: cast.addNumWith,
-    sub_num: cast.subNumWith,
-    mul_num: cast.mulNumWith,
+    add_num: exact ? (a, b) => decimal.addNum(a, b) : cast.addNumWith,
+    sub_num: exact ? (a, b) => decimal.subNum(a, b) : cast.subNumWith,
+    mul_num: exact ? (a, b) => decimal.mulNum(a, b) : cast.mulNumWith,
     div_num: cast.divNum,
     math_op: (value, op) => {
       switch (MATH_OPS[op]) {
@@ -107,7 +111,7 @@ export function kernelOps(cells: Float64Array): KernelOps {
         case 'cos': return preciseTrig(value, 'cos');
         case 'tan': return preciseTrig(value, 'tan');
         case 'unnatural': {
-          const fraction = cast.subNum(value, Math.floor(value));
+          const fraction = (exact ? decimal : cast).subNum(value, Math.floor(value));
           return value < 0 && fraction !== 0 ? 1 - fraction : fraction;
         }
         case 'abs': return Math.abs(value);

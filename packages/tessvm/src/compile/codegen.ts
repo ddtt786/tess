@@ -116,6 +116,10 @@ interface Value {
   kind: Kind;
   /** Set when the value is a compile-time constant. */
   constant?: string | number | boolean;
+  /** Code giving `num(code)` more cheaply, for a number slot. */
+  asNum?: string;
+  /** Code giving the same list position as `code`, more cheaply. */
+  asIndex?: string;
 }
 
 const NULL_VALUE: Value = { code: 'undefined', kind: 'any' };
@@ -186,12 +190,23 @@ const FAST_PRELUDE = [
   'const la = (vs, e, k, i) => typeof i === "number" && vs !== null ? vs[i - 1] ?? 0 : SL.lv(e, k, i);',
   'const lr = (v, e, k, i) => { if (typeof i === "number") { const vs = v.values; if (vs !== null) return vs[i - 1] ?? 0; } return SL.lv(e, k, i); };',
   'const im = (a, b) => typeof a === "number" && typeof b === "number" && (a | 0) === a && (b | 0) === b ? (a | 0) * (b | 0) : C.mulNum(n(a), n(b));',
+  'const is = (a, b) => typeof a === "number" && typeof b === "number" && (a | 0) === a && (b | 0) === b ? (a | 0) - (b | 0) : C.subNum(n(a), n(b));',
+  // `listReplace` of a packed global list at a whole position inside it.
+  'const lw = (v, e, k, i, x) => { const vs = v.values; if (typeof i === "number" && vs !== null && i >= 1 && i <= vs.length && (i | 0) === i) { vs[i - 1] = x; v.touch(); v.onStoreChange?.({ type: "replace", index: i - 1, data: x }); } else O.listReplace(e, k, i, x); };',
+  // Operands and result of `C.addD`·`C.subD`·`C.mulD`, which take no boxed arguments.
+  'const D = C.D;',
   'const SL = { lv };',
   'const svv = (v, x) => { v.setValue(x); v.onStoreChange?.({ type: "set", value: v.value }); };',
   'const sv = (k, x) => { const v = V[k]; v.setValue(x); v.onStoreChange?.({ type: "set", value: v.value }); };',
 ].join('\n');
 
-const INLINE_NAMES = new Set(['ip', 'im', 'lr', 'la', 'clt', 'cle', 'cgt', 'cge', 'ceq', 'cne']);
+const INLINE_NAMES = new Set(['ip', 'im', 'is', 'lr', 'la', 'clt', 'cle', 'cgt', 'cge', 'ceq', 'cne']);
+/** Inline operator, unboxed `C` function, and the call for operands that are not both numbers. */
+const ARITH_OP: Record<string, [string, string, (a: string, b: string) => string]> = {
+  ip: ['+', 'addD', (a, b) => `C.calcPlus(${a}, ${b})`],
+  is: ['-', 'subD', (a, b) => `C.subNum(n(${a}), n(${b}))`],
+  im: ['*', 'mulD', (a, b) => `C.mulNum(n(${a}), n(${b}))`],
+};
 const CMP_OP: Record<string, [string, string]> = {
   clt: ['<', 'cmpLess'], cle: ['<=', 'cmpLessEqual'], cgt: ['>', 'cmpGreater'],
   cge: ['>=', 'cmpGreaterEqual'], ceq: ['===', 'cmpEqual'], cne: ['!==', 'cmpNotEqual'],
@@ -212,27 +227,10 @@ function skipString(src: string, i: number): number {
 function inlineHelpers(source: string): string {
   let temps = 0;
   const temp = (): string => `q${temps++}`;
-  const expand = (src: string, top = false): string => {
+  const expand = (src: string): string => {
     let out = '';
-    let braces = 0;
-    let pendingLoop = false;
-    const loops: number[] = [];
     for (let i = 0; i < src.length; ) {
       const ch = src[i];
-      if (top) {
-        if (ch === '{') {
-          braces += 1;
-          if (pendingLoop) {
-            loops.push(braces);
-            pendingLoop = false;
-          }
-        } else if (ch === '}') {
-          if (loops[loops.length - 1] === braces) loops.pop();
-          braces -= 1;
-        } else if (src.startsWith('while (', i) && !/[\w$]/.test(src[i - 1] ?? '')) {
-          pendingLoop = true;
-        }
-      }
       if (ch === '"' || ch === "'" || ch === '`') {
         const j = skipString(src, i);
         out += src.slice(i, j);
@@ -268,11 +266,7 @@ function inlineHelpers(source: string): string {
         }
       }
       args.push(src.slice(from, j).trim());
-      if (top && !loops.length && !pendingLoop) {
-        out += src.slice(i, j + 1);
-      } else {
-        out += build(name, args.map((arg) => expand(arg)));
-      }
+      out += build(name, args.map((arg) => expand(arg)));
       i = j + 1;
     }
     return out;
@@ -283,8 +277,8 @@ function inlineHelpers(source: string): string {
     return [`${t} = ${expr}, `, t];
   };
   const build = (name: string, args: string[]): string => {
-    if (name === 'ip' || name === 'im') {
-      const op = name === 'ip' ? '+' : '*';
+    if (name === 'ip' || name === 'im' || name === 'is') {
+      const [op, fn, other] = ARITH_OP[name];
       const [sa, a] = bind(args[0], true);
       const [sb, b] = bind(args[1], true);
       const ia = INT_LITERAL.test(a) ? '' : `typeof ${a} === "number" && (${a} | 0) === ${a}`;
@@ -292,9 +286,9 @@ function inlineHelpers(source: string): string {
       const guard = [ia, ib].filter(Boolean).join(' && ') || 'true';
       const ra = INT_LITERAL.test(a) ? `(${a})` : `(${a} | 0)`;
       const rb = INT_LITERAL.test(b) ? `(${b})` : `(${b} | 0)`;
-      const cold = name === 'im'
-        ? `C.mulNum(n(${a}), n(${b}))`
-        : `(typeof ${a} === "number" && typeof ${b} === "number" ? C.addNum(${a} || 0, ${b} || 0) : C.calcPlus(${a}, ${b}))`;
+      // Two numbers go through `D` unboxed; anything else takes the general helper.
+      const numbers = `(D[0] = ${a} || 0, D[1] = ${b} || 0, C.${fn}(), D[2])`;
+      const cold = `(typeof ${a} === "number" && typeof ${b} === "number" ? ${numbers} : ${other(a, b)})`;
       return `(${sa}${sb}${guard} ? ${ra} ${op} ${rb} : ${cold})`;
     }
     if (name === 'la') {
@@ -317,7 +311,7 @@ function inlineHelpers(source: string): string {
     const guard = [ta, tb].filter(Boolean).join(' && ') || 'true';
     return `(${sa}${sb}${guard} ? ${a} ${op} ${b} : C.${slow}(${a}, ${b}))`;
   };
-  const body = expand(source, true);
+  const body = expand(source);
   if (temps === 0) return body;
   const names = Array.from({ length: temps }, (_, k) => `q${k}`).join(', ');
   return body.replace('  try {\n', `  try {\n  let ${names};\n`);
@@ -1108,8 +1102,13 @@ export class Codegen {
         return line(`O.listRemove(e, ${this.varRef(p[1])}, ${this.raw(p[0])});`);
       case 'insert_value_to_list':
         return line(`O.listInsert(e, ${this.varRef(p[1])}, ${this.raw(p[2])}, ${this.raw(p[0])});`);
-      case 'change_value_list_index':
+      case 'change_value_list_index': {
+        const list = this.globalRef(p[0]);
+        if (list !== null) {
+          return line(`lw(v${list}, e, ${list}, ${this.raw(p[1])}, ${this.raw(p[2])});`);
+        }
         return line(`O.listReplace(e, ${this.varRef(p[0])}, ${this.raw(p[1])}, ${this.raw(p[2])});`);
+      }
       case 'show_list':
         return line(`O.showVariable(e, ${this.varRef(p[0])}, true);`);
       case 'hide_list':
@@ -1404,6 +1403,9 @@ export class Codegen {
       const folded = parseFloat(text(value.constant)) || 0;
       return String(folded);
     }
+    if (value.asNum) {
+      return value.asNum;
+    }
     return value.kind === 'num' ? `(${value.code} || 0)` : `n(${value.code})`;
   }
 
@@ -1468,13 +1470,13 @@ export class Codegen {
     return index !== undefined && this.globals.has(index) ? index : null;
   }
 
-  /** A `MULTI` operand for `im`: a constant folds as `num` would; anything else goes raw. */
+  /** An operand for `im`·`is`: a constant folds as `num` would; anything else goes raw. */
   private mulOperand(param: unknown): string {
     const value = this.value(param);
     if (value.constant !== undefined) {
       return String(parseFloat(text(value.constant)) || 0);
     }
-    return value.code;
+    return value.asNum ?? value.code;
   }
 
   /** A list index slot; a constant that is not a keyword folds to its `Number`. */
@@ -1484,7 +1486,7 @@ export class Codegen {
     if (typeof constant === 'string' && constant !== 'FIRST' && constant !== 'LAST' && constant !== 'RANDOM') {
       return numberLiteral(number(constant));
     }
-    return value.code;
+    return value.asIndex ?? value.code;
   }
 
   /** A `PLUS` operand under `fast`: a constant `calcPlus` reads as a number folds to it. */
@@ -1635,6 +1637,9 @@ export class Codegen {
       case 'calc_plus':
         return this.plus(p[0], p[2]);
       case 'calc_minus':
+        if (this.fast) {
+          return { code: `is(${this.mulOperand(p[0])}, ${this.mulOperand(p[2])})`, kind: 'num' };
+        }
         return { code: `C.subNum(${this.num(p[0])}, ${this.num(p[2])})`, kind: 'num' };
       case 'calc_times':
         if (this.fast) {
@@ -1805,11 +1810,15 @@ export class Codegen {
       // ----- data tables -----
       case 'get_table_count':
         return { code: `O.tableCount(${this.tableRef(p[0])}, ${this.str(p[1])})`, kind: 'num' };
-      case 'get_value_from_table':
+      case 'get_value_from_table': {
+        const args = `${this.tableRef(p[0])}, ${this.num(p[1])}, ${this.raw(p[2])}`;
         return {
-          code: `O.tableValue(${this.tableRef(p[0])}, ${this.num(p[1])}, ${this.raw(p[2])})`,
+          code: `O.tableValue(${args})`,
           kind: 'any',
+          asNum: this.fast ? `O.tableNumber(${args})` : undefined,
+          asIndex: this.fast ? `O.tableIndex(${args})` : undefined,
         };
+      }
       case 'get_value_from_last_row':
         return { code: `O.tableLastValue(${this.tableRef(p[0])}, ${this.raw(p[1])})`, kind: 'any' };
       case 'get_value_from_cell':
@@ -1921,6 +1930,9 @@ export class Codegen {
     }
     if (operator === 'MULTI' && this.fast) {
       return { code: `im(${this.mulOperand(left)}, ${this.mulOperand(right)})`, kind: 'num' };
+    }
+    if (operator === 'MINUS' && this.fast) {
+      return { code: `is(${this.mulOperand(left)}, ${this.mulOperand(right)})`, kind: 'num' };
     }
     const l = this.num(left);
     const r = this.num(right);

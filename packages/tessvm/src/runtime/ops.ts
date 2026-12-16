@@ -756,7 +756,7 @@ export function createOps(vm: Vm) {
       if (cast.isNumber(value) && target.isNumber()) {
         // Entry stores the result of `toFixed`, so a counter holds "1", not 1.
         const places = maxFloatPoint([value as string | number, current]);
-        target.setValue(cast.addNum(Number(value), Number(current)).toFixed(places));
+        target.setValue(vm.cast.addNum(Number(value), Number(current)).toFixed(places));
       } else {
         target.setValue(`${current}${value}`);
       }
@@ -1213,6 +1213,18 @@ export function createOps(vm: Vm) {
       return vm.tables[index]?.getValue(row - 1, columnIndex(col)) ?? null;
     },
 
+    /** `num(tableValue(...))` from the table's cache (fast paths, a number slot). */
+    tableNumber(index: number, row: number, col: unknown): number {
+      const table = vm.tables[index];
+      return table ? table.numberAt(row - 1, columnIndex(col)) : 0;
+    },
+
+    /** `tableValue` as a list position, from the table's cache (fast paths). */
+    tableIndex(index: number, row: number, col: unknown): string | number | null {
+      const table = vm.tables[index];
+      return table ? table.indexAt(row - 1, columnIndex(col)) : null;
+    },
+
     tableLastValue(index: number, col: unknown): string | number | null {
       const table = vm.tables[index];
       if (!table) {
@@ -1503,7 +1515,7 @@ export function createOps(vm: Vm) {
         case 'tan':
           return preciseTrig(value, operator);
         case 'unnatural': {
-          const fraction = cast.subNum(value, Math.floor(value));
+          const fraction = vm.cast.subNum(value, Math.floor(value));
           return value < 0 && fraction !== 0 ? 1 - fraction : fraction;
         }
         case 'abs':

@@ -2,6 +2,7 @@
  * @fileoverview Entry's value handling (casts, decimal arithmetic via BigNumber), with a
  * double-precision fast path where results match.
  */
+import * as decimal from './decimal.ts';
 
 /** `Entry.Scope.getNumberValue` — parseFloat, then 0 for anything unparseable. */
 export function num(value: unknown): number {
@@ -331,78 +332,24 @@ export function divNum(a: number, b: number): number {
 }
 
 /**
- * `Number(x.toFixed(places))` without the string, for `|x| * 10 ** places` below
- * `EXACT_LIMIT`: the rounding `readsBack` decides, divided back onto the grid.
- * Integer over a power of ten is one correctly rounded division, so it lands on
- * the double the text would parse to.
+ * The decimal operators of fast-path works (see `Vm.load`): Entry's results bit for bit,
+ * where `addNum`·`subNum`·`mulNum` sometimes land one double off.
  */
-export function onGrid(x: number, places: number): number {
-  const a = Math.abs(x);
-  const ten = TENS[places]!;
-  const scaled = a * ten;
-  if (scaled >= EXACT_LIMIT) {
-    return Number(x.toFixed(places));
-  }
-  const splitA = SPLIT * a;
-  const highA = splitA - (splitA - a);
-  const lowA = a - highA;
-  const splitTen = SPLIT * ten;
-  const highTen = splitTen - (splitTen - ten);
-  const lowTen = ten - highTen;
-  const error = ((highA * highTen - scaled) + highA * lowTen + lowA * highTen) + lowA * lowTen;
-  let rounded = Math.floor(scaled);
-  if (scaled - rounded - 0.5 + error >= 0) {
-    rounded += 1;
-  }
-  // `toFixed` writes -0 as "0", so only a value below zero keeps its sign.
-  return x < 0 ? -(rounded / ten) : rounded / ten;
-}
-
-/** `snap` with `onGrid` in place of the string round trip. */
-function snapOnGrid(result: number, places: number): number {
-  if (places === 0 || places > MAX_DECIMALS || !isFinite(result)) {
-    return result;
-  }
-  if (Math.abs(result) * SPACING >= TENTHS[places]!) {
-    return result;
-  }
-  return onGrid(result, places);
-}
-
-/**
- * The decimal operators on `onGrid` (fast paths only, see `Vm.load`). Same
- * results as `addNum`·`subNum`·`mulNum`·`calcPlus`.
- */
-export const gridArithmetic = {
-  addNum(a: number, b: number): number {
-    const r = a + b;
-    if (Number.isInteger(a) && Number.isInteger(b)) {
-      return r;
-    }
-    return snapOnGrid(r, maxTail(r, a, b));
-  },
-
-  subNum(a: number, b: number): number {
-    const r = a - b;
-    if (Number.isInteger(a) && Number.isInteger(b)) {
-      return r;
-    }
-    return snapOnGrid(r, maxTail(r, a, b));
-  },
-
-  mulNum(a: number, b: number): number {
-    const r = a * b;
-    if (Number.isInteger(a) && Number.isInteger(b)) {
-      return r;
-    }
-    return snapOnGrid(r, sumTail(r, a, b));
-  },
+export const exactArithmetic = {
+  addNum: decimal.addNum,
+  subNum: decimal.subNum,
+  mulNum: decimal.mulNum,
+  /** Operands and result of `addD`·`subD`·`mulD`, which compiled code calls without boxing. */
+  D: decimal.D,
+  addD: decimal.addD,
+  subD: decimal.subD,
+  mulD: decimal.mulD,
 
   calcPlus(left: unknown, right: unknown): number | string {
     const leftValue: unknown = isNumber(left) ? num(left) : left;
     const rightValue: unknown = isNumber(right) ? num(right) : right;
     if (typeof leftValue === 'number' && typeof rightValue === 'number') {
-      return gridArithmetic.addNum(leftValue, rightValue);
+      return decimal.addNum(leftValue, rightValue);
     }
     return (leftValue as string) + (rightValue as string);
   },

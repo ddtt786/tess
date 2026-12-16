@@ -44,6 +44,9 @@ export function prepareKernel(project: unknown): PrepareResult {
       },
     });
     vm.load(project as never);
+    if (vm.fastPaths) {
+      return { kernel: null, reason: '빠른 경로 작품은 자바스크립트 커널을 씁니다' };
+    }
   } catch (error) {
     return { kernel: null, reason: `계획을 세우지 못했습니다: ${String(error)}` };
   }

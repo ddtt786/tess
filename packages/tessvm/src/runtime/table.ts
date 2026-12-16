@@ -85,6 +85,58 @@ export class Table {
     return this.rows[row - 1] ?? null;
   }
 
+  /** `num` and `Number` of the data cells, NaN until read; a change of shape drops them all. */
+  private numberRows: Array<Float64Array | undefined> = [];
+  private indexRows: Array<Float64Array | undefined> = [];
+
+  /** `num(getValue(row, col))`. */
+  numberAt(row: number, col: number): number {
+    const cells = row >= 1 ? this.rows[row - 1] : undefined;
+    if (cells === undefined || col < 1 || col > cells.length || (col | 0) !== col) {
+      return num(this.getValue(row, col));
+    }
+    const cached = (this.numberRows[row - 1] ??= new Float64Array(cells.length).fill(NaN));
+    let value = cached[col - 1]!;
+    if (value !== value) {
+      value = num(cells[col - 1]);
+      cached[col - 1] = value;
+    }
+    return value;
+  }
+
+  /** `getValue` as a list position: its `Number`, or the value itself where that is NaN. */
+  indexAt(row: number, col: number): string | number | null {
+    const cells = row >= 1 ? this.rows[row - 1] : undefined;
+    if (cells === undefined || col < 1 || col > cells.length || (col | 0) !== col) {
+      return this.getValue(row, col);
+    }
+    const cached = (this.indexRows[row - 1] ??= new Float64Array(cells.length).fill(NaN));
+    let value = cached[col - 1]!;
+    if (value !== value) {
+      value = Number(cells[col - 1]);
+      cached[col - 1] = value;
+    }
+    return value === value ? value : this.getValue(row, col);
+  }
+
+  /** Bumps `revision` and forgets cached numbers: of one cell, or of every cell. */
+  private changed(row?: number, col?: number): void {
+    this.revision += 1;
+    if (row === undefined || col === undefined) {
+      this.numberRows = [];
+      this.indexRows = [];
+      return;
+    }
+    const numbers = this.numberRows[row - 1];
+    const indexes = this.indexRows[row - 1];
+    if (numbers) {
+      numbers[col - 1] = NaN;
+    }
+    if (indexes) {
+      indexes[col - 1] = NaN;
+    }
+  }
+
   getValue(row: number, col: number): string | number | null {
     const target = this.rowAt(row);
     if (!target) {
@@ -102,13 +154,13 @@ export class Table {
     const target = this.rowAt(row);
     if (target && col >= 1 && col <= target.length) {
       target[col - 1] = value;
-      this.revision += 1;
+      this.changed(row, col);
     }
   }
 
   appendRow(): void {
     this.rows.push(new Array<string>(this.fields.length).fill(''));
-    this.revision += 1;
+    this.changed();
   }
 
   appendCol(): void {
@@ -116,13 +168,13 @@ export class Table {
     for (const row of this.rows) {
       row.push('');
     }
-    this.revision += 1;
+    this.changed();
   }
 
   insertRow(index: number): void {
     const at = Math.max(0, Math.min(this.rows.length, index));
     this.rows.splice(at, 0, new Array<string>(this.fields.length).fill(''));
-    this.revision += 1;
+    this.changed();
   }
 
   insertCol(index: number): void {
@@ -131,13 +183,13 @@ export class Table {
     for (const row of this.rows) {
       row.splice(at, 0, '');
     }
-    this.revision += 1;
+    this.changed();
   }
 
   deleteRow(index: number): void {
     if (index >= 0 && index < this.rows.length) {
       this.rows.splice(index, 1);
-      this.revision += 1;
+      this.changed();
     }
   }
 
@@ -148,7 +200,7 @@ export class Table {
       for (const row of this.rows) {
         row.splice(at, 1);
       }
-      this.revision += 1;
+      this.changed();
     }
   }
 
@@ -193,6 +245,10 @@ export class Table {
 
 /** `DataTable.getColumnIndex` — a number stays a number, letters count base 26. */
 export function columnIndex(value: unknown): number {
+  // A double's shortest form parses back to it; `+ 0` turns -0 into the 0 the text gives.
+  if (typeof value === 'number') {
+    return value + 0;
+  }
   if (isNumber(value)) {
     return parseFloat(String(value));
   }

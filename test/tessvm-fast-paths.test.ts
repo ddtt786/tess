@@ -235,6 +235,9 @@ function 돌기():
       j += 1
       g = g + L[j] * h
       m = m * i
+      if (m > 1000000):
+        m = 1
+      end
       skip
     end
     if (g > 500):
@@ -298,42 +301,145 @@ test('지역 변수 id 가 Object.prototype 의 이름이어도 빠른 코드는
   assert.equal(run(true), run(false));
 });
 
-test('문자열 없이 맞춘 자릿수는 toFixed 를 거친 값과 비트까지 같다', () => {
-  let seed = 1;
-  const random = () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed / 2147483648;
+/** fl(D(a) op D(b)) in BigInt, D(x) being the decimal `String(x)` writes: what bignumber.js computes. */
+function decimalReference(a: number, op: '+' | '-' | '*', b: number): number {
+  if (a === 0 || b === 0 || !Number.isFinite(a) || !Number.isFinite(b)) {
+    return op === '+' ? a + b : op === '-' ? a - b : a * b;
+  }
+  const parts = (x: number): [bigint, number] => {
+    const [digits, exponent = '0'] = String(x).split('e');
+    const dot = digits!.indexOf('.');
+    return [BigInt(digits!.replace('.', '')), Number(exponent) - (dot < 0 ? 0 : digits!.length - dot - 1)];
   };
-  const values = [0, -0, 0.5, -0.5, 1.005, 2.675, 1.45, -1.45, 0.045, 1e-7, -1e-7, 123456.789, -0.0001];
-  for (let i = 0; i < 20000; i += 1) {
-    const places = 1 + (i % 20);
-    // Grid ties, near ties, and plain values across magnitudes.
-    values.push((Math.floor(random() * 1e6) + 0.5) / 10 ** places);
-    values.push(-(Math.floor(random() * 1e9) + 0.5) / 10 ** places);
-    values.push((random() - 0.5) * 10 ** Math.floor(random() * 12 - 4));
-    values.push(Math.round((random() - 0.5) * 1e7) / 1000 + (random() - 0.5) * 1e-9);
+  const [ma, ka] = parts(a);
+  const [mb, kb] = parts(op === '-' ? -b : b);
+  if (op === '*') {
+    return Number(`${ma * mb}e${ka + kb}`);
   }
-  for (const value of values) {
-    for (let places = 1; places <= 20; places += 1) {
-      const want = Number(value.toFixed(places));
-      assert.ok(Object.is(cast.onGrid(value, places), want), `${value} · ${places}`);
-    }
+  const k = Math.min(ka, kb);
+  const total = ma * 10n ** BigInt(ka - k) + mb * 10n ** BigInt(kb - k);
+  return total === 0n ? 0 : Number(`${total}e${k}`);
+}
+
+const EXACT = { '+': cast.exactArithmetic.addNum, '-': cast.exactArithmetic.subNum, '*': cast.exactArithmetic.mulNum };
+
+test('빠른 경로의 10진 산술은 엔트리(bignumber.js)가 낸 값과 같다', () => {
+  // Expected values from bignumber.js 4.0.4 configured as Entry does; the first six are
+  // where rounding onto the operands' decimal grid lands one double off.
+  const cases: Array<[number, '+' | '-' | '*', number, number]> = [
+    [-14.6, '+', 0.9848073421176119, -13.615192657882389],
+    [32.428, '+', 0.2347428032447247, 32.662742803244726],
+    [-50.777, '-', 0.8484487185371037, -51.6254487185371],
+    [-7.7, '-', -0.3905036752693694, -7.30949632473063],
+    [-17.1, '*', 0.2336685778926448, -3.9957326819642263],
+    [-87.27, '*', -0.6129807553543447, 53.494830519773664],
+    [0.1, '+', 0.2, 0.3],
+    [0.3, '-', 0.1, 0.2],
+    [1.1, '*', 1.1, 1.21],
+    [0.1, '*', 3, 0.3],
+    [2 ** 53, '+', 1, 2 ** 53],
+    [2 ** 60, '+', 0.5, 2 ** 60],
+    [2 ** 60, '*', 3, 3458764513820541000],
+    [1e-30, '+', 3.3, 3.3],
+    [5e-324, '+', 1, 1],
+    [1.5e-300, '*', 2.5e-10, 3.75e-310],
+    [4503599627370495.5, '+', 0.25, 4503599627370496],
+    [9.313225746154785e-10, '*', 3, 2.7939677238464355e-9],
+    [1e21, '+', 0.5, 1e21],
+    [3.0000000000000004, '-', 1, 2.0000000000000004],
+    [0, '*', -5, -0],
+    [-0, '+', -0, -0],
+    [-0, '+', 0, 0],
+    [0.5, '-', 0.5, 0],
+    [Infinity, '+', 1, Infinity],
+    [Infinity, '-', Infinity, NaN],
+  ];
+  for (const [a, op, b, want] of cases) {
+    assert.ok(Object.is(EXACT[op](a, b), want), `${a} ${op} ${b}`);
+    assert.ok(Object.is(decimalReference(a, op, b), want), `reference ${a} ${op} ${b}`);
   }
-  const pairs = [[0.1, 0.2], [1.45, 3], [-0.5, 0.25], [2.675, -1.005], [0.3, 0.1], [1e-7, 3]];
-  for (const [a, b] of pairs) {
-    assert.ok(Object.is(cast.gridArithmetic.addNum(a!, b!), cast.addNum(a!, b!)));
-    assert.ok(Object.is(cast.gridArithmetic.subNum(a!, b!), cast.subNum(a!, b!)));
-    assert.ok(Object.is(cast.gridArithmetic.mulNum(a!, b!), cast.mulNum(a!, b!)));
-  }
-  assert.equal(cast.gridArithmetic.calcPlus('0.1', 0.2), 0.3);
-  assert.equal(cast.gridArithmetic.calcPlus('가', 1), '가1');
+  assert.ok(!Object.is(cast.addNum(-14.6, 0.9848073421176119), -13.615192657882389));
+  assert.equal(cast.exactArithmetic.calcPlus('0.1', 0.2), 0.3);
+  assert.equal(cast.exactArithmetic.calcPlus('가', 1), '가1');
 });
 
-test('빠른 경로 작품만 문자열 없는 10진 산술을 쓴다', () => {
+test('빠른 경로의 10진 산술은 여러 크기·자릿수의 값에서 BigInt 로 센 값과 같다', () => {
+  let seed = 7;
+  const random = () => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return (seed >>> 0) / 4294967296;
+  };
+  const sign = () => (random() < 0.5 ? -1 : 1);
+  const kinds: Array<() => number> = [
+    () => Math.round((random() - 0.5) * 2e6) / 10 ** Math.floor(random() * 8),
+    () => Math.sin(random() * 1000) * 10 ** Math.floor(random() * 6 - 2),
+    () => sign() * random() * 10 ** -Math.floor(6 + random() * 40),
+    () => Math.floor((random() - 0.5) * 2 ** Math.floor(random() * 62)),
+    () => sign() * 2 ** Math.floor(random() * 120 - 60) * (1 + Math.floor(random() * 3 - 1) * Number.EPSILON),
+    () => sign() * 10 ** Math.floor(random() * 30 - 15),
+    () => sign() * Math.floor(random() * 2 ** 40) / 2 ** Math.floor(random() * 45),
+  ];
+  const ops = ['+', '-', '*'] as const;
+  for (let i = 0; i < 30000; i += 1) {
+    const a = kinds[Math.floor(random() * kinds.length)]!();
+    const pick = random();
+    const b = pick < 0.05 ? -a * (1 + Number.EPSILON) : kinds[Math.floor(random() * kinds.length)]!();
+    const op = ops[i % 3]!;
+    assert.ok(Object.is(EXACT[op](a, b), decimalReference(a, op, b)), `${a} ${op} ${b}`);
+  }
+});
+
+const TABLED = `table T:
+  columns "a", "b", "c"
+  row 1, "2", "LAST"
+  row 0.5, 3, "가"
+  row "", -4, 2.25
+end
+function 읽기():
+  var i = 0
+  while (i < 3):
+    i += 1
+    s = s + T[i + 1, 1] * 3 - T[i + 1, 2]
+    L[T[2, 2]] = L[T[2, 2]] + i
+    skip
+  end
+  x = L[T[2, 3]]
+  T[2, 2] = 3
+  y = T[2, 2] - 1
+  z = T[0, 1] - T[2, 9] - T[2, 1.5]
+  L[1.5] = 9
+  L[99] = 9
+  w = 2147483647 - -1
+  u = 0.75 - 0.5
+end
+` + wrap('읽기()\n읽기()', 'var s = 0\nvar x = 0\nvar y = 0\nvar z = 0\nvar w = 0\nvar u = 0\nlist L = [1, 2, 3]');
+
+test('빠른 코드의 테이블 숫자 읽기·리스트 바꾸기·빼기는 예전과 같은 값을 낸다', () => {
+  const project = projectOf(TABLED);
+  const vm = new Vm({ renderer: null, audio: null, fastPaths: true });
+  vm.load(project);
+  const source = vm.compiledSource(project);
+  assert.match(source, /O\.tableNumber\(/);
+  assert.match(source, /O\.tableIndex\(/);
+  assert.match(source, /lw\(v\d+, /);
+  assert.match(source, /C\.subD\(\)/);
+  const slow = runVm(TABLED, false);
+  const fast = runVm(TABLED, true);
+  for (let frame = 0; frame < 3; frame += 1) {
+    assert.equal(snapshot(fast), snapshot(slow), `${frame} 번째 프레임`);
+    slow.tick();
+    fast.tick();
+  }
+  assert.equal(snapshot(fast), snapshot(slow));
+});
+
+test('빠른 경로 작품만 엔트리와 같은 정확한 10진 산술을 쓴다', () => {
   const plain = runVm(wrap('a = 1', 'var a = 0'), 'auto');
   const tess = runVm(wrap('a = 1', 'var TESSVM as "$TESSVM" = 0\nvar a = 0'), 'auto');
   assert.equal(plain.cast.subNum, cast.subNum);
-  assert.equal(tess.cast.subNum, cast.gridArithmetic.subNum);
+  assert.equal(tess.cast.subNum, cast.exactArithmetic.subNum);
 });
 
 test('빠른 경로는 밀린 프레임을 시간 예산까지만 따라잡는다', (t) => {

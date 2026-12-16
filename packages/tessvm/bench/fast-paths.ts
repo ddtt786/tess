@@ -206,7 +206,7 @@ end`, '돌리기(1000000)'),
   },
   {
     name: '소수 계산',
-    note: '10진 자릿수 맞추기를 문자열 없이(onGrid)',
+    note: '엔트리와 같은 10진 산술을 문자열 없이(decimal.ts)',
     source: program('var x = 0\nvar y = 1', `
 function 돌리기(n):
   var i = 0
@@ -351,7 +351,7 @@ function printWorks(rows: Row[]): void {
   for (const row of rows) {
     const plain = `${ms(row.plainMs)} · ${ms(row.plainWorst!)}`;
     const fast = `${ms(row.fastMs)} · ${ms(row.fastWorst!)}`;
-    console.log(`  ${pad(clip(row.name, 20), 22)} ${pad(plain, 16)} ${pad(fast, 16)} ${pad(speedup(row), 6)} ${row.same ? '같음' : '다름 — 천만 바퀴 넘는 반복에서 예전 경로만 한 프레임 쉬는 작품(AI_TESSVM 23절)인지 확인'}`);
+    console.log(`  ${pad(clip(row.name, 20), 22)} ${pad(plain, 16)} ${pad(fast, 16)} ${pad(speedup(row), 6)} ${row.same ? '같음' : '다름 — 긴 소수를 엔트리처럼 정확히 계산했거나, 천만 바퀴 넘는 반복에서 예전 경로만 한 프레임 쉬는 작품인지 확인(AI_TESSVM 23절)'}`);
   }
 }
 

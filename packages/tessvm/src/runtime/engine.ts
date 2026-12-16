@@ -156,8 +156,8 @@ export const GUEST = 'guest';
 /** How often a running work writes its shared and real-time variables out. */
 const STORE_FLUSH_MS = 1000;
 
-/** `cast` for fast-path works: decimal operators without the string round trip, cached colours. */
-const FAST_CAST: typeof cast = { ...cast, ...cast.gridArithmetic, hexColor: cast.hexColorCached };
+/** `cast` for fast-path works: Entry's exact decimal operators, cached colours. */
+const FAST_CAST: typeof cast = { ...cast, ...cast.exactArithmetic, hexColor: cast.hexColorCached };
 
 /**
  * Real time a fast-path frame may spend catching up before it drops the rest of the
@@ -628,10 +628,11 @@ export class Vm implements Project {
     }
     // Wasm where the run was given one, and the same functions in javascript
     // where it was not — a page on someone else's site has no toolchain behind
-    // it, and the boxing is worth losing either way.
-    const wasm = this.kernelSupply(plan);
+    // it, and the boxing is worth losing either way. Fast-path works stay in
+    // javascript, whose arithmetic matches their exact decimal operators.
+    const wasm = this.fastPaths ? null : this.kernelSupply(plan);
     const handle = (wasm && attachKernel(wasm, plan, this.variables)) ??
-      attachJsKernel(plan, this.variables);
+      attachJsKernel(plan, this.variables, this.fastPaths);
     if (!handle) {
       return;
     }

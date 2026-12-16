@@ -92,12 +92,13 @@ export function attachKernel(
 export function attachJsKernel(
   plan: Pick<KernelPlan, 'javascript' | 'slots' | 'roots' | 'depth' | 'size'>,
   variables: Variable[],
+  exact = false,
 ): KernelHandle | null {
   const cells = new Float64Array(plan.size);
   let built: Record<string, unknown>;
   try {
     const factory = new Function('R', plan.javascript) as (ops: unknown) => Record<string, unknown>;
-    built = factory(kernelOps(cells));
+    built = factory(kernelOps(cells, exact));
   } catch {
     return null;
   }
