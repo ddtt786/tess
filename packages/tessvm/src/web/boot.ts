@@ -65,6 +65,11 @@ export interface BootOptions {
    * Left unset, the mark comes from the `x-tessvm-kernel` response header.
    */
   kernelFingerprint?: string | null;
+  /**
+   * Where the integer kernel (`kernel/int-plan.ts`) is served. Unset or null
+   * leaves those functions to the block runner and the kernel above.
+   */
+  intKernelUrl?: string | null;
   /** Called while the work's files come in, before it is allowed to run. */
   onProgress?(loaded: number, total: number): void;
   /**
@@ -269,6 +274,7 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
   // The page has no moonbit toolchain, so whoever served it builds the kernel
   // and the page takes it only for the plan it works out to be the same one.
   const kernel = await fetchKernel(options.kernelUrl, options.kernelFingerprint);
+  const intKernel = await fetchKernel(options.intKernelUrl, null);
 
   if (options.stageWidth && options.stageHeight) {
     setStageSize(options.stageWidth, options.stageHeight);
@@ -315,6 +321,9 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
     kernel: options.kernelUrl === null
       ? null
       : (plan) => (kernel && fingerprint(plan.source) === kernel.fingerprint ? kernel.module : null),
+    intKernel: intKernel
+      ? (plan) => (fingerprint(plan.source) === intKernel.fingerprint ? intKernel.module : null)
+      : null,
   });
 
   vm.load(project);

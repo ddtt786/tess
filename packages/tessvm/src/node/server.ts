@@ -18,7 +18,7 @@ import {
 } from '@tess/player';
 import type { AssetFile, EntryProject, SourceMap } from '@tess/compiler';
 import { playerPage } from './page.ts';
-import { prepareKernel, type PrepareResult } from '../kernel/prepare.ts';
+import { prepareIntKernel, prepareKernel, type PrepareResult } from '../kernel/prepare.ts';
 import { DEFAULT_STAGE_HEIGHT, DEFAULT_STAGE_WIDTH } from '../runtime/model.ts';
 
 export const DEFAULT_PORT = 2014;
@@ -52,6 +52,8 @@ export interface RunningServer {
   runtime: string;
   /** What was built for the page to run its numeric functions in wasm. */
   kernel: PrepareResult;
+  /** The integer kernel built for the page, served at `/kernel-int.wasm`. */
+  intKernel: PrepareResult;
   close(): Promise<void>;
   update(next: {
     project: EntryProject;
@@ -197,6 +199,10 @@ export async function serveVm(options: ServeOptions): Promise<RunningServer> {
     options.kernel === false
       ? { kernel: null, reason: '껐습니다 (--no-kernel)' }
       : prepareKernel(served);
+  let intKernel: PrepareResult =
+    options.kernel === false
+      ? { kernel: null, reason: '껐습니다 (--no-kernel)' }
+      : prepareIntKernel(served);
   let sourceMapJson = JSON.stringify(options.sourceMap ?? {});
   const preactDir = findPreactDir();
   const listeners = new Set<http.ServerResponse>();
@@ -233,10 +239,11 @@ export async function serveVm(options: ServeOptions): Promise<RunningServer> {
       return send(response, 200, MIME['.json']!, projectJson);
     }
 
-    if (url === '/kernel.wasm') {
-      const built = kernel.kernel;
+    if (url === '/kernel.wasm' || url === '/kernel-int.wasm') {
+      const prepared = url === '/kernel.wasm' ? kernel : intKernel;
+      const built = prepared.kernel;
       if (!built) {
-        return send(response, 404, 'text/plain', kernel.reason);
+        return send(response, 404, 'text/plain', prepared.reason);
       }
       response.writeHead(200, {
         'content-type': 'application/wasm',
@@ -325,7 +332,12 @@ export async function serveVm(options: ServeOptions): Promise<RunningServer> {
     url: `http://127.0.0.1:${port}/`,
     port,
     runtime: 'tessvm (PixiJS)',
-    kernel,
+    get kernel() {
+      return kernel;
+    },
+    get intKernel() {
+      return intKernel;
+    },
     async close() {
       for (const listener of listeners) {
         listener.end();
@@ -340,6 +352,9 @@ export async function serveVm(options: ServeOptions): Promise<RunningServer> {
       kernel = options.kernel === false
         ? { kernel: null, reason: '껐습니다 (--no-kernel)' }
         : prepareKernel(served);
+      intKernel = options.kernel === false
+        ? { kernel: null, reason: '껐습니다 (--no-kernel)' }
+        : prepareIntKernel(served);
       for (const listener of listeners) {
         listener.write('data: reload\n\n');
       }

@@ -2738,6 +2738,32 @@ test('구운 벡터 모양은 마지막으로 쥔 쪽이 놓을 때만 내린다
   assert.equal(drops.length, 4, '도장을 없애는 자리는 모두 그리로 갑니다');
 });
 
+/**
+ * A re-bake swaps the costume's texture, but sprites keep the old one until the next `flush`
+ * syncs them, and a resize renders in between. The old bake is let go only after `flush` renders,
+ * and a bake that finishes behind a denser one is discarded instead of releasing that one twice.
+ * A PIXI batch keeps binding every texture it was built with even after its sprites moved to
+ * another texture in the same batch, so the first draw after an unload rebuilds every batch.
+ */
+test('다시 구운 벡터 모양의 옛 텍스처는 그린 뒤에 내린다', () => {
+  const source = fs.readFileSync(
+    path.join(root, 'packages/tessvm/src/render/renderer.ts'),
+    'utf-8',
+  );
+  const bake = source.slice(source.indexOf('private async bakeVector'), source.indexOf('private keepBaked'));
+  assert.doesNotMatch(bake, /dropBaked\(/, '다시 구울 때 바로 내리지 않습니다');
+  assert.match(bake, /this\.retiredBakes\.push\(current\)/, '옛 것은 미뤄 둡니다');
+  assert.match(bake, /current\.resolution >= resolution/, '늦게 끝난 굽기는 버립니다');
+  const flush = source.slice(source.indexOf('  flush(): void {'), source.indexOf('private reportSyncFailure'));
+  const rendered = flush.indexOf('this.renderStage();');
+  assert.ok(rendered > 0 && flush.indexOf('this.retiredBakes.splice(0)') > rendered, '그린 다음에 내립니다');
+  // A batch binds every texture it was built with, so batches are rebuilt after any unload.
+  const draw = source.slice(source.indexOf('private renderStage(): void {'), source.indexOf('private rebuildBatches'));
+  assert.match(draw, /this\.seenUnloads !== bakeUnloads/, '내린 뒤 첫 그리기는 배치를 새로 짭니다');
+  assert.ok(draw.indexOf('this.rebuildBatches()') < draw.indexOf('this.app.renderer.render('), '다시 짠 다음에 그립니다');
+  assert.match(source, /bakeUnloads \+= 1;\n  const done = Assets\.unload\(src\)/, '내릴 때마다 셉니다');
+});
+
 test('tessvm - 시작 장면을 정하면 그 장면에서 실행을 시작한다', () => {
   const source = [
     'project:',

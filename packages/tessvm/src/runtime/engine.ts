@@ -5,6 +5,8 @@
 import { Codegen, type CompileInput, type FunctionEntry, type RawBlock, type ScriptPlan } from '../compile/codegen.ts';
 import { attachJsKernel, attachKernel, CALL_DEPTH_LIMIT, type KernelHandle } from '../kernel/bridge.ts';
 import { planKernel, type KernelPlan } from '../kernel/plan.ts';
+import { attachIntKernel, type IntKernelHandle } from '../kernel/int-bridge.ts';
+import { planIntKernel, type IntKernelPlan } from '../kernel/int-plan.ts';
 import { CollisionSystem } from '../collision/detect.ts';
 import { MaskStore, type AlphaMask } from '../collision/mask.ts';
 import * as cast from './cast.ts';
@@ -218,6 +220,11 @@ export interface VmOptions {
    */
   kernel?: KernelSupply | null;
   /**
+   * Hands back the integer kernel module (`int-plan.ts`) for functions with
+   * loops over whole numbers, or null. Unset keeps them on the block runner.
+   */
+  intKernel?: IntKernelSupply | null;
+  /**
    * Plain-function calls and batched pen fills. `auto` (the default) turns them
    * on only for works that declare `$TESSVM`.
    */
@@ -226,6 +233,9 @@ export interface VmOptions {
 
 /** What turns a kernel plan into a module this run can instantiate. */
 export type KernelSupply = (plan: KernelPlan) => Uint8Array<ArrayBuffer> | WebAssembly.Module | null;
+
+/** What turns an integer kernel plan into a module this run can instantiate. */
+export type IntKernelSupply = (plan: IntKernelPlan) => Uint8Array<ArrayBuffer> | WebAssembly.Module | null;
 
 /**
  * Standing storage for the work's shared (`isCloud`) and real-time variables.
@@ -336,6 +346,7 @@ export class Vm implements Project {
   private scripts: CompiledScript[] = [];
   /** Builds the wasm kernel for a work, when the run was given one. */
   private kernelSupply: KernelSupply | null;
+  private intKernelSupply: IntKernelSupply | null;
   private readonly fastPathsOption: boolean | 'auto';
   /** Whether the loaded work runs on the fast paths (see `VmOptions.fastPaths`). */
   fastPaths = false;
@@ -343,6 +354,10 @@ export class Vm implements Project {
   kernelPlan: KernelPlan | null = null;
   /** The running kernel, or null when the work stayed on javascript. */
   kernel: KernelHandle | null = null;
+  /** What the last `load` found for the integer kernel. */
+  intKernelPlan: IntKernelPlan | null = null;
+  /** The running integer kernel, or null. */
+  intKernel: IntKernelHandle | null = null;
   private plans: ScriptPlan[] = [];
   private targetById = new Map<string, Target>();
   private variableById = new Map<string, number>();
@@ -382,6 +397,7 @@ export class Vm implements Project {
     this.maxCatchUp = options.maxCatchUp ?? 4;
     this.store = options.store ?? null;
     this.kernelSupply = options.kernel ?? null;
+    this.intKernelSupply = options.intKernel ?? null;
     this.fastPathsOption = options.fastPaths ?? 'auto';
     this.masks = new MaskStore(
       (key, width, height) => this.renderer?.maskFor?.(key, width, height) ?? null,
@@ -592,6 +608,8 @@ export class Vm implements Project {
       runtime: Vm,
     ) => { scripts: CompiledScript['body'][]; functions: CompiledFunction[]; direct: DirectFunction[] };
     const built = factory(this);
+    // Installed first, so a kernel above it that steps aside hands the slot back to this one.
+    this.installIntKernel(input, built.functions, built.direct);
     this.installKernel(input, built.functions, built.direct);
     this.plans = program.plans;
     this.scripts = program.plans.map((plan) => ({
@@ -606,6 +624,81 @@ export class Vm implements Project {
     program.plans.forEach((plan, index) => {
       this.targets[plan.targetIndex]?.scripts.push(this.scripts[index]!);
     });
+  }
+
+  /** Moves functions with loops over whole numbers to the integer kernel. */
+  private installIntKernel(input: CompileInput, table: CompiledFunction[], direct: DirectFunction[]): void {
+    this.intKernelPlan = null;
+    this.intKernel = null;
+    if (!this.intKernelSupply) {
+      return;
+    }
+    const plan = planIntKernel(input.objects, input.functions, this.variables);
+    this.intKernelPlan = plan;
+    if (!plan.roots.size) {
+      return;
+    }
+    const wasm = this.intKernelSupply(plan);
+    const handle = wasm ? attachIntKernel(wasm, plan, this.variables) : null;
+    if (!handle) {
+      return;
+    }
+    this.intKernel = handle;
+    for (const index of handle.roots.keys()) {
+      const plain = direct[index];
+      if (plain) {
+        // A dropped root hands its slot back to javascript, unless a wrapper above holds it.
+        const wrapper: DirectFunction = (entity, thread, args) => {
+          if (!handle.live(index)) {
+            if (direct[index] === wrapper) {
+              direct[index] = plain;
+            }
+          } else if (thread.depth + handle.depth < CALL_DEPTH_LIMIT) {
+            const copyMs = handle.copyCost(index);
+            if (copyMs > 0) {
+              const started = performance.now();
+              const result = plain(entity, thread, args);
+              handle.weigh(index, performance.now() - started, copyMs);
+              return result;
+            }
+            const result = handle.run(index, args);
+            if (result !== null) {
+              return result;
+            }
+          }
+          return plain(entity, thread, args);
+        };
+        direct[index] = wrapper;
+        continue;
+      }
+      const javascript = table[index];
+      if (!javascript) {
+        continue;
+      }
+      const wrapper: CompiledFunction = function* (entity, thread, args) {
+        if (!handle.live(index)) {
+          if (table[index] === wrapper) {
+            table[index] = javascript;
+          }
+          return yield javascript(entity, thread, args);
+        }
+        if (thread.depth + handle.depth < CALL_DEPTH_LIMIT) {
+          const copyMs = handle.copyCost(index);
+          if (copyMs > 0) {
+            const started = performance.now();
+            const result = yield javascript(entity, thread, args);
+            handle.weigh(index, performance.now() - started, copyMs);
+            return result;
+          }
+          const result = handle.run(index, args);
+          if (result !== null) {
+            return result;
+          }
+        }
+        return yield javascript(entity, thread, args);
+      };
+      table[index] = wrapper;
+    }
   }
 
   /**

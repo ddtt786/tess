@@ -2056,4 +2056,4 @@ function collectParams(field: unknown): string[] {
   return names;
 }
 
-export { parseScript, findFunctionDefine, functionBody, collectParams };
+export { parseScript, findFunctionDefine, functionBody, collectParams, carriedTrick, slotTrick, SPIN_LIMIT };

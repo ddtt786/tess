@@ -76,6 +76,23 @@ interface Baked {
  */
 const bakedHolds = new Map<string, number>();
 
+/** Counts unloads; batches built before one may still bind the unloaded texture. */
+let bakeUnloads = 0;
+
+/** Unloads still running; a load of the same source waits for them, or it gets the texture being destroyed. */
+const unloading = new Map<string, Promise<void>>();
+
+/** Loads a rasterised vector once any unload of the same source has finished. */
+async function loadBaked(src: string, data: object): Promise<Texture> {
+  await unloading.get(src);
+  return (await Assets.load({ src, data })) as Texture;
+}
+
+/** Whether a texture can no longer be bound: its source was unloaded. */
+function deadTexture(texture: Texture): boolean {
+  return texture.destroyed || Boolean(texture.source?.destroyed);
+}
+
 function holdBaked(src: string): void {
   bakedHolds.set(src, (bakedHolds.get(src) ?? 0) + 1);
 }
@@ -87,7 +104,15 @@ function releaseBaked(src: string): void {
     return;
   }
   bakedHolds.delete(src);
-  void Assets.unload(src).catch(() => undefined);
+  bakeUnloads += 1;
+  const done = Assets.unload(src)
+    .catch(() => undefined)
+    .finally(() => {
+      if (unloading.get(src) === done) {
+        unloading.delete(src);
+      }
+    });
+  unloading.set(src, done);
 }
 
 function usableColor(value: unknown): Ink | null {
@@ -329,6 +354,10 @@ export class PixiRenderer implements Renderer {
   private readonly svgScales = new Map<string, number>();
   /** Whether a raised scale needs a rebake; checked once at the end of `flush`. */
   private svgScaleGrew = false;
+  /** Rasterisations replaced by a rebake, let go once a frame has drawn their successors. */
+  private retiredBakes: Baked[] = [];
+  /** `bakeUnloads` when this renderer's batches were last rebuilt. */
+  private seenUnloads = 0;
   private readonly measureStyle = new TextStyle();
   /** `middleToAlphabetic` per font string. */
   private readonly baselineDrops = new Map<string, number>();
@@ -511,7 +540,8 @@ export class PixiRenderer implements Renderer {
       void this.rebakeVectors();
       this.overlay?.setTextResolution(overlayTextResolution(stage.scale * resolution));
       // Resizing clears the canvas; drawing now keeps a paused or idle stage from going black.
-      this.app.renderer.render(this.app.stage);
+      this.dropDeadTextures();
+      this.renderStage();
     }
     const canvas = this.app.canvas;
     canvas.style.width = `${cssWidth}px`;
@@ -556,37 +586,42 @@ export class PixiRenderer implements Renderer {
   }
 
   private async bakeVector(id: string, url: string, resolution: number): Promise<void> {
-    const previous = this.svgBaked.get(id);
     const picture = this.pictures.get(id);
     if (!picture) {
       return;
     }
-    let src = url;
+    let loaded: { texture: Texture; src: string };
     try {
-      const loaded = await this.loadVector(picture, url, resolution);
-      src = loaded.src;
-      this.keepBaked(id, { url, src, resolution });
-      const texture = loaded.texture;
-      this.textures.set(id, texture);
-      // The alpha mask keeps the image it was first built from: collisions must
-      // not shift because the window changed size.
-      for (const [entity, view] of this.views) {
-        if (view.sprite && view.pictureId === id) {
-          view.pictureId = null;
-          entity.dirty = true;
-        }
-      }
-      // Nothing draws the old one any more, and it is the size of the new one
-      // again — left alone, every resize would add another to the card.
-      this.dropBaked(previous);
+      loaded = await this.loadVector(picture, url, resolution);
     } catch {
       // Keep the texture that is already on screen.
-      const failed = this.svgBaked.get(id);
-      if (failed && failed !== previous) {
-        this.svgBaked.delete(id);
-        this.dropBaked(failed);
+      return;
+    }
+    const baked = { url, src: loaded.src, resolution };
+    // Read after the wait: a renderer torn down, or a bake for the same costume
+    // that finished first, leaves this one unused.
+    const current = this.svgBaked.get(id);
+    if (!this.ready || (current && current.resolution >= resolution)) {
+      // Unloaded only when no one holds it, as the same file may be on screen already.
+      if (baked.src !== baked.url && !bakedHolds.has(baked.src)) {
+        releaseBaked(baked.src);
       }
-      this.svgBaked.set(id, previous ?? { url, src, resolution });
+      return;
+    }
+    this.keepBaked(id, baked);
+    this.textures.set(id, loaded.texture);
+    // The alpha mask keeps the image it was first built from: collisions must
+    // not shift because the window changed size.
+    for (const [entity, view] of this.views) {
+      if (view.sprite && view.pictureId === id) {
+        view.pictureId = null;
+        entity.dirty = true;
+      }
+    }
+    // Sprites hold the old texture until the next `flush` syncs them, and a resize
+    // draws before that, so it is let go after that frame.
+    if (current) {
+      this.retiredBakes.push(current);
     }
   }
 
@@ -758,7 +793,7 @@ export class PixiRenderer implements Renderer {
     this.images.clear();
     this.loading.clear();
     // Another runner may be showing the same work; only the last hold unloads.
-    for (const baked of this.svgBaked.values()) {
+    for (const baked of [...this.svgBaked.values(), ...this.retiredBakes.splice(0)]) {
       this.dropBaked(baked);
     }
     this.svgBaked.clear();
@@ -1040,12 +1075,67 @@ export class PixiRenderer implements Renderer {
     const data = vectorTextureData(picture.dimension.width, picture.dimension.height, resolution);
     if (sized !== url) {
       try {
-        return { texture: (await Assets.load({ src: sized, data })) as Texture, src: sized };
+        return { texture: await loadBaked(sized, data), src: sized };
       } catch {
         // Retry below with the original url.
       }
     }
-    return { texture: (await Assets.load({ src: url, data })) as Texture, src: url };
+    return { texture: await loadBaked(url, data), src: url };
+  }
+
+  /**
+   * Draws the stage. A batch keeps binding every texture it was built with,
+   * even after its sprites moved to another one in the same batch, so batches
+   * are rebuilt once a bake was let go and before its source is destroyed.
+   */
+  private renderStage(): void {
+    if (this.seenUnloads !== bakeUnloads) {
+      this.seenUnloads = bakeUnloads;
+      this.rebuildBatches();
+    }
+    this.app.renderer.render(this.app.stage);
+  }
+
+  /** Marks every render group for a fresh instruction set. */
+  private rebuildBatches(): void {
+    const visit = (node: Container): void => {
+      if (node.renderGroup) {
+        node.renderGroup.structureDidChange = true;
+      }
+      for (const child of node.children) {
+        visit(child);
+      }
+    };
+    visit(this.app.stage);
+  }
+
+  /**
+   * Takes textures whose source was unloaded off everything about to be drawn,
+   * since binding one fails; the costume is loaded again on the next sync.
+   */
+  private dropDeadTextures(): void {
+    for (const [id, texture] of this.textures) {
+      if (deadTexture(texture)) {
+        this.textures.delete(id);
+        const baked = this.svgBaked.get(id);
+        if (baked) {
+          this.svgBaked.delete(id);
+          bakedHolds.delete(baked.src);
+        }
+      }
+    }
+    for (const [entity, view] of this.views) {
+      if (view.sprite && deadTexture(view.sprite.texture)) {
+        view.sprite.texture = Texture.EMPTY;
+        view.pictureId = null;
+        entity.dirty = true;
+      }
+      for (const stamp of view.stamps) {
+        if (deadTexture(stamp.texture)) {
+          stamp.texture = Texture.EMPTY;
+        }
+      }
+    }
   }
 
   /** Url of a copy sized for the target scale, or the original url when one cannot be made. */
@@ -1156,7 +1246,13 @@ export class PixiRenderer implements Renderer {
       void this.rebakeVectors();
     }
     this.overlay?.flush();
-    this.app.renderer.render(this.app.stage);
+    this.dropDeadTextures();
+    this.renderStage();
+    if (this.retiredBakes.length) {
+      for (const baked of this.retiredBakes.splice(0)) {
+        this.dropBaked(baked);
+      }
+    }
   }
 
   /** Says so once per object, so a failing frame does not fill the console. */

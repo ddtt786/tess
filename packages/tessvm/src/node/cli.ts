@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { Vm } from '../runtime/engine.ts';
 import { SilentAudioEngine } from '../audio/silent.ts';
 import { loadProject } from './load.ts';
-import { prepareKernel } from '../kernel/prepare.ts';
+import { prepareIntKernel, prepareKernel } from '../kernel/prepare.ts';
 import { fingerprint } from '../kernel/plan.ts';
 import { serveVm, DEFAULT_PORT } from './server.ts';
 import { exportHtml, exportZip, type ExportResult } from './export.ts';
@@ -197,6 +197,11 @@ async function run(loaded: Loaded, options: Options): Promise<number> {
     ? `  커널   wasm · 함수 ${built.roots}개 · 값 ${built.slots}칸 · ${(built.wasm.byteLength / 1024).toFixed(0)} KB` +
       ` (${built.cached ? '캐시' : `빌드 ${built.ms.toFixed(0)}ms`})`
     : `  커널   javascript — ${server.kernel.reason}`);
+  const builtInt = server.intKernel.kernel;
+  console.log(builtInt
+    ? `  정수커널 wasm · 함수 ${builtInt.roots}개 · ${(builtInt.wasm.byteLength / 1024).toFixed(0)} KB` +
+      ` (${builtInt.cached ? '캐시' : `빌드 ${builtInt.ms.toFixed(0)}ms`})`
+    : `  정수커널 없음 — ${server.intKernel.reason}`);
   console.log('  Ctrl+C 로 끕니다.');
   if (options.open) {
     openBrowser(server.url);
@@ -213,6 +218,9 @@ function bench(loaded: Loaded, options: Options): number {
   const prepared = options.kernel
     ? prepareKernel(loaded.project)
     : { kernel: null, reason: '껐습니다 (--no-kernel)' };
+  const preparedInt = options.kernel
+    ? prepareIntKernel(loaded.project)
+    : { kernel: null, reason: '껐습니다 (--no-kernel)' };
   const vm = new Vm({
     renderer: null,
     audio: new SilentAudioEngine(),
@@ -223,6 +231,12 @@ function bench(loaded: Loaded, options: Options): number {
       ? (plan) =>
           prepared.kernel && fingerprint(plan.source) === prepared.kernel.fingerprint
             ? prepared.kernel.wasm
+            : null
+      : null,
+    intKernel: options.kernel
+      ? (plan) =>
+          preparedInt.kernel && fingerprint(plan.source) === preparedInt.kernel.fingerprint
+            ? preparedInt.kernel.wasm
             : null
       : null,
   });
@@ -250,6 +264,12 @@ function bench(loaded: Loaded, options: Options): number {
       `${vm.kernel.stats.fallbacks ? ` · 되돌림 ${vm.kernel.stats.fallbacks}회` : ''}` +
       `${prepared.kernel ? '' : ` (wasm 없음 — ${prepared.reason})`}`
     : `  커널     없음 — ${prepared.reason}`);
+  console.log(vm.intKernel
+    ? `  정수커널 wasm · 함수 ${vm.intKernel.roots.size}개 · 실행 ${vm.intKernel.stats.runs}회` +
+      ` · 안에서 ${vm.intKernel.stats.ms.toFixed(0)} ms` +
+      `${vm.intKernel.stats.fallbacks ? ` · 되돌림 ${vm.intKernel.stats.fallbacks}회` : ''}` +
+      `${vm.intKernel.stats.dropped ? ` · 내려놓음 ${vm.intKernel.stats.dropped}개` : ''}`
+    : `  정수커널 없음 — ${preparedInt.reason}`);
   if (vm.errors.length) {
     console.log(`  오류 ${vm.errors.length}건 — 첫 번째: ${vm.errors[0]!.message}`);
   }

@@ -4,7 +4,8 @@
  */
 import { Vm } from '../runtime/engine.ts';
 import { SilentAudioEngine } from '../audio/silent.ts';
-import { buildKernel, moonPath } from './build.ts';
+import { buildIntKernel, buildKernel, moonPath } from './build.ts';
+import type { IntKernelPlan } from './int-plan.ts';
 import { fingerprint, type KernelPlan } from './plan.ts';
 
 export interface PreparedKernel {
@@ -65,6 +66,54 @@ export function prepareKernel(project: unknown): PrepareResult {
         fingerprint: fingerprint(made.source),
         roots: made.roots.size,
         slots: made.size,
+        rejected: made.rejected,
+        ms: built.ms,
+        cached: built.cached,
+      },
+      reason: '',
+    };
+  } catch (error) {
+    return { kernel: null, reason: String(error instanceof Error ? error.message : error) };
+  }
+}
+
+/**
+ * Plans and builds the integer kernel for a project (`int-plan.ts`). Never
+ * throws; `rejected` is left out of the result since `tessvm check` reads the plan.
+ */
+export function prepareIntKernel(project: unknown): PrepareResult {
+  if (!moonPath()) {
+    return { kernel: null, reason: 'moonbit 툴체인이 없습니다 (moon)' };
+  }
+  let plan: IntKernelPlan | null = null;
+  try {
+    const vm = new Vm({
+      renderer: null,
+      audio: new SilentAudioEngine(),
+      intKernel: (found) => {
+        plan = found;
+        return null;
+      },
+    });
+    vm.load(project as never);
+  } catch (error) {
+    return { kernel: null, reason: `계획을 세우지 못했습니다: ${String(error)}` };
+  }
+  const made = plan as IntKernelPlan | null;
+  if (!made || !made.roots.size) {
+    return { kernel: null, reason: '정수 커널로 내릴 반복 함수가 없습니다' };
+  }
+  try {
+    const built = buildIntKernel(made.source, [...made.roots.values()].map((root) => root.name));
+    if (!built) {
+      return { kernel: null, reason: 'moonbit 툴체인이 없습니다 (moon)' };
+    }
+    return {
+      kernel: {
+        wasm: built.wasm,
+        fingerprint: fingerprint(made.source),
+        roots: made.roots.size,
+        slots: made.lists.length + made.globals.length,
         rejected: made.rejected,
         ms: built.ms,
         cached: built.cached,
