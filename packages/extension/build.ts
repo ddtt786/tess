@@ -18,6 +18,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { icon } from './icons.ts';
 import { crxIdText, packCrx, publicKeyOf, signingKey, zipDirectory } from './pack.ts';
+import { writeCompatTemplate } from './compat-eo.ts';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const SRC = path.join(ROOT, 'src');
@@ -47,15 +48,17 @@ const WORKSPACE_ENTRY = new Map(
   TESS_ROOTS.map((root) => [`@tess/${root.name}`, path.join(root.src, 'index.ts')]),
 );
 const ZIP = path.join(ROOT, 'tessvm-extension.zip');
+/** Compat template object file for works edited without the extension. */
+const COMPAT_EO = path.resolve(ROOT, '../../assets/compat/tessvm-compat.eo');
 const CHROME_ZIP = path.join(ROOT, 'tessvm-extension-chrome.zip');
 const CRX = path.join(ROOT, 'tessvm-extension.crx');
 /** Signing key for the crx. The extension id is derived from it, so it stays put. */
 const CRX_KEY = path.join(ROOT, 'crx-key.pem');
 
 /** Loaded as modules, by a document that asks for them. */
-const MODULE_ENTRIES = ['page/main.ts', 'popup/popup.ts', 'background.ts'];
+const MODULE_ENTRIES = ['page/main.ts', 'page/editor.ts', 'popup/popup.ts', 'background.ts'];
 /** Loaded as classic scripts by the browser itself. */
-const CLASSIC_ENTRIES = ['content.ts'];
+const CLASSIC_ENTRIES = ['content.ts', 'editor.ts'];
 const ICON_SIZES = [16, 32, 48, 128];
 
 /** Relative `.ts` specifiers and the bare ones the sources use. */
@@ -374,10 +377,13 @@ writeManifest('chrome', DIST);
 checkManifest(DIST);
 zipDirectory(DIST, CHROME_ZIP, ['firefox']);
 
+writeCompatTemplate(COMPAT_EO);
+
 const lines = [
   `확장을 만들었습니다: ${rel(DIST)} (크롬용) · ${rel(DIST_FIREFOX)} (파이어폭스용) (모듈 ${modules.size}개 · 내용 스크립트 ${flattened}개)`,
   `파이어폭스용 묶음: ${rel(ZIP)}`,
   `크롬용 묶음: ${rel(CHROME_ZIP)} (웹스토어에 올리는 것은 이 zip 입니다)`,
+  `호환 템플릿: ${rel(COMPAT_EO)}`,
 ];
 if (process.argv.includes('--crx')) {
   const fresh = !fs.existsSync(CRX_KEY);

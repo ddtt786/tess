@@ -1,0 +1,176 @@
+# tessvm $ names sample, without the vanilla compat object.
+var TESSVM as "$TESSVM" = 0
+var CLIPBOARD as "$CLIPBOARD" = "없음"
+var M_LOCK as "$M_LOCK" = 0
+var M_BUTTONS as "$M_BUTTONS" = 0
+var DELTA_X as "$DELTA_X" = 0
+var DELTA_Y as "$DELTA_Y" = 0
+var SCROLL_Y as "$SCROLL_Y" = 0
+var 시점x = 0
+var 시점y = 0
+var 스크롤횟수 = 0
+
+project:
+  title "tessvm 호환 샘플"
+end
+
+scene "장면 1":
+  text "도움말":
+    text_content = "C 복사 · Ctrl+V 붙여넣기 · L 마우스 잠금 · N 다음 장면"
+    font_size = 12
+    x = 0
+    y = 120
+
+  end
+
+  text "실행기":
+    text_content = ""
+    font_size = 14
+    x = 0
+    y = 95
+
+    when start do
+      if TESSVM == 1:
+        write "실행기: tessvm"
+      else:
+        write "실행기: 엔트리"
+      end
+    end
+  end
+
+  text "상태":
+    text_content = ""
+    font_size = 14
+    x = 0
+    y = -100
+
+    when start do
+      forever:
+        write join("버튼 ", join(M_BUTTONS, join(" · 스크롤 ", join(SCROLL_Y, join(" (", join(스크롤횟수, "번)"))))))
+      end
+    end
+
+    when scene start do
+      forever:
+        write join("버튼 ", join(M_BUTTONS, join(" · 스크롤 ", join(SCROLL_Y, join(" (", join(스크롤횟수, "번)"))))))
+      end
+    end
+  end
+
+  text "클립보드":
+    text_content = ""
+    font_size = 14
+    x = 0
+    y = -125
+
+    when start do
+      forever:
+        write join("클립보드: ", CLIPBOARD)
+      end
+    end
+
+    when scene start do
+      forever:
+        write join("클립보드: ", CLIPBOARD)
+      end
+    end
+
+    when key "c" do
+      CLIPBOARD = join("복사 테스트 ", random(100, 999))
+    end
+
+    when key "n" do
+      jump "장면 2"
+    end
+  end
+
+  text "조준":
+    text_content = "◎"
+    font_size = 30
+    x = 0
+    y = 0
+
+    when start do
+      forever:
+        시점x += DELTA_X
+        시점y += DELTA_Y
+        if 시점x > 200:
+          시점x -= 400
+        end
+        if 시점x < -200:
+          시점x += 400
+        end
+        if 시점y > 80:
+          시점y = 80
+        end
+        if 시점y < -80:
+          시점y = -80
+        end
+        x = 시점x
+        y = 시점y
+        if M_LOCK == 1:
+          font_color = #e03030
+        else:
+          font_color = #000000
+        end
+      end
+    end
+
+    when scene start do
+      forever:
+        시점x += DELTA_X
+        시점y += DELTA_Y
+        if 시점x > 200:
+          시점x -= 400
+        end
+        if 시점x < -200:
+          시점x += 400
+        end
+        if 시점y > 80:
+          시점y = 80
+        end
+        if 시점y < -80:
+          시점y = -80
+        end
+        x = 시점x
+        y = 시점y
+        if M_LOCK == 1:
+          font_color = #e03030
+        else:
+          font_color = #000000
+        end
+      end
+    end
+
+    when key "l" do
+      M_LOCK = 1
+    end
+
+    when signal "$SCROLL" do
+      스크롤횟수 += 1
+    end
+  end
+end
+
+scene "장면 2":
+  text "장면2 상태":
+    text_content = ""
+    font_size = 14
+    x = 0
+    y = 0
+
+    when scene start do
+      forever:
+        write join("장면 2 · 버튼 ", join(M_BUTTONS, join(" · 스크롤 ", join(SCROLL_Y, join(" · 클립보드: ", CLIPBOARD)))))
+      end
+    end
+
+    when key "c" do
+      CLIPBOARD = join("장면2 복사 ", random(100, 999))
+    end
+
+    when key "n" do
+      jump "장면 1"
+    end
+  end
+end

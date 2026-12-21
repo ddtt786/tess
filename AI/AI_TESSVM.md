@@ -2099,6 +2099,13 @@ playentry 의 `__NEXT_DATA__` 에서 읽어 넘깁니다(AI_EXTENSION.md).
 | `$SCROLL_X/Y` | 읽기 | 그 프레임의 휠 이동량 (칸 수)                       |
 | `$SCROLL`     | 신호 | 휠을 굴린 프레임마다 한 번                          |
 
+바닐라 엔트리에서 이 이름들을 흉내 내는 **호환 오브젝트**(이름 또는 글이 `tessvm 호환` 으로
+시작하는 숨은 글상자, 확장의 만들기 화면 단추나 `assets/compat/tessvm-compat.eo` 템플릿이
+넣는다 — AI_EXTENSION §8)는 tessvm 이 컴파일할 때 스크립트를 비웁니다(`isCompatObject`).
+같은 일을 tessvm 이 직접 하기 때문입니다. 컴파일러는 전역 `$` 변수와 `$SCROLL` 신호에 고정
+id(`tessvm-<이름>`, `@tess/core` `tessvm-names.ts`)를 줍니다. 템플릿 `.eo` 가 같은 id 로
+기존 변수를 재사용하게 하려는 것입니다.
+
 전역 변수만 봅니다. 오브젝트 지역 변수는 복제본마다 따로 복사되므로 페이지 하나가
 대신할 수 있는 자리가 아닙니다. 리스트도 아닙니다.
 

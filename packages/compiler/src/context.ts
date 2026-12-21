@@ -2,6 +2,7 @@
 import { createIdFactory, seedFrom } from './ids.ts';
 import type { IdFactory } from './ids.ts';
 import { commentKey, makeComment } from './comments.ts';
+import { tessvmMessageId } from '@tess/core';
 import { lineIndex } from '@tess/parser';
 import type { Expr, Node } from '@tess/parser';
 import type {
@@ -305,7 +306,7 @@ export class Context {
   messageId(name: string): string {
     let message = this.messageByName.get(name);
     if (!message) {
-      message = { id: this.newId(), name };
+      message = { id: tessvmMessageId(name) ?? this.newId(), name };
       this.messages.push(message);
       this.messageByName.set(name, message);
     }

@@ -13,7 +13,7 @@ import { buildCommentMap } from './comments.ts';
 import { makeAsset } from './assets.ts';
 import { compileStatements, compileStatement } from './statement.ts';
 import { compileValue, BOOLEAN_TEXT } from './expression.ts';
-import { KEY_CODES, STORE_PREFIX, keyCodeOf } from '@tess/core';
+import { KEY_CODES, STORE_PREFIX, keyCodeOf, tessvmVariableId } from '@tess/core';
 import { didYouMean } from '@tess/core';
 import { validate } from '@tess/parser';
 import { isAutoParamName } from '@tess/core';
@@ -305,9 +305,10 @@ function makeVariable(
   // `store` is the save manager's mark: it keeps every global name that starts
   // with `@`, and that prefix is the whole of what it looks at.
   const entryName = node.displayName ?? node.name;
+  const fixedId = objectId === null && node.type === 'VarDecl' ? tessvmVariableId(entryName) : null;
   const base: EntryVariable = {
     name: node.scope === 'store' ? `${STORE_PREFIX}${entryName}` : entryName,
-    id: ctx.newId(),
+    id: fixedId ?? ctx.newId(),
     visible: node.shown,
     value: 0,
     variableType: 'variable',

@@ -171,6 +171,19 @@ const CATCH_UP_BUDGET_MS = 12;
 const KEPT = 2;
 
 /** `abcdef` → `ab****`, the way playentry shows someone else's id. */
+/** Name prefix of the objects that emulate tessvm's `$` names in vanilla Entry. */
+export const COMPAT_OBJECT_PREFIX = 'tessvm 호환';
+
+/**
+ * A vanilla-compat object; tessvm itself provides what its blocks emulate, so they never run here.
+ * Object-file import renames text boxes, so the text carries the mark too.
+ */
+export function isCompatObject(raw: { name?: unknown; objectType?: unknown; text?: unknown; entity?: unknown }): boolean {
+  if (raw.objectType !== 'textBox') return false;
+  const marked = (value: unknown) => typeof value === 'string' && value.startsWith(COMPAT_OBJECT_PREFIX);
+  return marked(raw.name) || marked(raw.text) || marked((raw.entity as { text?: unknown } | undefined)?.text);
+}
+
 export function maskedUserId(id: string): string {
   return id.slice(0, KEPT) + '*'.repeat(Math.max(0, id.length - KEPT));
 }
@@ -582,7 +595,7 @@ export class Vm implements Project {
     const input: CompileInput = {
       objects: project.objects.map((raw) => ({
         id: String(raw.id),
-        script: raw.script as string | RawBlock[][],
+        script: isCompatObject(raw) ? [] : (raw.script as string | RawBlock[][]),
       })),
       variables: this.variables.map((variable) => ({ id: variable.id, objectId: variable.objectId })),
       functions: project.functions.map((fn) => ({
@@ -871,7 +884,7 @@ export class Vm implements Project {
     const input: CompileInput = {
       objects: project.objects.map((raw) => ({
         id: String(raw.id),
-        script: raw.script as string | RawBlock[][],
+        script: isCompatObject(raw) ? [] : (raw.script as string | RawBlock[][]),
       })),
       variables: this.variables.map((variable) => ({ id: variable.id, objectId: variable.objectId })),
       functions: project.functions.map((fn) => ({
