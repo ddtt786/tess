@@ -17,7 +17,7 @@ import {
   svgSharpness,
   textSharpness,
 } from '../packages/tessvm/src/render/sharpness.ts';
-import { sizedVector } from '../packages/tessvm/src/render/renderer.ts';
+import { sizedVector, withPageLang } from '../packages/tessvm/src/render/renderer.ts';
 import { fillParts, nonzeroParts } from '../packages/tessvm/src/render/fill.ts';
 import {
   CollisionSystem,
@@ -2898,4 +2898,20 @@ end
   assert.equal(valueOf(vm, 'r_ko'), 1);
   assert.equal(valueOf(vm, 'r_en'), 1);
   assert.equal(valueOf(vm, 'r_num'), 1);
+});
+
+test('페이지에 붙지 않은 글자 캔버스도 페이지 언어를 받는다', () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { document: g.document, HTMLCanvasElement: g.HTMLCanvasElement };
+  class FakeCanvas { lang = ''; }
+  g.document = { documentElement: { lang: 'ko' } };
+  g.HTMLCanvasElement = FakeCanvas;
+  try {
+    assert.equal(withPageLang(new FakeCanvas()).lang, 'ko');
+    const own = Object.assign(new FakeCanvas(), { lang: 'en' });
+    assert.equal(withPageLang(own).lang, 'en');
+    assert.deepEqual(withPageLang({ lang: '' }), { lang: '' });
+  } finally {
+    Object.assign(g, saved);
+  }
 });

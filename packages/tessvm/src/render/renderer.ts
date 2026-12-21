@@ -9,6 +9,7 @@ import {
   CanvasTextGenerator,
   CanvasTextMetrics,
   Color,
+  DOMAdapter,
   fontStringFromTextStyle,
   TextStyle,
   ColorMatrixFilter,
@@ -142,6 +143,23 @@ const TEXT_STYLE_LIMIT = 512;
 const TEXT_BOX_TOP_OFFSET = 10 - 5.9;
 /** Fonts entry's canvas path drops another 10 below a line-breaking box's top. */
 const FONT_PADDING_TOP_EXCEPTIONS = ['Nanum Gothic Coding', 'SDMapssi'];
+
+/**
+ * Canvas text picks fallback fonts by the canvas's language. Entry draws on a canvas in the page,
+ * which inherits the page's; detached canvases have none, so they get the page's here.
+ */
+export function withPageLang<T>(canvas: T): T {
+  const lang = typeof document === 'undefined' ? '' : document.documentElement.lang;
+  if (lang && typeof HTMLCanvasElement !== 'undefined' && canvas instanceof HTMLCanvasElement && !canvas.lang) {
+    canvas.lang = lang;
+  }
+  return canvas;
+}
+
+if (typeof document !== 'undefined') {
+  const base = DOMAdapter.get();
+  DOMAdapter.set({ ...base, createCanvas: (width, height) => withPageLang(base.createCanvas(width, height)) });
+}
 /** `TEXT_BOX_REPOSITION_THRESHOLD` in entryjs. */
 const TEXT_BOX_REPOSITION_THRESHOLD = 10;
 
@@ -1454,7 +1472,7 @@ export class PixiRenderer implements Renderer {
   }
 
   private measureContext(): CanvasRenderingContext2D | null {
-    return (this.measureCanvas ??= document.createElement('canvas').getContext('2d'));
+    return (this.measureCanvas ??= withPageLang(document.createElement('canvas')).getContext('2d'));
   }
 
   /**
