@@ -1257,6 +1257,17 @@ test('붓 굵기 정하기는 1 이하를 그대로 두고, 바꾸기는 1 에�
   assert.equal(vm2.targets[0]!.entity.brush!.thickness, 1);
 });
 
+test('굵기가 0 이하인 붓은 앞 조각의 굵기로 그린다', () => {
+  const vm = runVm(wrap('draw_width = 3\nstart draw\ngo 10 0\ndraw_width = 0\ngo 20 0\ndraw_width = -2\ngo 30 0\nstop draw'));
+  vm.tick();
+  const widths = vm.targets[0]!.entity.brush!.strokes.map((stroke) => stroke.thickness);
+  assert.deepEqual(widths, [3, 3, 3]);
+
+  const first = runVm(wrap('draw_width = 0\nstart draw\ngo 10 0\nstop draw'));
+  first.tick();
+  assert.deepEqual(first.targets[0]!.entity.brush!.strokes.map((stroke) => stroke.thickness), [1]);
+});
+
 /**
  * `updateTextbox` calls only `setWidth`: writing text does not grow the box, which keeps the height
  * the work saved. The height follows only on font changes.

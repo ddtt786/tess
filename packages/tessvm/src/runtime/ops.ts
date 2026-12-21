@@ -7,6 +7,7 @@ import * as cast from './cast.ts';
 import {
   COLLISION,
   stage,
+  strokeWidth,
   type BrushState,
   type Entity,
   type Stroke,
@@ -229,7 +230,7 @@ export function createOps(vm: Vm) {
     if (state.path.length >= 4) {
       state.strokes.push({
         color: state.color,
-        thickness: state.thickness,
+        thickness: strokeWidth(state),
         opacity: state.opacity,
         points: state.path,
         fill: which === 'paint',

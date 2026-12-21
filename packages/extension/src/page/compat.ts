@@ -7,8 +7,8 @@
  * roughly as it does under tessvm. Nothing else in the project is touched and
  * no variable, list, message or function is created.
  *
- * Entry's table blocks count the header as row 1: the copy text goes in the
- * first header cell, which the chart shows, and the mother's state in row 2.
+ * Entry's table blocks count the header as row 1: row 2 holds the short copy
+ * text and the mother's state, and the last header cell holds the long copy text.
  */
 
 import { TESSVM_MESSAGE_IDS, TESSVM_VARIABLE_IDS } from "@tess/core";
@@ -16,7 +16,7 @@ import { TESSVM_MESSAGE_IDS, TESSVM_VARIABLE_IDS } from "@tess/core";
 /** Object name prefix that marks a mother; tessvm skips objects named or labelled this way. */
 export const COMPAT_PREFIX = "tessapi";
 const LEGACY_COMPAT_PREFIX = "tessvm 호환";
-export const COMPAT_VERSION = 3;
+export const COMPAT_VERSION = 7;
 export const COMPAT_OBJECT_NAME = `${COMPAT_PREFIX} v${COMPAT_VERSION}`;
 export const COMPAT_TABLE_NAME = COMPAT_PREFIX;
 const VERSION_RE = new RegExp(`^(?:${COMPAT_PREFIX}|${LEGACY_COMPAT_PREFIX})\\s+v(\\d+)\\b`);
@@ -53,8 +53,10 @@ const COL = {
   low: 7,
   middle: 8,
   baseline: 9,
+  long: 10,
+  word: 11,
 } as const;
-/** Header row. The chart's summary line shows the first two (whitespace hides both labels). */
+/** Header row. The pie's summary line shows the first two (whitespace hides both labels). */
 const FIELDS = [
   " ",
   "  ",
@@ -65,14 +67,32 @@ const FIELDS = [
   "누른 버튼",
   "가운데",
   "복사 기준",
+  "-",
+  "--",
 ];
-/** The single data row (row 1 is the header): copy text, chart value 0, state. */
+/** The single data row (row 1 is the header): short copy text, chart value 0, state. */
 const STATE_ROW = "2";
-/** Pie of value 0 draws nothing and lists the copy text alone in its side panel. */
-const COPY_CHART = {
-  type: "pie",
-  title: "오른쪽 글을 드래그해서 복사하세요 ▶▶▶",
-};
+const HEADER_ROW = "1";
+/**
+ * Longest copy text (Entry string length) that fits the pie's side panel; longer
+ * text overflows the panel row and disappears.
+ */
+export const SHORT_COPY_MAX = 12;
+/**
+ * Chart 0: pie of value 0 draws nothing and lists the short copy text alone in its
+ * side panel, where a triple click selects exactly that text.
+ * Chart 1: no series, so only the summary line shows, full width and wrapping,
+ * with the long copy text as the x-axis column name.
+ * Chart 2: the same for one long word, padded with spaces so a double click
+ * selects exactly the word, even the part past the screen edge.
+ */
+const COPY_CHARTS = [
+  { type: "pie", title: "오른쪽 글을 세 번 클릭하고 Ctrl+C ▶▶▶", xIndex: COL.text - 1, yIndex: -1, categoryIndexes: [COL.value - 1] },
+  { type: "bar", title: "바로 아래 글을 드래그하고 Ctrl+C", xIndex: COL.long - 1, yIndex: -1, categoryIndexes: [] as number[] },
+  { type: "bar", title: "바로 아래 글을 더블클릭하고 Ctrl+C", xIndex: COL.word - 1, yIndex: -1, categoryIndexes: [] as number[] },
+];
+/** Characters that end a double-click word selection; text holding any of them is not one word. */
+const WORD_BREAKS = [" ", ".", "/", "-", ":"];
 
 export const COMPAT_NAMES = {
   tessvm: ["$TESSVM"],
@@ -155,9 +175,11 @@ export function describe(
   return out;
 }
 
-export type StateKey = Exclude<keyof typeof COL, "text" | "value">;
+/** Columns that are not mother state: copy text and chart value. */
+const COPY_COLS = ["text", "value", "long", "word"] as const;
+export type StateKey = Exclude<keyof typeof COL, (typeof COPY_COLS)[number]>;
 export const STATE_KEYS = Object.keys(COL).filter(
-  (key) => key !== "text" && key !== "value",
+  (key) => !(COPY_COLS as readonly string[]).includes(key),
 ) as StateKey[];
 
 /**
@@ -248,6 +270,10 @@ export function buildScript(
   const marked = (value: EntryBlock) =>
     blk("combine_something", [null, txt("#"), null, value, null]);
   const nonEmpty = (value: () => EntryBlock) => not(eq(value(), txt("")));
+  // True when none of WORD_BREAKS occurs in the value.
+  const oneWord = (value: () => EntryBlock) =>
+    WORD_BREAKS.map((ch) => eq(blk("index_of_string", [null, value(), null, txt(ch), null]), num(0)))
+      .reduce((a, c) => and(a, c));
   const when = (cond: EntryBlock, body: EntryBlock[]) =>
     blk("_if", [cond, null], [body]);
   const either = (cond: EntryBlock, yes: EntryBlock[], no: EntryBlock[]) =>
@@ -323,7 +349,41 @@ export function buildScript(
                 getVar(b.clipboard),
                 null,
               ]),
-              blk("open_table_chart", [table, "0", null]),
+              blk("set_value_from_table", [
+                table,
+                txt(HEADER_ROW),
+                txt(String(COL.long)),
+                getVar(b.clipboard),
+                null,
+              ]),
+              blk("set_value_from_table", [
+                table,
+                txt(HEADER_ROW),
+                txt(String(COL.word)),
+                blk("combine_something", [
+                  null,
+                  txt(" "),
+                  null,
+                  blk("combine_something", [null, getVar(b.clipboard), null, txt(" "), null]),
+                  null,
+                ]),
+                null,
+              ]),
+              either(
+                blk("boolean_basic_operator", [
+                  blk("length_of_string", [null, getVar(b.clipboard), null]),
+                  "LESS_OR_EQUAL",
+                  num(SHORT_COPY_MAX),
+                ]),
+                [blk("open_table_chart", [table, 0, null])],
+                [
+                  either(
+                    oneWord(() => getVar(b.clipboard!)),
+                    [blk("open_table_chart", [table, 2, null])],
+                    [blk("open_table_chart", [table, 1, null])],
+                  ),
+                ],
+              ),
             ],
           ),
         ]),
@@ -503,21 +563,14 @@ function countBlocks(stack: EntryBlock[]): number {
   );
 }
 
-/** The compat table: the first header cell is the copy text, data row 1 the mother's state. */
+/** The compat table: one data row for the short copy text and state, two copy charts. */
 export function buildTable(id: string, rowKey: string) {
   return {
     id,
     name: COMPAT_TABLE_NAME,
     fields: FIELDS.slice(),
-    data: [{ key: rowKey, value: ["-", 0, 0, 0, 0, 0, 0, 0, "#"] }],
-    chart: [
-      {
-        ...COPY_CHART,
-        xIndex: COL.text - 1,
-        yIndex: -1,
-        categoryIndexes: [COL.value - 1],
-      },
-    ],
+    data: [{ key: rowKey, value: ["-", 0, 0, 0, 0, 0, 0, 0, "#", "-", "-"] }],
+    chart: COPY_CHARTS.map((chart) => ({ ...chart, categoryIndexes: chart.categoryIndexes.slice() })),
   };
 }
 
@@ -974,7 +1027,7 @@ export function installCompat(Entry: AnyEntry): CompatResult {
   return {
     ok: true,
     scenes: scenes.length,
-    message: `${oldMothers.length ? "다시 넣었습니다" : "넣었습니다"}. 저장해야 남습니다.`,
+    message: `${oldMothers.length ? "다시 넣었습니다" : "넣었습니다"}. 저장해야 적용됩니다.`,
   };
 }
 
@@ -991,5 +1044,5 @@ export function removeCompat(Entry: AnyEntry): CompatResult {
   });
   Entry.playground.dataTable.refreshPlayground?.();
   Entry.creationChangedEvent?.notify?.();
-  return { ok: true, message: "뺐습니다. 저장해야 남습니다." };
+  return { ok: true, message: "뺐습니다. 저장해야 적용됩니다." };
 }

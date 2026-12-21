@@ -107,6 +107,19 @@ export interface BrushState {
   fill: boolean;
 }
 
+/**
+ * Width a pen piece is drawn at. A canvas ignores a line width that is not a
+ * positive finite number and keeps the last one set in the same shape (1 at
+ * its start), so Entry draws such a pen at the width of its previous piece.
+ */
+export function strokeWidth(state: BrushState): number {
+  const width = state.thickness;
+  if (width > 0 && Number.isFinite(width)) {
+    return width;
+  }
+  return state.strokes.length ? state.strokes[state.strokes.length - 1]!.thickness : 1;
+}
+
 export interface Stroke {
   color: string;
   thickness: number;

@@ -6,7 +6,7 @@ import { BLOCK_PARAM_COUNTS } from '../packages/compiler/src/block-params.ts';
 import { Vm, type EntryProjectLike } from '@tess/vm';
 import {
   buildObject, buildScript, buildTable, buildTemplate, COMPAT_OBJECT_NAME, COMPAT_PREFIX, COMPAT_VERSION,
-  compatNeedsRefresh, describe, hasWork, motherVersionOf, outdatedMothersOf, STATE_ID_PREFIX, upgradeCompat,
+  compatNeedsRefresh, describe, hasWork, motherVersionOf, outdatedMothersOf, SHORT_COPY_MAX, STATE_ID_PREFIX, upgradeCompat,
   type CompatBindings, type EntryBlock,
 } from '../packages/extension/src/page/compat.ts';
 import { TESSVM_VARIABLE_IDS } from '@tess/core';
@@ -131,12 +131,40 @@ test('scroll stacks poll Ctrl+arrow and reset the axis variable to 0 after relea
   }
 });
 
-test('compat table keeps every state cell non-empty', () => {
+test('compat table keeps every cell non-empty and opens a chart by copy length', () => {
   const table = buildTable('tbl', 'row');
   assert.ok(table.fields.every((field) => field !== ''));
   assert.ok(table.fields.slice(0, 2).every((field) => field.trim() === ''));
   assert.notEqual(table.fields[0], table.fields[1]);
-  assert.ok(table.data[0]!.value.slice(1).every((value) => value !== ''));
+  assert.equal(table.data.length, 1);
+  assert.equal(table.data[0]!.value.length, table.fields.length);
+  assert.ok(table.data[0]!.value.every((value) => value !== ''));
+  assert.deepEqual(table.chart.map((chart) => chart.type), ['pie', 'bar', 'bar']);
+  assert.deepEqual(table.chart[1]!.categoryIndexes, []);
+  assert.deepEqual(table.chart[2]!.categoryIndexes, []);
+  assert.deepEqual(table.chart.slice(1).map((chart) => chart.xIndex), [table.fields.length - 2, table.fields.length - 1]);
+  assert.equal(new Set(table.fields).size, table.fields.length);
+
+  const script = buildScript(ALL, { kind: 'table', tableId: 'tbl' }, counter());
+  const cells = new Set<string>();
+  const charts: string[] = [];
+  let limit: unknown = null;
+  walk(script, (block) => {
+    if (block.type === 'get_value_from_table' || block.type === 'set_value_from_table') {
+      cells.add(String((block.params[1] as EntryBlock).params[0]) + ':' + String((block.params[2] as EntryBlock).params[0]));
+    }
+    if (block.type === 'open_table_chart') charts.push(String(block.params[1]));
+    if (block.type === 'boolean_basic_operator' && (block.params[0] as EntryBlock)?.type === 'length_of_string') {
+      limit = (block.params[2] as EntryBlock).params[0];
+    }
+  });
+  // Row 1 is written only in the two long-copy columns; state stays in row 2.
+  assert.deepEqual([...cells].filter((cell) => cell.startsWith('1:')).sort(), [`1:${table.fields.length - 1}`, `1:${table.fields.length}`]);
+  assert.ok([...cells].every((cell) => cell.startsWith('1:') || cell.startsWith('2:')));
+  // Numbers: Entry's chart dropdown matches by value and resets a string index to chart 0.
+  assert.deepEqual(charts.sort(), ['0', '0', '1', '1', '2', '2']);
+  walk(script, (block) => { if (block.type === 'open_table_chart') assert.equal(typeof block.params[1], 'number'); });
+  assert.equal(limit, String(SHORT_COPY_MAX));
 });
 
 test('tessvm does not run the mother object', () => {

@@ -1069,7 +1069,10 @@ createjs 기본값에 맡깁니다 — 기본값이 `butt` 끝과 `miter` 모서
 
 **굵기 정하기는 1 이하를 자르지 않습니다.** 엔트리의 `set_thickness` 는 `brush.thickness = thickness`
 그대로 두며(`change_thickness` 만 1 미만에서 1 로 올립니다), `ops.setThickness` 도
-이를 따릅니다. 0 이하 굵기는 `writeQuads` 와 `tracePenGroup` 에서 그리지 않습니다.
+이를 따릅니다. 0 이하(와 NaN·무한대) 굵기는 캔버스가 `lineWidth` 설정을 무시하므로 엔트리에서는
+같은 붓 모양에서 마지막으로 먹힌 굵기, 즉 **앞 조각의 굵기**로 그려지고, 붓의 첫 조각이면 1 입니다.
+`model.strokeWidth` 가 이를 정하고 `startStroke` 와 그리는 중인 조각이 씁니다. `writeQuads` 와
+`tracePenGroup` 의 0 이하 건너뛰기는 그 뒤의 안전장치일 뿐입니다.
 
 **투명한 붓은 겹쳐도 진해지지 않습니다.** 엔트리는 색·굵기·투명도가 바뀔 때까지 하나의
 캔버스 경로에 계속 이어 그리고 그 경로를 **한 번에** 칠합니다(`endStroke` →

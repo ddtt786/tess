@@ -57,6 +57,22 @@ const CSS = `
 #${PANEL_ID} .primary:active { transform: translateY(1px) rotate(-1deg); }
 #${PANEL_ID} .quiet { background: none; border: 0; color: #a63d1f; text-decoration: underline wavy #b9bfae; padding: 4px 2px; }
 #${PANEL_ID} .quiet[hidden] { display: none; }
+#${PANEL_ID} button:disabled { cursor: not-allowed; opacity: 0.55; }
+#${PANEL_ID} button[aria-busy="true"] { cursor: progress; opacity: 1; }
+#${PANEL_ID} .primary[aria-busy="true"] { background: #d5d8d0; color: #5e6b62; border-color: #9aa396; transform: none; }
+#${PANEL_ID} .primary[aria-busy="true"]::before {
+  content: ""; display: inline-block; width: 10px; height: 10px; margin: 0 6px -1px 0;
+  border: 2px solid #5e6b62; border-right-color: transparent; border-radius: 50%;
+  animation: tessapi-spin 0.7s linear infinite;
+}
+#${PANEL_ID} .quiet[aria-busy="true"] { color: #8a9387; text-decoration: none; }
+#${BUTTON_ID}[data-busy="true"] { cursor: progress; background: #d5d8d0; color: #8a9387; box-shadow: none; }
+#${BUTTON_ID}[data-busy="true"]::before {
+  content: ""; position: absolute; inset: -3px; border-radius: 50%;
+  border: 2.5px solid #8a9387; border-right-color: transparent; border-bottom-color: transparent;
+  animation: tessapi-spin 0.7s linear infinite;
+}
+@keyframes tessapi-spin { to { transform: rotate(360deg); } }
 `;
 
 type AnyEntry = any;
@@ -77,6 +93,12 @@ let panel: HTMLElement | null = null;
 let autoNotice: CompatResult | null = null;
 let autoBound = false;
 const triedKeys = new Set<string>();
+/** True from a panel action's click until its result has been shown for a moment. */
+let busy = false;
+/** Shortest time the busy state stays up, so it is seen. */
+const BUSY_MIN_MS = 500;
+/** Busy time kept after the action: clicks queued while the page was blocked arrive then. */
+const BUSY_AFTER_MS = 400;
 
 function ensureStyle(): void {
   if (document.getElementById(STYLE_ID)) return;
@@ -146,7 +168,33 @@ function render(): void {
   } else if (pending) {
     setStatus('새로 추가된 항목이 있습니다.', false);
   }
+  if (busy) {
+    install.disabled = true;
+    remove.disabled = true;
+  } else {
+    remove.disabled = false;
+  }
   applyButtonState(document.getElementById(BUTTON_ID));
+}
+
+/** Shows or clears the working state on the panel buttons and the toolbar button. */
+function showBusy(on: boolean, label?: HTMLButtonElement, text?: string): void {
+  busy = on;
+  const toolbar = document.getElementById(BUTTON_ID);
+  if (toolbar) {
+    if (on) toolbar.dataset.busy = 'true';
+    else delete toolbar.dataset.busy;
+  }
+  if (!panel) return;
+  for (const button of panel.querySelectorAll<HTMLButtonElement>('button')) {
+    button.disabled = on;
+    if (!on) button.removeAttribute('aria-busy');
+  }
+  if (on && label) {
+    label.setAttribute('aria-busy', 'true');
+    if (text) label.textContent = text;
+    setStatus('', false);
+  }
 }
 
 function buildPanel(): HTMLElement {
@@ -158,15 +206,31 @@ function buildPanel(): HTMLElement {
     `<h2><mark>tessapi</mark> v${COMPAT_VERSION}</h2>` +
     '<p class="status" aria-live="polite"></p>' +
     '<div class="row"><button type="button" class="quiet">빼기</button><button type="button" class="primary">넣기</button></div>';
-  const run = (action: typeof installCompat) => {
+  const run = (action: typeof installCompat, button: HTMLButtonElement, text: string) => {
+    if (busy) return;
     const E = entry();
     if (!E) return;
-    const result = action(E);
-    render();
-    setStatus(result.message, !result.ok);
+    const started = performance.now();
+    showBusy(true, button, text);
+    // Two frames: the working state is painted before the synchronous install blocks the page.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      let result: CompatResult;
+      try {
+        result = action(E);
+      } catch (error) {
+        result = { ok: false, message: `실패했습니다 (${(error as Error).message}).` };
+      }
+      setTimeout(() => {
+        showBusy(false);
+        render();
+        setStatus(result.message, !result.ok);
+      }, Math.max(BUSY_AFTER_MS, BUSY_MIN_MS - (performance.now() - started)));
+    }));
   };
-  el.querySelector('.primary')!.addEventListener('click', () => run(installCompat));
-  el.querySelector('.quiet')!.addEventListener('click', () => run(removeCompat));
+  const primary = el.querySelector<HTMLButtonElement>('.primary')!;
+  const quiet = el.querySelector<HTMLButtonElement>('.quiet')!;
+  primary.addEventListener('click', () => run(installCompat, primary, '넣는 중'));
+  quiet.addEventListener('click', () => run(removeCompat, quiet, '빼는 중'));
   // Keys typed into the panel stay out of the editor's shortcuts.
   el.addEventListener('keydown', (event) => event.stopPropagation());
   document.body.append(el);
@@ -204,7 +268,7 @@ function tryAutoUpgrade(): void {
       tryAutoUpgrade();
     });
   }
-  if (E.engine?.isState?.('run')) return;
+  if (busy || E.engine?.isState?.('run')) return;
   if (!E.scene?.getScenes?.()?.length || !E.scene?.selectedScene) return;
   const outdated = outdatedMothersOf(E);
   if (!outdated.length) {
@@ -217,7 +281,7 @@ function tryAutoUpgrade(): void {
   const result = upgradeCompat(E);
   if (!result) return;
   autoNotice = result.ok
-    ? { ...result, message: `v${COMPAT_VERSION}로 자동 업데이트했습니다. 저장해야 남습니다.` }
+    ? { ...result, message: `v${COMPAT_VERSION}로 자동 업데이트했습니다. 저장해야 적용됩니다.` }
     : result;
   applyButtonState(document.getElementById(BUTTON_ID));
 }

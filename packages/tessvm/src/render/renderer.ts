@@ -18,7 +18,7 @@ import {
   Text,
   Texture,
 } from 'pixi.js';
-import { stage, type Entity, type Picture, type Stroke, type Target } from '../runtime/model.ts';
+import { stage, strokeWidth, type Entity, type Picture, type Stroke, type Target } from '../runtime/model.ts';
 import type { Renderer } from '../runtime/engine.ts';
 import { buildMask } from '../collision/mask-image.ts';
 import type { AlphaMask } from '../collision/mask.ts';
@@ -1757,7 +1757,7 @@ export class PixiRenderer implements Renderer {
               ...state.strokes,
               {
                 color: state.color,
-                thickness: state.thickness,
+                thickness: strokeWidth(state),
                 opacity: state.opacity,
                 points: state.path,
                 fill: which === 'paint',
