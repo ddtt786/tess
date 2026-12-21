@@ -45,7 +45,7 @@ export function writeCompatTemplate(file: string): void {
 }
 
 if (import.meta.main) {
-  const out = process.argv[2] ?? path.resolve(import.meta.dirname, '../../assets/compat/tessvm-compat.eo');
+  const out = process.argv[2] ?? path.resolve(import.meta.dirname, '../../assets/tessapi/tessapi.eo');
   writeCompatTemplate(out);
-  console.log(`호환 템플릿: ${path.relative(process.cwd(), out)}`);
+  console.log(`tessapi 템플릿: ${path.relative(process.cwd(), out)}`);
 }

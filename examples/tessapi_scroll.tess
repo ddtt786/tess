@@ -1,4 +1,4 @@
-# Scroll test sample, without the vanilla compat object.
+# Scroll test sample, without tessapi.
 var SCROLL_Y as "$SCROLL_Y" = 0
 var SCROLL_X as "$SCROLL_X" = 0
 var 목표y = 0

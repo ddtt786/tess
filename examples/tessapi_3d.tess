@@ -1,4 +1,4 @@
-# 3D mouse-lock sample, without the vanilla compat object.
+# 3D mouse-lock sample, without tessapi.
 var TESSVM as "$TESSVM" = 0
 var M_LOCK as "$M_LOCK" = 0
 var DELTA_X as "$DELTA_X" = 0

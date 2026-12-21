@@ -1,7 +1,7 @@
 /**
  * @fileoverview Content script for Entry's editor (/ws).
  *
- * Loads the page-world script that adds the tessvm compat button. Nothing
+ * Loads the page-world script that adds the tessapi button. Nothing
  * else in the editor is changed.
  */
 import { api } from './browser.ts';

@@ -928,7 +928,7 @@ Tess 로 만든 작품과 템플릿으로 시작한 작품은 같은 id 를 갖�
 `compatNeedsRefresh` 로 감지해 단추 우측 상단에 파란 점을 표시하고, 패널에서 `추가하기`를 누르면
 새 항목까지 포함해 다시 설치한다.
 
-### 템플릿 `.eo` (`assets/compat/tessvm-compat.eo`)
+### 템플릿 `.eo` (`assets/tessapi/tessapi.eo`)
 
 확장 없이 `오브젝트 추가 → 파일 올리기` 로 넣는 마더. `build.ts` 가 `compat-eo.ts`
 (`buildTemplate` → `object/object.json` 하나, mtime 0 tar + gzip 9, 같은 입력이면 같은 바이트)

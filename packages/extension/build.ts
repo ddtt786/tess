@@ -49,7 +49,7 @@ const WORKSPACE_ENTRY = new Map(
 );
 const ZIP = path.join(ROOT, 'tessvm-extension.zip');
 /** Compat template object file for works edited without the extension. */
-const COMPAT_EO = path.resolve(ROOT, '../../assets/compat/tessvm-compat.eo');
+const COMPAT_EO = path.resolve(ROOT, '../../assets/tessapi/tessapi.eo');
 const CHROME_ZIP = path.join(ROOT, 'tessvm-extension-chrome.zip');
 const CRX = path.join(ROOT, 'tessvm-extension.crx');
 /** Signing key for the crx. The extension id is derived from it, so it stays put. */
@@ -383,7 +383,7 @@ const lines = [
   `확장을 만들었습니다: ${rel(DIST)} (크롬용) · ${rel(DIST_FIREFOX)} (파이어폭스용) (모듈 ${modules.size}개 · 내용 스크립트 ${flattened}개)`,
   `파이어폭스용 묶음: ${rel(ZIP)}`,
   `크롬용 묶음: ${rel(CHROME_ZIP)} (웹스토어에 올리는 것은 이 zip 입니다)`,
-  `호환 템플릿: ${rel(COMPAT_EO)}`,
+  `tessapi 템플릿: ${rel(COMPAT_EO)}`,
 ];
 if (process.argv.includes('--crx')) {
   const fresh = !fs.existsSync(CRX_KEY);

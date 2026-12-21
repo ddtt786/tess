@@ -10,9 +10,9 @@ import {
   mothersOf, outdatedMothersOf, removeCompat, upgradeCompat, type CompatResult,
 } from './compat.ts';
 
-const BUTTON_ID = 'tessvm-compat-button';
-const PANEL_ID = 'tessvm-compat-panel';
-const STYLE_ID = 'tessvm-compat-style';
+const BUTTON_ID = 'tessapi-button';
+const PANEL_ID = 'tessapi-panel';
+const STYLE_ID = 'tessapi-style';
 
 /** Pen-drawn `t`, the same face as the runner's swap button. */
 const T_ICON =

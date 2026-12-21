@@ -1,4 +1,4 @@
-# tessvm $ names sample, without the vanilla compat object.
+# tessvm $ names sample, without tessapi.
 var TESSVM as "$TESSVM" = 0
 var CLIPBOARD as "$CLIPBOARD" = "없음"
 var M_LOCK as "$M_LOCK" = 0
@@ -11,7 +11,7 @@ var 시점y = 0
 var 스크롤횟수 = 0
 
 project:
-  title "tessvm 호환 샘플"
+  title "tessapi 샘플"
 end
 
 scene "장면 1":
