@@ -15,16 +15,17 @@ import { TESSVM_MESSAGE_IDS, TESSVM_VARIABLE_IDS } from '@tess/core';
 
 /** Object name prefix that marks a mother; tessvm skips objects named or labelled this way. */
 export const COMPAT_PREFIX = 'tessvm 호환';
-export const COMPAT_VERSION = 1;
+export const COMPAT_VERSION = 2;
 export const COMPAT_OBJECT_NAME = `${COMPAT_PREFIX} v${COMPAT_VERSION}`;
 export const COMPAT_TABLE_NAME = COMPAT_PREFIX;
+const VERSION_RE = new RegExp(`^${COMPAT_PREFIX}\\s+v(\\d+)\\b`);
 
 /** Mouse-lock emulation: box half-size in stage units and edge turn rate per frame. */
 export const LOCK_BOX_X = 170;
 export const LOCK_BOX_Y = 95;
 export const LOCK_EDGE_GAIN = 0.2;
 
-/** Entry key codes. Arrows drive the wheel, backquote stands in for the middle button. */
+/** Entry key codes. Ctrl+arrows drive the wheel, backquote stands in for the middle button. */
 export const KEYS = { ctrl: 17, esc: 27, left: 37, up: 38, right: 39, down: 40, v: 86, middle: 192 } as const;
 
 /**
@@ -283,15 +284,26 @@ export function buildScript(b: CompatBindings, store: CompatStore, newId: () => 
     ]);
   }
   if (b.scrollY || b.scrollX || b.scroll) {
-    const wheel = (code: number, x: number, y: number) => [
-      onKey(code),
-      ...gate(),
-      ...(b.scrollX ? [setVar(b.scrollX, num(x))] : []),
-      ...(b.scrollY ? [setVar(b.scrollY, num(y))] : []),
-      ...(b.scroll ? [blk('message_cast', [b.scroll, null])] : []),
-    ];
-    stacks.push(wheel(KEYS.up, 0, 1), wheel(KEYS.down, 0, -1));
-    if (b.scrollX) stacks.push(wheel(KEYS.left, -1, 0), wheel(KEYS.right, 1, 0));
+    // Poll pressed keys instead of when_some_key_pressed: the editor skips key events with Ctrl held.
+    const combo = (code: number) => and(pressed(KEYS.ctrl), pressed(code));
+    const wheel = (code: number, x: number, y: number, opposite: number) => {
+      const target = x !== 0 ? b.scrollX : b.scrollY;
+      return starts(() => [
+        forever([
+          waitUntil(combo(code)),
+          ...(b.scrollX ? [setVar(b.scrollX, num(x))] : []),
+          ...(b.scrollY ? [setVar(b.scrollY, num(y))] : []),
+          ...(b.scroll ? [blk('message_cast', [b.scroll, null])] : []),
+          nextFrame(),
+          waitUntil(not(combo(code))),
+          ...(target ? [when(not(combo(opposite)), [setVar(target, num(0))])] : []),
+        ]),
+      ]);
+    };
+    stacks.push(...wheel(KEYS.up, 0, 1, KEYS.down), ...wheel(KEYS.down, 0, -1, KEYS.up));
+    if (b.scrollX) {
+      stacks.push(...wheel(KEYS.left, -1, 0, KEYS.right), ...wheel(KEYS.right, 1, 0, KEYS.left));
+    }
   }
   if (b.mouseLock) {
     stacks.push([onKey(KEYS.esc), ...gate(), setVar(b.mouseLock, num(0))]);
@@ -435,6 +447,32 @@ function usesAnswer(Entry: AnyEntry): boolean {
 export const isMother = (o: any): boolean =>
   isCompatName(o.name) || (o.objectType === 'textBox' && isCompatName(o.entity?.getText?.() ?? o.text));
 export const mothersOf = (Entry: AnyEntry): any[] => Entry.container.objects_.filter(isMother);
+
+/** Extracts the integer compat version from a mother's name or text, or null when unversioned. */
+export function motherVersionOf(o: AnyEntry): number | null {
+  const texts = [o.name, o.objectType === 'textBox' ? (o.entity?.getText?.() ?? o.text) : null];
+  for (const text of texts) {
+    if (typeof text !== 'string' || !isCompatName(text)) continue;
+    const match = VERSION_RE.exec(text);
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
+/** Existing mothers older than COMPAT_VERSION (including unversioned ones). */
+export const outdatedMothersOf = (Entry: AnyEntry): any[] =>
+  mothersOf(Entry).filter((o) => {
+    const version = motherVersionOf(o);
+    return version === null || version < COMPAT_VERSION;
+  });
+
+/** Replaces outdated compat mothers with COMPAT_VERSION. Returns null when no upgrade is needed. */
+export function upgradeCompat(Entry: AnyEntry): CompatResult | null {
+  if (Entry.engine?.isState?.('run')) return null;
+  if (!outdatedMothersOf(Entry).length) return null;
+  return installCompat(Entry);
+}
+
 export const compatTableOf = (Entry: AnyEntry): any =>
   Entry.playground.dataTable.tables.find((t: any) => t.name === COMPAT_TABLE_NAME) ?? null;
 

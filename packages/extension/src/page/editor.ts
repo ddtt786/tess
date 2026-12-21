@@ -6,7 +6,8 @@
  * objects (see compat.ts) in the project that is open.
  */
 import {
-  bindingsOf, COMPAT_VERSION, describe, hasWork, installCompat, mothersOf, removeCompat,
+  bindingsOf, COMPAT_VERSION, describe, hasWork, installCompat, motherVersionOf, mothersOf,
+  outdatedMothersOf, removeCompat, upgradeCompat, type CompatResult,
 } from './compat.ts';
 
 const BUTTON_ID = 'tessvm-compat-button';
@@ -28,6 +29,10 @@ const CSS = `
 #${BUTTON_ID} svg { width: 26px; height: 26px; margin: 3px; display: block; }
 #${BUTTON_ID}:hover { color: #16b884; }
 #${BUTTON_ID}[aria-expanded="true"] { box-shadow: 0 0 0 3px rgb(22 215 153 / 55%); }
+#${BUTTON_ID}[data-updated="true"]::after {
+  content: ""; position: absolute; top: 1px; right: 1px; width: 8px; height: 8px;
+  border-radius: 50%; background: #16d799; border: 1.5px solid #fff;
+}
 #${PANEL_ID} {
   position: fixed; z-index: 10001; width: 260px; box-sizing: border-box; padding: 14px 16px 12px;
   background: #fbfaf4; color: #1e2b24; border: 1.5px solid #1e2b24; border-radius: 6px 9px 7px 8px;
@@ -66,6 +71,9 @@ function findPrint(): HTMLElement | null {
 }
 
 let panel: HTMLElement | null = null;
+let autoNotice: CompatResult | null = null;
+let autoBound = false;
+const triedKeys = new Set<string>();
 
 function ensureStyle(): void {
   if (document.getElementById(STYLE_ID)) return;
@@ -138,6 +146,7 @@ function buildPanel(): HTMLElement {
 }
 
 function togglePanel(button: HTMLElement): void {
+  tryAutoUpgrade();
   panel ??= buildPanel();
   if (!panel.hidden) {
     closePanel();
@@ -147,8 +156,44 @@ function togglePanel(button: HTMLElement): void {
   panel.style.top = `${Math.round(box.bottom + 8)}px`;
   panel.style.left = `${Math.round(Math.max(8, Math.min(box.left - 140, innerWidth - 328)))}px`;
   render();
+  if (autoNotice) {
+    setStatus(autoNotice.message, !autoNotice.ok);
+    autoNotice = null;
+    delete button.dataset.updated;
+    button.title = 'tessvm 호환';
+  }
   panel.hidden = false;
   button.setAttribute('aria-expanded', 'true');
+}
+
+/** Upgrades existing outdated compat mothers once per project load. */
+function tryAutoUpgrade(): void {
+  const E = entry();
+  if (!E) return;
+  if (!autoBound && typeof E.addEventListener === 'function') {
+    autoBound = true;
+    E.addEventListener('loadComplete', () => {
+      triedKeys.clear();
+      tryAutoUpgrade();
+    });
+  }
+  if (E.engine?.isState?.('run')) return;
+  if (!E.scene?.getScenes?.()?.length || !E.scene?.selectedScene) return;
+  const outdated = outdatedMothersOf(E);
+  if (!outdated.length) return;
+  const key = outdated.map((o: AnyEntry) => `${o.id}:${motherVersionOf(o) ?? 'none'}`).sort().join('|');
+  if (triedKeys.has(key)) return;
+  triedKeys.add(key);
+  const result = upgradeCompat(E);
+  if (!result) return;
+  autoNotice = result.ok
+    ? { ...result, message: `v${COMPAT_VERSION}로 자동 업데이트했습니다. 저장해야 남습니다.` }
+    : result;
+  const button = document.getElementById(BUTTON_ID);
+  if (button) {
+    button.dataset.updated = 'true';
+    button.title = result.ok ? 'tessvm 호환 (자동 업데이트됨 · 저장 필요)' : 'tessvm 호환 (자동 업데이트 실패)';
+  }
 }
 
 /** Puts the button back in front of the print button whenever the toolbar is rebuilt. */
@@ -163,7 +208,10 @@ function place(): void {
   if (!existing) {
     button.id = BUTTON_ID;
     button.type = 'button';
-    button.title = 'tessvm 호환';
+    button.title = autoNotice
+      ? (autoNotice.ok ? 'tessvm 호환 (자동 업데이트됨 · 저장 필요)' : 'tessvm 호환 (자동 업데이트 실패)')
+      : 'tessvm 호환';
+    if (autoNotice) button.dataset.updated = 'true';
     button.setAttribute('aria-label', 'tessvm 호환');
     button.setAttribute('aria-expanded', 'false');
     button.innerHTML = T_ICON;
@@ -192,7 +240,9 @@ new MutationObserver(() => {
   requestAnimationFrame(() => {
     queued = false;
     place();
+    tryAutoUpgrade();
   });
 }).observe(document.documentElement, { childList: true, subtree: true });
 place();
+tryAutoUpgrade();
 

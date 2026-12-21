@@ -798,7 +798,7 @@ tessvm 이 없는 엔트리에서도 `$` 변수 작품이 **대략 같게** 돌�
 
 ### 넣는 것
 
-- 장면마다 **숨은 글상자 하나** (`tessvm 호환 v1`, 마더). 오브젝트 목록 **맨 아래**에 넣는다.
+- 장면마다 **숨은 글상자 하나** (`tessvm 호환 v2`, 마더). 오브젝트 목록 **맨 아래**에 넣는다.
   엔트리는 작품을 열거나 장면을 바꿀 때 목록 첫 오브젝트를 고르므로 위에 두면 마더 블록이
   먼저 열리고, 아래에 두면 매 틱 마지막에 돌아 입력이 다음 틱에 보인다(1프레임 늦음).
 - 테이블 하나 (`tessvm 호환`). **변수·리스트·신호·함수는 만들지 않는다.** 블록은 작품에 이미
@@ -843,7 +843,7 @@ tessvm 이 없는 엔트리에서도 `$` 변수 작품이 **대략 같게** 돌�
 | `$CLIPBOARD` 붙여넣기 | `ctrl` 과 `v` 가 **눌려 있는지**(`is_press_some_key`) 매 틱 본다 → 물어보기 → 기준과 변수에 쓴다. 차트는 열지 않는다 |
 | `$MOUSE_LOCK` + `$DELTA_X/Y` | 켜진 첫 틱에 이전 좌표를 잡고, `Δ = (현재−이전) + 넘침×0.2`. 넘침 = 상자(±170, ±95) 밖으로 나간 만큼, 가장자리에서 0 이라 이어진다. 꺼지면 델타 0. `Esc` 로 0 |
 | `$MOUSE_BUTTONS`/`$M_BUTTONS` | 아래 참고. 모든 별칭을 같이 바꾼다 |
-| `$SCROLL_Y`/`$SCROLL_X`/`$SCROLL` | ↑ +1, ↓ −1 (`$SCROLL_X` 가 있으면 ← −1, → +1), 신호를 보낸다. tessvm 처럼 값은 다음 입력까지 남는다 |
+| `$SCROLL_Y`/`$SCROLL_X`/`$SCROLL` | Ctrl+↑ +1, Ctrl+↓ −1 (`$SCROLL_X` 가 있으면 Ctrl+← −1, Ctrl+→ +1), 신호를 보낸다. 한 틱 유지 후 조합을 떼고 반대 조합이 안 눌렸을 때 해당 축을 0 으로 되돌린다(편집기가 Ctrl 키 이벤트를 막아 `is_press_some_key` 로 폴링) |
 | `$CURSOR` | 없음 |
 
 붙여넣기에 키 이벤트를 쓰지 않는 이유: `engine.captureKeyEvent` 는 편집기(`workspace`)에서
@@ -874,7 +874,7 @@ Ctrl 이 눌린 키를 작품으로 보내지 않는다. `Entry.pressedKeys` 는
 `runtime/engine.ts` 의 `isCompatObject` — 이름·글(`text`, `entity.text`) 중 하나가
 `tessvm 호환` 으로 시작하는 글상자는 컴파일할 때 스크립트를 비운다. tessvm 은 같은 일을
 스스로 하므로 마더가 돌면 안 된다. 글로도 보는 것은 `.eo` 로 들어온 글상자 이름이 `글상자` 로
-바뀌기 때문이다(마더는 글을 `tessvm 호환 v1` 로 둔다).
+바뀌기 때문이다(마더는 글을 `tessvm 호환 v2` 로 둔다).
 
 **고정 id.** `@tess/core` 의 `tessvm-names.ts` — `$` 전역 변수는 `tessvm-<이름>`
 (`$CLIPBOARD` → `tessvm-CLIPBOARD`), `$SCROLL` 신호는 `tessvm-SCROLL`. 컴파일러
@@ -892,6 +892,10 @@ Tess 로 만든 작품과 템플릿으로 시작한 작품은 같은 id 를 갖�
 마더는 이름 또는 글로 알아보므로(`isMother`) 템플릿으로 넣은 마더도 다시 넣기·빼기 대상이고,
 그때 템플릿 상태 변수(id `tessvm-state-*`)도 `VariableContainer.removeVariable` 로 지운다
 (되돌리기에 쌓이지 않는 쪽, `removeLocalVariables` 가 쓰는 것). 스냅숏은 이 변수를 뺀다.
+구버전 마더(`motherVersionOf` 가 `null` 이거나 `COMPAT_VERSION` 미만)가 이미 들어 있으면
+만들기 화면 로드 및 `loadComplete` 시 `upgradeCompat` 으로 자동 교체하고, 단추 우측 상단에
+초록 점을 표시해 패널을 열 때 `저장해야 남습니다` 안내를 보여 준다(실행 중이거나 최신/상위 버전이면
+건드리지 않고, 같은 대상 ID·버전 조합의 실패는 반복 시도하지 않는다).
 
 ### 템플릿 `.eo` (`assets/compat/tessvm-compat.eo`)
 

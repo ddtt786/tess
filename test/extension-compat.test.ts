@@ -5,7 +5,8 @@ import { compileProject } from '@tess/compiler';
 import { BLOCK_PARAM_COUNTS } from '../packages/compiler/src/block-params.ts';
 import { Vm, type EntryProjectLike } from '@tess/vm';
 import {
-  buildObject, buildScript, buildTable, buildTemplate, COMPAT_OBJECT_NAME, describe, hasWork, STATE_ID_PREFIX,
+  buildObject, buildScript, buildTable, buildTemplate, COMPAT_OBJECT_NAME, COMPAT_VERSION, describe,
+  hasWork, motherVersionOf, outdatedMothersOf, STATE_ID_PREFIX, upgradeCompat,
   type CompatBindings, type EntryBlock,
 } from '../packages/extension/src/page/compat.ts';
 import { TESSVM_VARIABLE_IDS } from '@tess/core';
@@ -52,17 +53,82 @@ test('mother script uses known block shapes and binds only the given ids', () =>
     assert.ok(referenced.has(id), `missing reference ${id}`);
   }
   const heads = script.map((stack) => stack[0]!.type);
-  assert.deepEqual(heads.filter((type) => type === 'when_run_button_click').length, 2);
-  assert.deepEqual(heads.filter((type) => type === 'when_scene_start').length, 2);
+  assert.deepEqual(heads.filter((type) => type === 'when_run_button_click').length, 6);
+  assert.deepEqual(heads.filter((type) => type === 'when_scene_start').length, 6);
   assert.ok(heads.includes('mouse_clicked') && heads.includes('mouse_click_cancled'));
 });
+
+function assertCtrlKeyCombo(expr: EntryBlock, key: string): void {
+  assert.equal(expr.type, 'boolean_and_or');
+  assert.equal(expr.params[1], 'AND');
+  const left = expr.params[0] as EntryBlock;
+  const right = expr.params[2] as EntryBlock;
+  assert.equal(left.type, 'is_press_some_key');
+  assert.equal(left.params[0], '17');
+  assert.equal(right.type, 'is_press_some_key');
+  assert.equal(right.params[0], key);
+}
 
 test('only the names a work uses get scripts', () => {
   assert.equal(hasWork(NONE), false);
   assert.equal(hasWork({ ...NONE, mouseLock: 'id-vLock' }), false);
   const scroll = buildScript({ ...NONE, scrollY: 'id-vSy' }, { kind: 'table', tableId: 'tbl' }, counter());
-  assert.deepEqual(scroll.map((stack) => stack[0]!.params[1]), ['38', '40']);
+  assert.deepEqual(
+    scroll.map((stack) => stack[0]!.type),
+    ['when_run_button_click', 'when_scene_start', 'when_run_button_click', 'when_scene_start'],
+  );
+  const keys = scroll
+    .filter((stack) => stack[0]!.type === 'when_run_button_click')
+    .map((stack) => ((stack[1]!.statements[0]![0]!.params[0] as EntryBlock).params[2] as EntryBlock).params[0]);
+  assert.deepEqual(keys, ['38', '40']);
   assert.deepEqual(describe({ ...NONE, clipboard: 'id-vClip', scroll: 'm' }, (id) => `$${id}`), ['$id-vClip', '$SCROLL']);
+});
+
+test('scroll stacks poll Ctrl+arrow and reset the axis variable to 0 after release', () => {
+  const scroll = buildScript(
+    { ...NONE, scrollX: 'id-vSx', scrollY: 'id-vSy', scroll: 'id-mScroll' },
+    { kind: 'table', tableId: 'tbl' },
+    counter(),
+  );
+  const expected: Array<[string, string, string, string]> = [
+    ['38', '40', 'id-vSy', '1'],
+    ['40', '38', 'id-vSy', '-1'],
+    ['37', '39', 'id-vSx', '-1'],
+    ['39', '37', 'id-vSx', '1'],
+  ];
+  const starts = scroll.filter((stack) => stack[0]!.type === 'when_run_button_click');
+  assert.equal(scroll.length, expected.length * 2);
+  assert.equal(starts.length, expected.length);
+  for (let i = 0; i < expected.length; i++) {
+    const [key, opposite, target, value] = expected[i]!;
+    const body = starts[i]![1]!.statements[0]!;
+    assert.equal(starts[i]![1]!.type, 'repeat_inf');
+    assert.equal(body[0]!.type, 'wait_until_true');
+    assertCtrlKeyCombo(body[0]!.params[0] as EntryBlock, key);
+    const setTarget = body.find((b) => b.type === 'set_variable' && b.params[0] === target);
+    assert.equal((setTarget?.params[1] as EntryBlock).params[0], value);
+    const releaseIdx = body.findIndex((b, idx) => idx > 0 && b.type === 'wait_until_true');
+    assert.ok(releaseIdx > 0);
+    assert.equal(body[releaseIdx - 1]!.type, 'wait_second');
+    const released = body[releaseIdx]!.params[0] as EntryBlock;
+    assert.equal(released.type, 'boolean_not');
+    assertCtrlKeyCombo(released.params[1] as EntryBlock, key);
+    const resetIf = body[releaseIdx + 1]!;
+    assert.equal(resetIf.type, '_if');
+    const oppReleased = resetIf.params[0] as EntryBlock;
+    assert.equal(oppReleased.type, 'boolean_not');
+    assertCtrlKeyCombo(oppReleased.params[1] as EntryBlock, opposite);
+    const resetSet = resetIf.statements[0]![0]!;
+    assert.equal(resetSet.type, 'set_variable');
+    assert.equal(resetSet.params[0], target);
+    assert.equal((resetSet.params[1] as EntryBlock).params[0], '0');
+  }
+
+  const msgOnly = buildScript({ ...NONE, scroll: 'id-mScroll' }, { kind: 'table', tableId: 'tbl' }, counter());
+  for (const stack of msgOnly) {
+    const body = stack[1]!.statements[0]!;
+    assert.ok(!body.some((b) => b.type === '_if'));
+  }
 });
 
 test('compat table keeps every state cell non-empty', () => {
@@ -149,4 +215,35 @@ end`, { path: 'ids.tess' });
   assert.equal(project.variables.find((v) => v.name === '$CLIPBOARD')!.id, 'tessvm-CLIPBOARD');
   assert.notEqual(project.variables.find((v) => v.name === 'score')!.id.slice(0, 7), 'tessvm-');
   assert.equal(project.messages.find((m) => m.name === '$SCROLL')!.id, 'tessvm-SCROLL');
+});
+
+test('motherVersionOf and outdatedMothersOf detect older and unversioned mothers', () => {
+  const v1 = { id: 'm1', name: 'tessvm 호환 v1', objectType: 'textBox', text: 'tessvm 호환 v1' };
+  const v1Dup = { id: 'm2', name: 'tessvm 호환 v1 (1)', objectType: 'textBox', text: 'tessvm 호환 v1' };
+  const eoV1 = { id: 'm3', name: '글상자', objectType: 'textBox', entity: { getText: () => 'tessvm 호환 v1' } };
+  const unversioned = { id: 'm4', name: 'tessvm 호환', objectType: 'textBox', text: 'tessvm 호환' };
+  const current = { id: 'm5', name: COMPAT_OBJECT_NAME, objectType: 'textBox', text: COMPAT_OBJECT_NAME };
+  const newer = { id: 'm6', name: `tessvm 호환 v${COMPAT_VERSION + 1}`, objectType: 'textBox', text: `tessvm 호환 v${COMPAT_VERSION + 1}` };
+  const ordinary = { id: 'o1', name: 'ordinary', objectType: 'sprite', text: '' };
+
+  assert.equal(motherVersionOf(v1), 1);
+  assert.equal(motherVersionOf(v1Dup), 1);
+  assert.equal(motherVersionOf(eoV1), 1);
+  assert.equal(motherVersionOf(unversioned), null);
+  assert.equal(motherVersionOf(current), COMPAT_VERSION);
+  assert.equal(motherVersionOf(newer), COMPAT_VERSION + 1);
+
+  const fakeEntry = {
+    container: { objects_: [v1, v1Dup, eoV1, unversioned, current, newer, ordinary] },
+    engine: { isState: () => false },
+  };
+  assert.deepEqual(outdatedMothersOf(fakeEntry).map((o) => o.id), ['m1', 'm2', 'm3', 'm4']);
+  assert.equal(upgradeCompat({
+    container: { objects_: [current, newer, ordinary] },
+    engine: { isState: () => false },
+  }), null);
+  assert.equal(upgradeCompat({
+    ...fakeEntry,
+    engine: { isState: (state: string) => state === 'run' },
+  }), null);
 });
