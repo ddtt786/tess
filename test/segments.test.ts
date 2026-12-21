@@ -49,6 +49,12 @@ test('점이 모자란 획은 건너뛰고 세지 않는다', () => {
   assert.deepEqual([...positions.slice(0, 8)], [0, 1, 2, 1, 2, -1, 0, -1]);
 });
 
+test('굵기가 0 이하인 획은 아무것도 쓰지 않는다', () => {
+  const positions = new Float32Array(8);
+  assert.equal(writeQuads([line([0, 0, 10, 0], { thickness: 0 })], 0, 1, 0, positions), 0);
+  assert.equal(writeQuads([line([0, 0, 10, 0], { thickness: -2 })], 0, 1, -2, positions), 0);
+});
+
 test('사각형마다 삼각형 두 개가 같은 차례로 나온다', () => {
   assert.deepEqual([...quadIndices(2)], [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
 });

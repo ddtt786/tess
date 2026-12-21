@@ -172,7 +172,8 @@ const KEPT = 2;
 
 /** `abcdef` → `ab****`, the way playentry shows someone else's id. */
 /** Name prefix of the objects that emulate tessvm's `$` names in vanilla Entry. */
-export const COMPAT_OBJECT_PREFIX = 'tessvm 호환';
+export const COMPAT_OBJECT_PREFIX = 'tessapi';
+const LEGACY_COMPAT_OBJECT_PREFIX = 'tessvm 호환';
 
 /**
  * A vanilla-compat object; tessvm itself provides what its blocks emulate, so they never run here.
@@ -180,7 +181,9 @@ export const COMPAT_OBJECT_PREFIX = 'tessvm 호환';
  */
 export function isCompatObject(raw: { name?: unknown; objectType?: unknown; text?: unknown; entity?: unknown }): boolean {
   if (raw.objectType !== 'textBox') return false;
-  const marked = (value: unknown) => typeof value === 'string' && value.startsWith(COMPAT_OBJECT_PREFIX);
+  const marked = (value: unknown) =>
+    typeof value === 'string' &&
+    (value.startsWith(COMPAT_OBJECT_PREFIX) || value.startsWith(LEGACY_COMPAT_OBJECT_PREFIX));
   return marked(raw.name) || marked(raw.text) || marked((raw.entity as { text?: unknown } | undefined)?.text);
 }
 

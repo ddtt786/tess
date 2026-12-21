@@ -1918,7 +1918,7 @@ export class PixiRenderer implements Renderer {
     const ink = usableColor(style.color) ?? { color: 0x000000, alpha: 1 };
     if (style.fill) {
       graphics.fill({ color: ink.color, alpha: ink.alpha });
-    } else {
+    } else if (style.thickness > 0) {
       graphics.stroke({
         width: style.thickness,
         color: ink.color,

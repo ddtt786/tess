@@ -5,8 +5,8 @@ import { compileProject } from '@tess/compiler';
 import { BLOCK_PARAM_COUNTS } from '../packages/compiler/src/block-params.ts';
 import { Vm, type EntryProjectLike } from '@tess/vm';
 import {
-  buildObject, buildScript, buildTable, buildTemplate, COMPAT_OBJECT_NAME, COMPAT_VERSION, describe,
-  hasWork, motherVersionOf, outdatedMothersOf, STATE_ID_PREFIX, upgradeCompat,
+  buildObject, buildScript, buildTable, buildTemplate, COMPAT_OBJECT_NAME, COMPAT_PREFIX, COMPAT_VERSION,
+  compatNeedsRefresh, describe, hasWork, motherVersionOf, outdatedMothersOf, STATE_ID_PREFIX, upgradeCompat,
   type CompatBindings, type EntryBlock,
 } from '../packages/extension/src/page/compat.ts';
 import { TESSVM_VARIABLE_IDS } from '@tess/core';
@@ -134,6 +134,8 @@ test('scroll stacks poll Ctrl+arrow and reset the axis variable to 0 after relea
 test('compat table keeps every state cell non-empty', () => {
   const table = buildTable('tbl', 'row');
   assert.ok(table.fields.every((field) => field !== ''));
+  assert.ok(table.fields.slice(0, 2).every((field) => field.trim() === ''));
+  assert.notEqual(table.fields[0], table.fields[1]);
   assert.ok(table.data[0]!.value.slice(1).every((value) => value !== ''));
 });
 
@@ -172,6 +174,7 @@ end`, { path: 'compat.tess' });
     return Number(vm.variables.find((variable) => variable.name === 'score')!.getValue());
   };
   assert.equal(run(COMPAT_OBJECT_NAME), 0);
+  assert.equal(run('tessvm 호환 v1'), 0);
   assert.equal(run('ordinary'), 5);
 });
 
@@ -246,4 +249,58 @@ test('motherVersionOf and outdatedMothersOf detect older and unversioned mothers
     ...fakeEntry,
     engine: { isState: (state: string) => state === 'run' },
   }), null);
+});
+
+test('compatNeedsRefresh detects newly added bindings, scenes, and missing table', () => {
+  assert.equal(COMPAT_PREFIX, 'tessapi');
+  const makeVar = (id: string, name: string) => ({ id_: id, name_: name, object_: null });
+  const makeEntry = (
+    vars: Array<{ id_: string; name_: string; object_: null }>,
+    messages: Array<{ id: string; name: string }>,
+    mothers: Array<{ id: string; scene: string; script: unknown }>,
+    scenes: string[],
+    tables: Array<{ name: string }>,
+  ) => ({
+    variableContainer: { variables_: vars, messages_: messages },
+    container: {
+      objects_: mothers.map((m) => ({
+        id: m.id,
+        name: COMPAT_OBJECT_NAME,
+        objectType: 'textBox',
+        text: COMPAT_OBJECT_NAME,
+        scene: m.scene,
+        script: m.script,
+      })),
+    },
+    scene: { getScenes: () => scenes },
+    playground: { dataTable: { tables } },
+  });
+
+  const baseVars = [makeVar('id-clip', '$CLIPBOARD')];
+  const baseScript = buildScript(
+    { ...NONE, clipboard: 'id-clip' },
+    { kind: 'table', tableId: 'tbl' },
+    counter(),
+  );
+  const tbl = { name: COMPAT_PREFIX };
+
+  assert.equal(compatNeedsRefresh(makeEntry(baseVars, [], [{ id: 'm1', scene: 's1', script: JSON.stringify(baseScript) }], ['s1'], [tbl])), false);
+  // Missing copy table for $CLIPBOARD.
+  assert.equal(compatNeedsRefresh(makeEntry(baseVars, [], [{ id: 'm1', scene: 's1', script: JSON.stringify(baseScript) }], ['s1'], [])), true);
+  // Legacy table name is still accepted.
+  assert.equal(compatNeedsRefresh(makeEntry(baseVars, [], [{ id: 'm1', scene: 's1', script: JSON.stringify(baseScript) }], ['s1'], [{ name: 'tessvm 호환' }])), false);
+  // Newly added scene without a mother.
+  assert.equal(compatNeedsRefresh(makeEntry(baseVars, [], [{ id: 'm1', scene: 's1', script: JSON.stringify(baseScript) }], ['s1', 's2'], [tbl])), true);
+  // Newly added $SCROLL_Y variable.
+  assert.equal(compatNeedsRefresh(makeEntry([...baseVars, makeVar('id-sy', '$SCROLL_Y')], [], [{ id: 'm1', scene: 's1', script: JSON.stringify(baseScript) }], ['s1'], [tbl])), true);
+  // Newly added $SCROLL signal.
+  assert.equal(compatNeedsRefresh(makeEntry(baseVars, [{ id: 'id-scroll', name: '$SCROLL' }], [{ id: 'm1', scene: 's1', script: JSON.stringify(baseScript) }], ['s1'], [tbl])), true);
+  // $DELTA_X without $M_LOCK is inactive and should not trigger refresh.
+  assert.equal(compatNeedsRefresh(makeEntry([...baseVars, makeVar('id-dx', '$DELTA_X')], [], [{ id: 'm1', scene: 's1', script: JSON.stringify(baseScript) }], ['s1'], [tbl])), false);
+  // Live Entry.Code script shape via getBlockList(false).
+  const liveBlocks: EntryBlock[] = [];
+  walk(baseScript, (b) => liveBlocks.push(b));
+  const liveScript = { getBlockList: () => liveBlocks };
+  assert.equal(compatNeedsRefresh(makeEntry(baseVars, [], [{ id: 'm1', scene: 's1', script: liveScript }], ['s1'], [tbl])), false);
+  assert.equal(compatNeedsRefresh(makeEntry([...baseVars, makeVar('id-btn', '$M_BUTTONS')], [], [{ id: 'm1', scene: 's1', script: liveScript }], ['s1'], [tbl])), true);
 });

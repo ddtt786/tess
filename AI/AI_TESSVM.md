@@ -1067,6 +1067,10 @@ createjs 기본값에 맡깁니다 — 기본값이 `butt` 끝과 `miter` 모서
 건드리지만, `붓의 투명도` 두 블록은 `sprite.brush` 와 `sprite.paint` 를 둘 다 바꿉니다
 (`block_brush.js` 의 `set_brush_tranparency` · `change_brush_transparency`).
 
+**굵기 정하기는 1 이하를 자르지 않습니다.** 엔트리의 `set_thickness` 는 `brush.thickness = thickness`
+그대로 두며(`change_thickness` 만 1 미만에서 1 로 올립니다), `ops.setThickness` 도
+이를 따릅니다. 0 이하 굵기는 `writeQuads` 와 `tracePenGroup` 에서 그리지 않습니다.
+
 **투명한 붓은 겹쳐도 진해지지 않습니다.** 엔트리는 색·굵기·투명도가 바뀔 때까지 하나의
 캔버스 경로에 계속 이어 그리고 그 경로를 **한 번에** 칠합니다(`endStroke` →
 `beginStroke`). 그래서 그 무리 안에서는 스스로 교차하든, `그리기 멈추기` 뒤에 다시
@@ -2099,7 +2103,7 @@ playentry 의 `__NEXT_DATA__` 에서 읽어 넘깁니다(AI_EXTENSION.md).
 | `$SCROLL_X/Y` | 읽기 | 그 프레임의 휠 이동량 (칸 수)                       |
 | `$SCROLL`     | 신호 | 휠을 굴린 프레임마다 한 번                          |
 
-바닐라 엔트리에서 이 이름들을 흉내 내는 **호환 오브젝트**(이름 또는 글이 `tessvm 호환` 으로
+바닐라 엔트리에서 이 이름들을 흉내 내는 **호환 오브젝트**(이름 또는 글이 `tessapi` 또는 기존 `tessvm 호환` 으로
 시작하는 숨은 글상자, 확장의 만들기 화면 단추나 `assets/compat/tessvm-compat.eo` 템플릿이
 넣는다 — AI_EXTENSION §8)는 tessvm 이 컴파일할 때 스크립트를 비웁니다(`isCompatObject`).
 같은 일을 tessvm 이 직접 하기 때문입니다. 컴파일러는 전역 `$` 변수와 `$SCROLL` 신호에 고정

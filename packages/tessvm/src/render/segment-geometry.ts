@@ -23,6 +23,9 @@ export function writeQuads(
   thickness: number,
   positions: Float32Array,
 ): number {
+  if (thickness <= 0) {
+    return 0;
+  }
   const half = thickness / 2;
   let count = 0;
   for (let at = from; at < to; at += 1) {

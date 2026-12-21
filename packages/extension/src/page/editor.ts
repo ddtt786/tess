@@ -1,13 +1,13 @@
 /**
  * @fileoverview Page-world script for Entry's editor (/ws).
  *
- * Puts a "tessvm 호환" button left of the toolbar's print button. The button
+ * Puts a "tessapi" button left of the toolbar's print button. The button
  * opens a small panel that installs, refreshes or removes the vanilla-compat
  * objects (see compat.ts) in the project that is open.
  */
 import {
-  bindingsOf, COMPAT_VERSION, describe, hasWork, installCompat, motherVersionOf, mothersOf,
-  outdatedMothersOf, removeCompat, upgradeCompat, type CompatResult,
+  bindingsOf, COMPAT_VERSION, compatNeedsRefresh, hasWork, installCompat, motherVersionOf,
+  mothersOf, outdatedMothersOf, removeCompat, upgradeCompat, type CompatResult,
 } from './compat.ts';
 
 const BUTTON_ID = 'tessvm-compat-button';
@@ -29,10 +29,13 @@ const CSS = `
 #${BUTTON_ID} svg { width: 26px; height: 26px; margin: 3px; display: block; }
 #${BUTTON_ID}:hover { color: #16b884; }
 #${BUTTON_ID}[aria-expanded="true"] { box-shadow: 0 0 0 3px rgb(22 215 153 / 55%); }
-#${BUTTON_ID}[data-updated="true"]::after {
+#${BUTTON_ID}[data-updated="true"]::after,
+#${BUTTON_ID}[data-pending="true"]::after {
   content: ""; position: absolute; top: 1px; right: 1px; width: 8px; height: 8px;
-  border-radius: 50%; background: #16d799; border: 1.5px solid #fff;
+  border-radius: 50%; border: 1.5px solid #fff;
 }
+#${BUTTON_ID}[data-updated="true"]::after { background: #16d799; }
+#${BUTTON_ID}[data-pending="true"]::after { background: #4f80ff; }
 #${PANEL_ID} {
   position: fixed; z-index: 10001; width: 260px; box-sizing: border-box; padding: 14px 16px 12px;
   background: #fbfaf4; color: #1e2b24; border: 1.5px solid #1e2b24; border-radius: 6px 9px 7px 8px;
@@ -96,29 +99,54 @@ function setStatus(text: string, error: boolean): void {
   status.classList.toggle('is-error', error);
 }
 
+function applyButtonState(button: HTMLElement | null): void {
+  if (!button) return;
+  if (autoNotice) {
+    delete button.dataset.pending;
+    button.dataset.updated = 'true';
+    button.title = autoNotice.ok
+      ? 'tessapi (자동 업데이트됨 · 저장 필요)'
+      : 'tessapi (자동 업데이트 실패)';
+    return;
+  }
+  delete button.dataset.updated;
+  const E = entry();
+  const pending = Boolean(E && !E.engine?.isState?.('run') && compatNeedsRefresh(E));
+  if (pending) {
+    button.dataset.pending = 'true';
+    button.title = 'tessapi (새 항목 감지됨 · 눌러서 추가)';
+  } else {
+    delete button.dataset.pending;
+    button.title = 'tessapi';
+  }
+}
+
 /** Fills the panel for the project as it is now. */
 function render(): void {
   if (!panel) return;
   const E = entry();
-  const names = panel.querySelector('.names')!;
   const install = panel.querySelector<HTMLButtonElement>('.primary')!;
   const remove = panel.querySelector<HTMLButtonElement>('.quiet')!;
   setStatus('', false);
   if (!E) {
-    names.textContent = '';
     install.disabled = true;
     remove.hidden = true;
     setStatus('엔트리 편집기를 찾지 못했습니다.', true);
     return;
   }
   const bindings = bindingsOf(E);
-  const label = (id: string) => E.variableContainer.getVariable(id)?.name_ ?? id;
-  const found = describe(bindings, label);
-  names.textContent = found.length ? found.join(' · ') : '호환할 $ 변수가 없습니다.';
+  const usable = hasWork(bindings);
   const installed = mothersOf(E).length > 0;
-  install.disabled = !hasWork(bindings);
-  install.textContent = installed ? '다시 넣기' : '넣기';
+  const pending = installed && compatNeedsRefresh(E);
+  install.disabled = !usable;
+  install.textContent = installed ? (pending ? '추가하기' : '다시 넣기') : '넣기';
   remove.hidden = !installed;
+  if (!usable) {
+    setStatus('호환할 $ 변수가 없습니다.', false);
+  } else if (pending) {
+    setStatus('새로 추가된 항목이 있습니다.', false);
+  }
+  applyButtonState(document.getElementById(BUTTON_ID));
 }
 
 function buildPanel(): HTMLElement {
@@ -127,8 +155,8 @@ function buildPanel(): HTMLElement {
   el.hidden = true;
   el.setAttribute('role', 'dialog');
   el.innerHTML =
-    `<h2><mark>tessvm 호환</mark> v${COMPAT_VERSION}</h2>` +
-    '<p class="names"></p><p class="status" aria-live="polite"></p>' +
+    `<h2><mark>tessapi</mark> v${COMPAT_VERSION}</h2>` +
+    '<p class="status" aria-live="polite"></p>' +
     '<div class="row"><button type="button" class="quiet">빼기</button><button type="button" class="primary">넣기</button></div>';
   const run = (action: typeof installCompat) => {
     const E = entry();
@@ -159,8 +187,7 @@ function togglePanel(button: HTMLElement): void {
   if (autoNotice) {
     setStatus(autoNotice.message, !autoNotice.ok);
     autoNotice = null;
-    delete button.dataset.updated;
-    button.title = 'tessvm 호환';
+    applyButtonState(button);
   }
   panel.hidden = false;
   button.setAttribute('aria-expanded', 'true');
@@ -180,7 +207,10 @@ function tryAutoUpgrade(): void {
   if (E.engine?.isState?.('run')) return;
   if (!E.scene?.getScenes?.()?.length || !E.scene?.selectedScene) return;
   const outdated = outdatedMothersOf(E);
-  if (!outdated.length) return;
+  if (!outdated.length) {
+    applyButtonState(document.getElementById(BUTTON_ID));
+    return;
+  }
   const key = outdated.map((o: AnyEntry) => `${o.id}:${motherVersionOf(o) ?? 'none'}`).sort().join('|');
   if (triedKeys.has(key)) return;
   triedKeys.add(key);
@@ -189,11 +219,7 @@ function tryAutoUpgrade(): void {
   autoNotice = result.ok
     ? { ...result, message: `v${COMPAT_VERSION}로 자동 업데이트했습니다. 저장해야 남습니다.` }
     : result;
-  const button = document.getElementById(BUTTON_ID);
-  if (button) {
-    button.dataset.updated = 'true';
-    button.title = result.ok ? 'tessvm 호환 (자동 업데이트됨 · 저장 필요)' : 'tessvm 호환 (자동 업데이트 실패)';
-  }
+  applyButtonState(document.getElementById(BUTTON_ID));
 }
 
 /** Puts the button back in front of the print button whenever the toolbar is rebuilt. */
@@ -208,11 +234,8 @@ function place(): void {
   if (!existing) {
     button.id = BUTTON_ID;
     button.type = 'button';
-    button.title = autoNotice
-      ? (autoNotice.ok ? 'tessvm 호환 (자동 업데이트됨 · 저장 필요)' : 'tessvm 호환 (자동 업데이트 실패)')
-      : 'tessvm 호환';
-    if (autoNotice) button.dataset.updated = 'true';
-    button.setAttribute('aria-label', 'tessvm 호환');
+    button.title = 'tessapi';
+    button.setAttribute('aria-label', 'tessapi');
     button.setAttribute('aria-expanded', 'false');
     button.innerHTML = T_ICON;
     button.addEventListener('click', (event) => {
@@ -220,6 +243,7 @@ function place(): void {
       togglePanel(button);
     });
   }
+  applyButtonState(button);
   print.before(button);
 }
 

@@ -1245,6 +1245,18 @@ test('붓의 투명도 바꾸기도 선과 채우기를 함께 옮긴다', () =>
   assert.equal(entity.paint!.opacity, 50);
 });
 
+test('붓 굵기 정하기는 1 이하를 그대로 두고, 바꾸기는 1 에서 멈춘다', () => {
+  const vm = runVm(wrap('draw_width = 0.5\nstart draw\ngo 10 0\ndraw_width = 0\nstop draw'));
+  vm.tick();
+  const entity = vm.targets[0]!.entity;
+  assert.equal(entity.brush!.thickness, 0);
+  assert.ok(entity.brush!.strokes.some((stroke) => stroke.thickness === 0.5));
+
+  const vm2 = runVm(wrap('draw_width = 0.5\ndraw_width += -2'));
+  vm2.tick();
+  assert.equal(vm2.targets[0]!.entity.brush!.thickness, 1);
+});
+
 /**
  * `updateTextbox` calls only `setWidth`: writing text does not grow the box, which keeps the height
  * the work saved. The height follows only on font changes.

@@ -1088,7 +1088,8 @@ export function createOps(vm: Vm) {
     setThickness(entity: Entity, value: number): void {
       const brush = ensureBrush(entity, 'brush');
       startStroke(entity, 'brush');
-      brush.thickness = Math.max(1, value);
+      // Entry's set_thickness stores the value unclamped, unlike change_thickness.
+      brush.thickness = value;
     },
 
     // Both transparency blocks move the pen and the fill together, unlike the
