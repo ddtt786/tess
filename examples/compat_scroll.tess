@@ -1,0 +1,474 @@
+# Scroll test sample, without the vanilla compat object.
+var SCROLL_Y as "$SCROLL_Y" = 0
+var SCROLL_X as "$SCROLL_X" = 0
+var 목표y = 0
+var 목표x = 0
+var 보기y = 0
+var 보기x = 0
+var 횟수 = 0
+var 마지막 = "-"
+
+project:
+  title "tessapi 스크롤 샘플"
+  fps 60
+end
+
+scene "장면 1":
+  text "도움말":
+    text_content = "휠 · Ctrl/Alt + 방향키"
+    font_size = 12
+    bg_color = #ffffff
+    x = 0
+    y = 125
+  end
+
+  text "상태":
+    text_content = ""
+    font_size = 13
+    bg_color = #ffffff
+    x = 0
+    y = -125
+
+    when start do
+      forever:
+        보기y += (목표y - 보기y) * 0.3
+        보기x += (목표x - 보기x) * 0.3
+        write join("$SCROLL ", join(횟수, join("번 · 마지막 ", 마지막)))
+      end
+    end
+
+    when signal "$SCROLL" do
+      횟수 += 1
+      if SCROLL_Y > 0:
+        마지막 = "↑"
+      end
+      if SCROLL_Y < 0:
+        마지막 = "↓"
+      end
+      if SCROLL_X > 0:
+        마지막 = "→"
+      end
+      if SCROLL_X < 0:
+        마지막 = "←"
+      end
+      목표y -= SCROLL_Y * 56
+      목표x -= SCROLL_X * 60
+      if 목표y < 0:
+        목표y = 0
+      end
+      if 목표y > 364:
+        목표y = 364
+      end
+      if 목표x < -180:
+        목표x = -180
+      end
+      if 목표x > 180:
+        목표x = 180
+      end
+    end
+  end
+
+  text "줄1":
+    text_content = "1번 줄 ────────────────────── 1"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = 95
+
+    when start do
+      forever:
+        x = 보기x
+        y = 95 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄2":
+    text_content = "2번 줄 ────────────────────── 2"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = 67
+
+    when start do
+      forever:
+        x = 보기x
+        y = 67 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄3":
+    text_content = "3번 줄 ────────────────────── 3"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = 39
+
+    when start do
+      forever:
+        x = 보기x
+        y = 39 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄4":
+    text_content = "4번 줄 ────────────────────── 4"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = 11
+
+    when start do
+      forever:
+        x = 보기x
+        y = 11 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄5":
+    text_content = "5번 줄 ────────────────────── 5"
+    font_size = 16
+    bg_color = transparent
+    font_color = #2f6fdc
+    x = 0
+    y = -17
+
+    when start do
+      forever:
+        x = 보기x
+        y = -17 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄6":
+    text_content = "6번 줄 ────────────────────── 6"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -45
+
+    when start do
+      forever:
+        x = 보기x
+        y = -45 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄7":
+    text_content = "7번 줄 ────────────────────── 7"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -73
+
+    when start do
+      forever:
+        x = 보기x
+        y = -73 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄8":
+    text_content = "8번 줄 ────────────────────── 8"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -101
+
+    when start do
+      forever:
+        x = 보기x
+        y = -101 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄9":
+    text_content = "9번 줄 ────────────────────── 9"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -129
+
+    when start do
+      forever:
+        x = 보기x
+        y = -129 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄10":
+    text_content = "10번 줄 ────────────────────── 10"
+    font_size = 16
+    bg_color = transparent
+    font_color = #2f6fdc
+    x = 0
+    y = -157
+
+    when start do
+      forever:
+        x = 보기x
+        y = -157 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄11":
+    text_content = "11번 줄 ────────────────────── 11"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -185
+
+    when start do
+      forever:
+        x = 보기x
+        y = -185 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄12":
+    text_content = "12번 줄 ────────────────────── 12"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -213
+
+    when start do
+      forever:
+        x = 보기x
+        y = -213 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄13":
+    text_content = "13번 줄 ────────────────────── 13"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -241
+
+    when start do
+      forever:
+        x = 보기x
+        y = -241 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄14":
+    text_content = "14번 줄 ────────────────────── 14"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -269
+
+    when start do
+      forever:
+        x = 보기x
+        y = -269 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄15":
+    text_content = "15번 줄 ────────────────────── 15"
+    font_size = 16
+    bg_color = transparent
+    font_color = #2f6fdc
+    x = 0
+    y = -297
+
+    when start do
+      forever:
+        x = 보기x
+        y = -297 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄16":
+    text_content = "16번 줄 ────────────────────── 16"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -325
+
+    when start do
+      forever:
+        x = 보기x
+        y = -325 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄17":
+    text_content = "17번 줄 ────────────────────── 17"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -353
+
+    when start do
+      forever:
+        x = 보기x
+        y = -353 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄18":
+    text_content = "18번 줄 ────────────────────── 18"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -381
+
+    when start do
+      forever:
+        x = 보기x
+        y = -381 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄19":
+    text_content = "19번 줄 ────────────────────── 19"
+    font_size = 16
+    bg_color = transparent
+    x = 0
+    y = -409
+
+    when start do
+      forever:
+        x = 보기x
+        y = -409 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+
+  text "줄20":
+    text_content = "20번 줄 ────────────────────── 20"
+    font_size = 16
+    bg_color = transparent
+    font_color = #2f6fdc
+    x = 0
+    y = -437
+
+    when start do
+      forever:
+        x = 보기x
+        y = -437 + 보기y
+        if y > 108 or y < -108:
+          hide
+        else:
+          show
+        end
+      end
+    end
+  end
+end

@@ -58,13 +58,17 @@ test('mother script uses known block shapes and binds only the given ids', () =>
   assert.ok(heads.includes('mouse_clicked') && heads.includes('mouse_click_cancled'));
 });
 
-function assertCtrlKeyCombo(expr: EntryBlock, key: string): void {
+function assertModifierKeyCombo(expr: EntryBlock, key: string): void {
   assert.equal(expr.type, 'boolean_and_or');
   assert.equal(expr.params[1], 'AND');
   const left = expr.params[0] as EntryBlock;
   const right = expr.params[2] as EntryBlock;
-  assert.equal(left.type, 'is_press_some_key');
-  assert.equal(left.params[0], '17');
+  assert.equal(left.type, 'boolean_and_or');
+  assert.equal(left.params[1], 'OR');
+  assert.deepEqual(
+    [left.params[0], left.params[2]].map((k) => ((k as EntryBlock).type === 'is_press_some_key' ? (k as EntryBlock).params[0] : null)),
+    ['17', '18'],
+  );
   assert.equal(right.type, 'is_press_some_key');
   assert.equal(right.params[0], key);
 }
@@ -84,7 +88,7 @@ test('only the names a work uses get scripts', () => {
   assert.deepEqual(describe({ ...NONE, clipboard: 'id-vClip', scroll: 'm' }, (id) => `$${id}`), ['$id-vClip', '$SCROLL']);
 });
 
-test('scroll stacks poll Ctrl+arrow and reset the axis variable to 0 after release', () => {
+test('scroll stacks poll Ctrl/Alt+arrow and reset the axis variable to 0 after release', () => {
   const scroll = buildScript(
     { ...NONE, scrollX: 'id-vSx', scrollY: 'id-vSy', scroll: 'id-mScroll' },
     { kind: 'table', tableId: 'tbl' },
@@ -104,7 +108,7 @@ test('scroll stacks poll Ctrl+arrow and reset the axis variable to 0 after relea
     const body = starts[i]![1]!.statements[0]!;
     assert.equal(starts[i]![1]!.type, 'repeat_inf');
     assert.equal(body[0]!.type, 'wait_until_true');
-    assertCtrlKeyCombo(body[0]!.params[0] as EntryBlock, key);
+    assertModifierKeyCombo(body[0]!.params[0] as EntryBlock, key);
     const setTarget = body.find((b) => b.type === 'set_variable' && b.params[0] === target);
     assert.equal((setTarget?.params[1] as EntryBlock).params[0], value);
     const releaseIdx = body.findIndex((b, idx) => idx > 0 && b.type === 'wait_until_true');
@@ -112,12 +116,12 @@ test('scroll stacks poll Ctrl+arrow and reset the axis variable to 0 after relea
     assert.equal(body[releaseIdx - 1]!.type, 'wait_second');
     const released = body[releaseIdx]!.params[0] as EntryBlock;
     assert.equal(released.type, 'boolean_not');
-    assertCtrlKeyCombo(released.params[1] as EntryBlock, key);
+    assertModifierKeyCombo(released.params[1] as EntryBlock, key);
     const resetIf = body[releaseIdx + 1]!;
     assert.equal(resetIf.type, '_if');
     const oppReleased = resetIf.params[0] as EntryBlock;
     assert.equal(oppReleased.type, 'boolean_not');
-    assertCtrlKeyCombo(oppReleased.params[1] as EntryBlock, opposite);
+    assertModifierKeyCombo(oppReleased.params[1] as EntryBlock, opposite);
     const resetSet = resetIf.statements[0]![0]!;
     assert.equal(resetSet.type, 'set_variable');
     assert.equal(resetSet.params[0], target);

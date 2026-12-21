@@ -16,19 +16,20 @@ import { TESSVM_MESSAGE_IDS, TESSVM_VARIABLE_IDS } from "@tess/core";
 /** Object name prefix that marks a mother; tessvm skips objects named or labelled this way. */
 export const COMPAT_PREFIX = "tessapi";
 const LEGACY_COMPAT_PREFIX = "tessvm 호환";
-export const COMPAT_VERSION = 7;
+export const COMPAT_VERSION = 9;
 export const COMPAT_OBJECT_NAME = `${COMPAT_PREFIX} v${COMPAT_VERSION}`;
 export const COMPAT_TABLE_NAME = COMPAT_PREFIX;
 const VERSION_RE = new RegExp(`^(?:${COMPAT_PREFIX}|${LEGACY_COMPAT_PREFIX})\\s+v(\\d+)\\b`);
 
 /** Mouse-lock emulation: box half-size in stage units and edge turn rate per frame. */
-export const LOCK_BOX_X = 170;
-export const LOCK_BOX_Y = 95;
+export const LOCK_BOX_X = 120;
+export const LOCK_BOX_Y = 67.5;
 export const LOCK_EDGE_GAIN = 0.2;
 
-/** Entry key codes. Ctrl+arrows drive the wheel, backquote stands in for the middle button. */
+/** Entry key codes. Ctrl/Alt+arrows drive the wheel, backquote stands in for the middle button. */
 export const KEYS = {
   ctrl: 17,
+  alt: 18,
   esc: 27,
   left: 37,
   up: 38,
@@ -242,6 +243,8 @@ export function buildScript(
     blk("boolean_basic_operator", [a, "EQUAL", c]);
   const and = (a: EntryBlock, c: EntryBlock) =>
     blk("boolean_and_or", [a, "AND", c]);
+  const or = (a: EntryBlock, c: EntryBlock) =>
+    blk("boolean_and_or", [a, "OR", c]);
   const not = (a: EntryBlock) => blk("boolean_not", [null, a, null]);
   const pressed = (code: number) =>
     blk("is_press_some_key", [String(code), null]);
@@ -514,7 +517,9 @@ export function buildScript(
   }
   if (b.scrollY || b.scrollX || b.scroll) {
     // Poll pressed keys instead of when_some_key_pressed: the editor skips key events with Ctrl held.
-    const combo = (code: number) => and(pressed(KEYS.ctrl), pressed(code));
+    // Alt (Option) covers macOS, where Ctrl+arrows belong to the system.
+    const combo = (code: number) =>
+      and(or(pressed(KEYS.ctrl), pressed(KEYS.alt)), pressed(code));
     const wheel = (code: number, x: number, y: number, opposite: number) => {
       const target = x !== 0 ? b.scrollX : b.scrollY;
       return starts(() => [
