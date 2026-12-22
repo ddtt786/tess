@@ -643,42 +643,58 @@ border-radius: 0; background: none }` 같은 전역 초기화가 있어서, 우�
 - 확장을 끄면(`release`) `vanilla`·`forced`·`swapGone` 을 지웁니다. 다시 켜면 tessvm 으로
   시작하고, `$VANILLA` 작품은 플레이어가 다시 엔트리로 보냅니다. 새로 들어온 페이지도 tessvm 입니다.
 
-### `$` 변수 공유 확장 — 대리 `window.Entry`
+### 엔트리용 확장 받기 — 대리 `window.Entry`
 
-작품의 `$` 변수·리스트를 다른 사람과 실시간으로 나누는 다른 확장이 있습니다(작품은
-`$확장프로그램` 변수로 그 확장이 있는지 봅니다). 그 확장은 작품 페이지 최상위 문서에
-스크립트를 넣고 125ms 마다 `window.Entry` 를 들여다봅니다. 그래서 바닐라로 넘기지 않고,
-tessvm 이 그 모양만 갖춘 대리 객체를 내줍니다(`entry-bridge.ts`).
+엔트리 실행기를 상대로 만든 다른 확장은 `window.Entry` 를 읽고, 쓰고, 감쌉니다.
+`entry-bridge.ts` 가 모든 작품에 같은 모양의 대리 객체를 내주고, 거기 들어온 값과 호출을
+vm 으로, vm 의 상태를 다시 그 객체로 옮깁니다. 특정 확장을 알아보는 코드는 없습니다.
 
-| 그 확장이 읽고 쓰는 것                                                | 대리 객체                                            |
-| --------------------------------------------------------------------- | ---------------------------------------------------- |
-| `variableContainer.variables_[].{id_, name_, value_, setValue}`       | vm 변수를 감싼 뷰(일반·슬라이더)                     |
-| `variableContainer.lists_[].{id_, name_, array_}` (읽기·대입)         | getter/setter — 대입은 리스트를 통째로 바꿈          |
-| `variableContainer.functions_[id].{content, paramMap}`, `getFunction` | 엔트리 원본의 정의 머리(`type`·`params` 만, 그 순서) |
-| `block['func_<id>'].func` 를 감쌈                                     | 호출마다 `this = {values: 평가한 인자}` 로 부름      |
-| `engine.state` · `toggleRun` · `toggleStop` 을 감쌈                   | `vm.state`, 플레이어의 시작·정지가 이 토글을 거침    |
-| `projectId`                                                           | 작품 id                                              |
+| 확장이 하는 일                                          | tessvm 모드                              | 바닐라 모드            |
+| ------------------------------------------------------- | ---------------------------------------- | ---------------------- |
+| 변수·리스트·함수 호출·시작/정지를 주고받음              | 대리 객체가 vm 과 이어 줌                | 엔트리의 진짜 `Entry`  |
+| tessvm 이 이미 하는 일(화질, `@` 저장)                  | 대리 객체에 보이지 않아 아무 일도 안 함  | 엔트리의 진짜 `Entry`  |
+| 실행기 자체를 바꿈(실행 바에 단추, 엔진 속성, 렌더러)   | 바꿀 대상이 없어 아무 일도 안 함         | 엔트리의 진짜 `Entry`  |
 
-- **언제**: 원본 작품에 `$확장프로그램` 변수나 `$` 로 시작하는 함수가 있을 때만. 이미
-  `window.Entry` 가 있으면 덮지 않습니다. 플레이어가 사라지면 지웁니다.
+바닐라 모드는 비워 둔 프레임의 원래 주소를 되돌릴 뿐이라, 확장은 tessvm 이 없을 때와 같은
+프레임을 봅니다.
+
+| 읽고 쓰는 것                                                                  | 대리 객체                                             |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `variableContainer.variables_[]` 의 `id_`·`name_`·`value_`·`getValue`·`setValue` | vm 변수를 감싼 뷰(일반·슬라이더)                   |
+| `variableContainer.lists_[]` 의 `array_`·`appendValue`·`insertValue`·`replaceValue`·`deleteValue` | 위치는 1 부터, 대입은 통째로 바꿈 |
+| `getVariable`·`getList`(id), `getVariableByName`·`getListByName`, `mapVariable`·`mapList` | 위 뷰를 찾거나 돎                          |
+| `variableContainer.functions_[id].{content, paramMap}`, `getFunction`         | 엔트리 원본의 정의 머리(`type`·`params` 만, 그 순서)  |
+| `block['func_<id>'].func` 를 감쌈                                             | 호출마다 `this = {values: 평가한 인자}` 로 부름       |
+| `container.objects_[].entity`, `getObject`, `getObjectByName`                 | vm 의 `Entity`(`getX`·`setX` 등 이름이 엔트리와 같음) |
+| `engine.state`·`isState`·`toggleRun`·`toggleStop`·`togglePause`               | `vm.state`, 플레이어의 단추도 이 토글을 거침          |
+| `addEventListener('run'·'stop'·'beforeStop'·'pause')`                         | 상태가 바뀔 때 부름                                   |
+
+- **자리**: 최상위 `window` 와 비워 둔 실행 프레임의 `contentWindow` 에 같은 객체를 둡니다.
+  프레임 문서가 새로 읽히면 다음 `sync`(100ms)에 다시 놓고, 주소가 `about:blank` 가 아니면
+  건드리지 않습니다. 이미 `window.Entry` 가 있으면 덮지 않고, 플레이어가 사라지면 지웁니다.
+- **빠지는 것**: `stage` 가 없고, `@` 로 시작하는 전역 변수·리스트·함수는 나오지 않습니다.
+  저장은 tessvm 이 직접 하므로 두 곳에서 같은 값을 쓰는 일을 막습니다.
+- **id**: 변수·리스트·함수·오브젝트의 id 는 원본 작품의 것입니다(`pairIds`: 종류·이름·주인이
+  같은 것끼리 순서로 짝지음).
 - **함수 이름**: Tess 이름에는 `$` 가 들어갈 수 없어 디컴파일·컴파일을 지나면 `$입장` 이
-  `입장` 이 됩니다(변수는 `as "$…"` 로 이름이 남음). 그래서 이름·`paramMap` 은 원본 작품의
-  함수에서 읽고, 지은 함수와는 **순서로** 짝짓습니다(`pairFunctions`; 개수가 다르면 글자·숫자만
-  남긴 이름으로). id 는 지은 쪽 것을 씁니다 — 호출 보고가 그 id 로 오기 때문입니다.
+  `입장` 이 됩니다(변수는 `as "$…"` 로 이름이 남음). 그래서 이름·`paramMap` 은 원본에서 읽고,
+  지은 함수와는 **순서로** 짝짓습니다(`pairFunctions`; 개수가 다르면 글자·숫자만 남긴
+  이름으로). `@저장`·`@비동기저장` 은 빌드가 맨 뒤에 다시 쓰므로 종류로 먼저 짝짓습니다.
 - **호출 보고**: `boot({ reportCalls })` → `VmOptions.reportCalls`(함수 id 집합). 코드 생성은
   그 함수의 호출만 인자 배열을 `O.funcCall(id, [...])` 로 감싸 `vm.onFunctionCall` 을 부르고
-  같은 배열을 그대로 넘깁니다. 집합이 비면 생성되는 코드는 예전과 같습니다.
-- **멈춰 있을 때 쓴 값**: 엔트리는 실행을 시작할 때 스냅숏을 뜨므로, 멈춰 있는 동안 그 확장이
-  넣은 `$확장프로그램 = 1` 이 실행에도 그대로 있습니다. tessvm 은 불러올 때 뜬 스냅숏으로
-  시작하므로, 대리 객체는 멈춰 있을 때 `Variable.setStartValue`·`setStartArray` 로 값과
-  스냅숏을 함께 바꿉니다.
+  같은 배열을 그대로 넘깁니다. 집합이 비면 생성되는 코드는 보고가 없는 것과 같습니다.
+  처음부터 드는 것은 `$` 함수이고, 다른 함수는 `func` 를 바꾸는 순간 `vm.reportCall` 로 들어가
+  다음 시작에서 다시 컴파일됩니다. 보고할 함수와 그 함수를 부르는 함수는 커널로 옮기지 않습니다.
+- **한계**: 감싼 `func` 는 호출을 보고 인자를 바꿀 수 있지만 본문을 막지는 못합니다. 보통 블록의
+  `Entry.block[...]` 과 `Entry.stage` 는 없으므로, 그것을 쓰는 확장은 바닐라 모드에서 돕니다.
+- **멈춰 있을 때 쓴 값**: 엔트리는 실행을 시작할 때 스냅숏을 뜨므로 멈춰 있는 동안 넣은 값이
+  실행에도 남습니다. tessvm 은 불러올 때 뜬 스냅숏으로 시작하므로, 대리 객체는 멈춰 있을 때
+  `Variable.setStartValue`·`setStartArray` 로 값과 스냅숏을 함께 바꿉니다. `array_` 는
+  복사본이지만, 받은 자리에서 고치면(`array_.push(…)`, `array_[0].data = …`) 그 작업이 끝날 때
+  vm 에 옮깁니다(`returnLists`). 받아 둔 배열을 나중에 고치는 것은 옮기지 않습니다.
 - **값의 형**: `null` 은 빈 글자, 불리언 등은 글자로 넣습니다(vm 의 값은 글자·수뿐).
-- 그 확장의 "실행기가 교체됨" 안내는 `.tessvm-host[data-tessvm-project]` 를 찾는데, 우리 마운트
+- 다른 확장의 "실행기가 교체됨" 안내는 `.tessvm-host[data-tessvm-project]` 를 찾는데, 마운트
   지점은 `.tess-host[data-tess-project]` 라 걸리지 않습니다.
-
-확인: 그 확장의 데모 작품에서 두 확장을 함께 띄워, 멈춤 상태에서 `$확장프로그램 = 1`,
-함수 세 개·엔진 토글 감싸짐, 시작하면 `$입장` 으로 방에 들어가 `$방인원수 = 1`·"방 찾는 중",
-정지하면 퇴장(`$방인원수 = 0`, 연결 상태 `끊김`)까지 엔트리와 같게 흘렀습니다.
 
 ## 6. 빌드 — 번들러 없이
 

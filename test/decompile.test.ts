@@ -932,6 +932,30 @@ test('판단값 · 계산식 · 함수 인수 · 순번 안의 숫자는 숫자�
   assert.match(fragment, /^ {2}say "007"$/m);
 });
 
+test('변수 · 리스트 · 표의 값은 다시 컴파일해도 글자가 그대로다', () => {
+  const values = ['0010', '00', '007', '-01', '-0', '1.0', '0.50', '0.0000001', '12345678901234567890', '0', '-5', '1.5', '14', 'a'];
+  const project = {
+    name: '글자값',
+    scenes: [{ id: 's1', name: '장면 1' }],
+    variables: [
+      ...values.map((value, index) => ({ id: `v${index}`, name: `값${index}`, value, variableType: 'variable', object: null })),
+      { id: 'l1', name: '목록', variableType: 'list', object: null, array: values.map((data) => ({ data })) },
+    ],
+    tables: [{ id: 't1', name: '표', fields: ['ㄱ'], data: values.map((value) => [value]) }],
+    objects: [],
+    functions: [],
+  };
+  const { source } = decompileProject(project, []);
+  const built = compileProject(source, { path: 'main.tess' }).project!;
+  const named = (name: string) => built.variables.find((variable) => variable.name === name)!;
+
+  assert.deepEqual(values.map((_, index) => String(named(`값${index}`).value)), values);
+  assert.deepEqual(named('목록').array!.map((item) => String(item.data)), values);
+  assert.deepEqual(built.tables[0]!.data.map((row) => String(row[0])), values);
+  assert.match(source, /^var 값0 = "0010"$/m);
+  assert.match(source, /^var 값12 = 14$/m);
+});
+
 test('숫자로 되돌린 코드는 다시 컴파일해도 값이 그대로다', () => {
   const result = decompileProject(numberShapeProject(), []);
   const recompiled = recompileResult(result, 'tess-decompile-number-');

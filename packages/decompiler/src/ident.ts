@@ -148,8 +148,8 @@ export function tessLiteral(value: unknown): string {
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   // Text such as "TRUE" stays text; Tess `true` is a judgement, not this text.
   const text = String(value ?? '');
-  if (PLAIN_DECIMAL.test(text)) return text;
-  return tessString(text);
+  // Text a number literal would respell ("0010", "1.0") stays text.
+  return isExactNumber(text) ? text : tessString(text);
 }
 
 /** `target.push(...items)` without the engine's argument limit, which a large work passes. */

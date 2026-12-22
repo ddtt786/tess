@@ -19,7 +19,7 @@ function project(source: string): never {
 
 /** The plan a work would get, without building anything. */
 function planOf(source: string): KernelPlan {
-  const vm = new Vm({ renderer: null, audio: null, kernel: () => null });
+  const vm = new Vm({ renderer: null, audio: null, kernel: () => null, fastPaths: false });
   vm.load(project(source));
   assert.ok(vm.kernelPlan, '계획이 없습니다');
   return vm.kernelPlan;
@@ -30,6 +30,8 @@ function runWork(source: string, ticks: number, withKernel: boolean): Vm {
   const built = project(source);
   let plan: KernelPlan | null = null;
   const vm = new Vm({
+    // The wasm kernel serves works with the fast paths off.
+    fastPaths: false,
     renderer: null,
     audio: null,
     kernel: withKernel

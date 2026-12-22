@@ -241,10 +241,10 @@ export interface VmOptions {
    */
   intKernel?: IntKernelSupply | null;
   /**
-   * Plain-function calls and batched pen fills. `auto` (the default) turns them
-   * on only for works that declare `$TESSVM`.
+   * Plain-function calls, exact decimal arithmetic, bare list items and batched
+   * pen fills. On unless turned off.
    */
-  fastPaths?: boolean | 'auto';
+  fastPaths?: boolean;
 }
 
 /** What turns a kernel plan into a module this run can instantiate. */
@@ -290,7 +290,9 @@ export class Vm implements Project {
   expansion: ExpansionBlocks;
   /** Told of every call to a function in `reportCalls`, with its evaluated arguments. */
   onFunctionCall: ((id: string, args: unknown[]) => void) | null = null;
-  readonly reportCalls: ReadonlySet<string>;
+  readonly reportCalls: Set<string>;
+  /** Functions were added to `reportCalls` since the last compile. */
+  private callsStale = false;
   renderer: Renderer | null;
   audio: AudioEngine | null;
   cast: typeof cast = cast;
@@ -363,9 +365,8 @@ export class Vm implements Project {
   /** Builds the wasm kernel for a work, when the run was given one. */
   private kernelSupply: KernelSupply | null;
   private intKernelSupply: IntKernelSupply | null;
-  private readonly fastPathsOption: boolean | 'auto';
-  /** Whether the loaded work runs on the fast paths (see `VmOptions.fastPaths`). */
-  fastPaths = false;
+  /** Whether works run on the fast paths (see `VmOptions.fastPaths`). */
+  readonly fastPaths: boolean;
   /** What the last `load` found it could move to wasm, for `tessvm check`. */
   kernelPlan: KernelPlan | null = null;
   /** The running kernel, or null when the work stayed on javascript. */
@@ -399,7 +400,7 @@ export class Vm implements Project {
     this.translator = options.translator ?? null;
     this.recognizer = options.recognizer ?? null;
     this.expansion = new ExpansionBlocks(options.expansionApi ?? null);
-    this.reportCalls = options.reportCalls ?? new Set();
+    this.reportCalls = new Set(options.reportCalls);
     this.requestedFps = options.fps;
     this.frameRate = options.fps ?? DEFAULT_FPS;
     if (options.stageWidth && options.stageHeight) {
@@ -414,7 +415,7 @@ export class Vm implements Project {
     this.store = options.store ?? null;
     this.kernelSupply = options.kernel ?? null;
     this.intKernelSupply = options.intKernel ?? null;
-    this.fastPathsOption = options.fastPaths ?? 'auto';
+    this.fastPaths = options.fastPaths ?? true;
     this.masks = new MaskStore(
       (key, width, height) => this.renderer?.maskFor?.(key, width, height) ?? null,
     );
@@ -527,7 +528,6 @@ export class Vm implements Project {
       this.targetById.set(target.id, target);
     });
 
-    this.fastPaths = this.wantsFastPaths();
     this.renderer?.setFastPaths?.(this.fastPaths);
     // Fast-path works keep list items as bare values: less memory, no record per read.
     Object.assign(this.ops, this.fastPaths ? this.packedOps : this.plainListOps);
@@ -616,7 +616,21 @@ export class Vm implements Project {
       reportCalls: this.reportCalls,
       hoistable: this.hoistableVariables(),
     };
+    this.link(input);
+  }
+
+  /** Reports calls to one more function, from the next run on. */
+  reportCall(id: string): void {
+    if (!this.reportCalls.has(id)) {
+      this.reportCalls.add(id);
+      this.callsStale = true;
+    }
+  }
+
+  /** Generates the scripts and hands them to their objects. */
+  private link(input: CompileInput): void {
     this.compileInput = input;
+    this.callsStale = false;
     const codegen = new Codegen(input);
     const program = codegen.compile();
     this.unknownBlocks = program.unknown;
@@ -642,6 +656,13 @@ export class Vm implements Project {
     });
   }
 
+  /** The functions a kernel may take over. A reported one is emptied, which keeps it and its callers out. */
+  private kernelFunctions(input: CompileInput): CompileInput['functions'] {
+    return this.reportCalls.size
+      ? input.functions.map((fn) => (this.reportCalls.has(fn.id) ? { ...fn, content: [] } : fn))
+      : input.functions;
+  }
+
   /** Moves functions with loops over whole numbers to the integer kernel. */
   private installIntKernel(input: CompileInput, table: CompiledFunction[], direct: DirectFunction[]): void {
     this.intKernelPlan = null;
@@ -649,7 +670,7 @@ export class Vm implements Project {
     if (!this.intKernelSupply) {
       return;
     }
-    const plan = planIntKernel(input.objects, input.functions, this.variables);
+    const plan = planIntKernel(input.objects, this.kernelFunctions(input), this.variables);
     this.intKernelPlan = plan;
     if (!plan.roots.size) {
       return;
@@ -730,7 +751,7 @@ export class Vm implements Project {
     if (!this.kernelSupply) {
       return;
     }
-    const plan = planKernel(input.objects, input.functions, this.variables);
+    const plan = planKernel(input.objects, this.kernelFunctions(input), this.variables);
     this.kernelPlan = plan;
     if (!plan.roots.size) {
       return;
@@ -799,16 +820,6 @@ export class Vm implements Project {
         return yield javascript(entity, thread, args);
       };
     }
-  }
-
-  /** The option, or on `auto` whether the work declares `$TESSVM`. */
-  private wantsFastPaths(): boolean {
-    if (this.fastPathsOption !== 'auto') {
-      return this.fastPathsOption;
-    }
-    return this.variables.some(
-      (variable) => !variable.isList && variable.objectId === null && variable.name === '$TESSVM',
-    );
   }
 
   /**
@@ -900,8 +911,8 @@ export class Vm implements Project {
       scenes: this.scenes,
       messages: this.messages,
       tables: this.tables,
-      directCalls: this.wantsFastPaths(),
-      fastCode: this.wantsFastPaths(),
+      directCalls: this.fastPaths,
+      fastCode: this.fastPaths,
       reportCalls: this.reportCalls,
       hoistable: this.hoistableVariables(),
     };
@@ -1080,6 +1091,9 @@ export class Vm implements Project {
       this.audio?.resume?.();
       this.speech?.resume?.();
       return;
+    }
+    if (this.callsStale && this.compileInput) {
+      this.link(this.compileInput);
     }
     this.reset();
     this.state = 'run';

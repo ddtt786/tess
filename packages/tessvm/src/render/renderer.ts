@@ -388,7 +388,7 @@ export class PixiRenderer implements Renderer {
    * is measured each frame (`redrawPen` makes it a new object every frame).
    */
   private fillCache = new WeakMap<Stroke, { boost: boolean; parts: number[][] | null }>();
-  /** Set for works written for this runner (`VmOptions.fastPaths`). */
+  /** `VmOptions.fastPaths` of the vm drawn here. */
   private fastPaths = false;
 
   /** 2D context for `measureWhole`, created on first use. */

@@ -1,4 +1,4 @@
-/** Fast paths: on only for works declaring `$TESSVM`, with the same results as the old path. */
+/** Fast paths: on for every work, with the same results as the old path. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compileProject } from '@tess/compiler';
@@ -12,7 +12,7 @@ function projectOf(source: string): never {
   return result.project as unknown as never;
 }
 
-function runVm(source: string, fastPaths: boolean | 'auto', kernel = false): Vm {
+function runVm(source: string, fastPaths: boolean | undefined, kernel = false): Vm {
   const vm = new Vm({ renderer: null, audio: null, fastPaths, kernel: kernel ? () => null : undefined });
   vm.load(projectOf(source));
   vm.start();
@@ -98,11 +98,9 @@ const PROGRAM = FUNCTIONS + wrap(
   'var a = 0\nvar b = 0\nvar c = 0\nvar d = 0\nvar e = 0\nvar f = 0\nvar 느림 = 0\nlist L = []',
 );
 
-test('$TESSVM 을 선언한 작품에만 빠른 경로가 켜진다', () => {
-  const plain = runVm(wrap('a = 1', 'var a = 0'), 'auto');
-  assert.equal(plain.fastPaths, false);
-  const tess = runVm(wrap('a = 1', 'var TESSVM as "$TESSVM" = 0\nvar a = 0'), 'auto');
-  assert.equal(tess.fastPaths, true);
+test('빠른 경로는 모든 작품에 켜지고, 옵션으로만 끈다', () => {
+  assert.equal(runVm(wrap('a = 1', 'var a = 0'), undefined).fastPaths, true);
+  assert.equal(runVm(wrap('a = 1', 'var a = 0'), false).fastPaths, false);
 });
 
 test('프레임을 넘기지 않고 되부르지 않는 함수만 일반 함수가 된다', () => {
@@ -435,15 +433,15 @@ test('빠른 코드의 테이블 숫자 읽기·리스트 바꾸기·빼기는 �
   assert.equal(snapshot(fast), snapshot(slow));
 });
 
-test('빠른 경로 작품만 엔트리와 같은 정확한 10진 산술을 쓴다', () => {
-  const plain = runVm(wrap('a = 1', 'var a = 0'), 'auto');
-  const tess = runVm(wrap('a = 1', 'var TESSVM as "$TESSVM" = 0\nvar a = 0'), 'auto');
+test('빠른 경로는 엔트리와 같은 정확한 10진 산술을 쓴다', () => {
+  const plain = runVm(wrap('a = 1', 'var a = 0'), false);
+  const tess = runVm(wrap('a = 1', 'var a = 0'), undefined);
   assert.equal(plain.cast.subNum, cast.subNum);
   assert.equal(tess.cast.subNum, cast.exactArithmetic.subNum);
 });
 
 test('빠른 경로는 밀린 프레임을 시간 예산까지만 따라잡는다', (t) => {
-  const source = (tess: string) => wrap('forever:\n  n += 1\nend', `${tess}var n = 0`);
+  const source = wrap('forever:\n  n += 1\nend', 'var n = 0');
   // Each clock read moves 20 ms, so one tick already spends the budget.
   let clock = 0;
   t.mock.method(performance, 'now', () => (clock += 20));
@@ -452,20 +450,20 @@ test('빠른 경로는 밀린 프레임을 시간 예산까지만 따라잡는�
     vm.advance(1000 + 1000);
     return Number(vm.variables.find((variable) => variable.name === 'n')!.getValue());
   };
-  const plain = runVm(source(''), 'auto');
-  const fast = runVm(source('var TESSVM as "$TESSVM" = 0\n'), 'auto');
+  const plain = runVm(source, false);
+  const fast = runVm(source, undefined);
   // The first advance runs one tick; the second is a second of debt.
-  assert.ok(frames(plain) >= 4, '빠른 경로가 아닌 작품은 예전처럼 여러 번 따라잡습니다');
+  assert.ok(frames(plain) >= 4, '빠른 경로를 끄면 여러 번 따라잡습니다');
   assert.equal(frames(fast), 2);
 });
 
 test('빠른 경로에서도 커널이 붙고 같은 값을 낸다', () => {
   const source = FUNCTIONS + wrap(
     'forever:\n  a = 더하기(a, 1.5)\nend',
-    'var TESSVM as "$TESSVM" = 0\nvar a = 0',
+    'var a = 0',
   );
   const plain = runVm(source, false);
-  const kernel = runVm(source, 'auto', true);
+  const kernel = runVm(source, undefined, true);
   assert.equal(kernel.fastPaths, true);
   for (let frame = 0; frame < 40; frame += 1) {
     plain.tick();

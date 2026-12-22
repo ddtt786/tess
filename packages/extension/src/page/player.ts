@@ -18,7 +18,7 @@ import { CloudClient } from "./cloud.ts";
 import { pairStoredVariables, toTessProject } from "./tess-project.ts";
 import { hideLikeOverlays, skipLikePrompts } from "./like-prompt.ts";
 import { signedInUser } from "./signed-in.ts";
-import { bridgedCalls, mountEntryBridge, pairFunctions, wantsEntryBridge, type EntryBridge } from "./entry-bridge.ts";
+import { bridgedCalls, mountEntryBridge, pairFunctions, type EntryBridge, type WorkShape } from "./entry-bridge.ts";
 
 /** A work holding this variable starts on entry's own runner. */
 const VANILLA_VARIABLE = "$VANILLA";
@@ -539,10 +539,7 @@ export function mountPlayer(
       }
     }
     setStatus("실행기를 준비하는 중");
-    // A work made for `$` variable sharing reports its `$` function calls to `window.Entry`.
-    const functionPairs = wantsEntryBridge(work)
-      ? pairFunctions(work, built.project as Parameters<typeof pairFunctions>[1])
-      : null;
+    const shapes = { work: work as WorkShape, built: built.project as WorkShape };
 
     const tessIdToEntryId = new Map<string, string>();
     const entryIdToTessId = new Map<string, string>();
@@ -592,7 +589,7 @@ export function mountPlayer(
         container: view,
         sceneRedirects,
         autoStart: false,
-        reportCalls: functionPairs ? bridgedCalls(functionPairs) : undefined,
+        reportCalls: bridgedCalls(pairFunctions(shapes.work, shapes.built)),
         keyTarget: root,
         boost: false,
         svg,
@@ -622,7 +619,7 @@ export function mountPlayer(
     startButton.hidden = false;
     vanillaButton.hidden = false;
     reportUnsupported(handle);
-    ready(handle, functionPairs);
+    ready(handle, shapes);
   }
 
   /**
@@ -657,7 +654,7 @@ export function mountPlayer(
     }
   }
 
-  function ready(live: TessVmHandle, functionPairs: ReturnType<typeof pairFunctions> | null): void {
+  function ready(live: TessVmHandle, shapes: { work: WorkShape; built: WorkShape }): void {
     syncUser(live);
     const seen = new Set<string>();
     let shown = "";
@@ -675,6 +672,7 @@ export function mountPlayer(
         pauseButton.title = state === "pause" ? "이어서 하기" : "일시정지";
         pauseButton.setAttribute("aria-label", pauseButton.title);
       }
+      bridge?.sync();
       coords.textContent = `X: ${Math.round(live.vm.mouseX)}  Y: ${Math.round(live.vm.mouseY)}`;
     };
     const run = () => {
@@ -690,11 +688,27 @@ export function mountPlayer(
       live.stop();
       showState();
     };
-    // With `window.Entry` in place, start and stop go through its engine toggles,
-    // which the sharing script wraps.
-    bridge = functionPairs ? mountEntryBridge(projectId, live.vm, functionPairs, run, halt) : null;
+    const hold = () => {
+      if (live.vm.state === "run") {
+        live.pause();
+      } else if (live.vm.state === "pause") {
+        live.start();
+      }
+      showState();
+    };
+    // The player's own controls go through `window.Entry.engine`, whose toggles a page script may wrap.
+    bridge = mountEntryBridge({
+      ...shapes,
+      projectId,
+      vm: live.vm,
+      run,
+      stop: halt,
+      pause: hold,
+      frame: host.parentElement?.querySelector<HTMLIFrameElement>("iframe[data-tessvm-held]") ?? null,
+    });
     const start = () => (bridge ? bridge.engine.toggleRun() : run());
     const stop = () => (bridge ? bridge.engine.toggleStop() : halt());
+    const pause = () => (bridge ? bridge.engine.togglePause() : hold());
 
     // Entry stops the whole work on a script error and pops a toast. The work
     // goes back to its start screen here instead, with the reason written small
@@ -715,14 +729,7 @@ export function mountPlayer(
 
     startButton.onclick = start;
     stopButton.onclick = stop;
-    pauseButton.onclick = () => {
-      if (live.vm.state === "run") {
-        live.pause();
-      } else if (live.vm.state === "pause") {
-        live.start();
-      }
-      showState();
-    };
+    pauseButton.onclick = pause;
     boostInput.onchange = () => {
       live.vm.boost = boostInput.checked;
     };
@@ -741,8 +748,8 @@ export function mountPlayer(
       const still = state === "stop";
       return [
         still || state === "pause"
-          ? { label: still ? "시작하기" : "이어서 하기", icon: "play", run: still ? start : live.start }
-          : { label: "일시정지", icon: "pause", run: () => live.pause() },
+          ? { label: still ? "시작하기" : "이어서 하기", icon: "play", run: still ? start : pause }
+          : { label: "일시정지", icon: "pause", run: pause },
         { label: "정지", icon: "stop", run: stop, disabled: still },
         null,
         { label: "이전 장면", icon: "prev", run: () => sceneStep("prev"), disabled: still || !sceneAt(-1) },
