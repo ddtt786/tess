@@ -306,3 +306,34 @@ test('비워 둔 실행 프레임에도 같은 Entry 가 있고, 엔트리 실�
     dom.window.close();
   }
 });
+
+test('다른 출처로 잡힌 빈 프레임은 한 번만 다시 비우고, 읽을 수 있게 되면 Entry 를 놓는다', () => {
+  const page: { Entry?: unknown } = {};
+  try {
+    let opaque = true;
+    const replaced: string[] = [];
+    const inner: { Entry?: unknown } = {};
+    const contentWindow = new Proxy(inner, {
+      get(target, key) {
+        if (key === 'location') return { replace: (url: string) => replaced.push(url) };
+        if (opaque) throw new Error('Permission denied');
+        return Reflect.get(target, key);
+      },
+    });
+    const frame = { isConnected: true, getAttribute: () => 'about:blank', contentWindow } as unknown as HTMLIFrameElement;
+    const { bridge } = mount(work(), page, { frame });
+    bridge.sync();
+    assert.deepEqual(replaced, ['about:blank']);
+    assert.equal(inner.Entry, undefined);
+
+    opaque = false;
+    bridge.sync();
+    assert.equal(inner.Entry, page.Entry);
+
+    opaque = true;
+    bridge.dispose();
+    assert.equal(page.Entry, undefined);
+  } finally {
+    delete (globalThis as { window?: unknown }).window;
+  }
+});

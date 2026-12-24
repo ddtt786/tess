@@ -182,6 +182,17 @@ function toValue(value: unknown): string | number {
 
 const isSaved = (name: string) => name.trim().startsWith(STORE_PREFIX);
 
+/** The frame's window, or null where its origin differs from the page's. */
+function readable(frame: HTMLIFrameElement): { Entry?: unknown } | null {
+  const inner = frame.contentWindow as { Entry?: unknown } | null;
+  try {
+    void inner?.Entry;
+    return inner;
+  } catch {
+    return null;
+  }
+}
+
 /** Installs `window.Entry` for one loaded work. Null where the page already has one. */
 export function mountEntryBridge(options: EntryBridgeOptions): EntryBridge | null {
   const { projectId, vm, work, built } = options;
@@ -426,12 +437,19 @@ export function mountEntryBridge(options: EntryBridgeOptions): EntryBridge | nul
   };
 
   Object.defineProperty(window, "Entry", { value: entry, configurable: true, writable: true });
-  /** The held frame's window; null once the frame is given back to entry's player. */
+  let reblanked = false;
+  /** The held frame's window; null while unreadable or once given back to entry's player. */
   const framePage = () => {
     const frame = options.frame;
-    return frame?.isConnected && frame.getAttribute("src") === "about:blank"
-      ? (frame.contentWindow as { Entry?: unknown } | null)
-      : null;
+    if (!frame?.isConnected || frame.getAttribute("src") !== "about:blank") return null;
+    const inner = readable(frame);
+    if (inner) reblanked = false;
+    else if (!reblanked) {
+      // Firefox gives a frame blanked by a content script an opaque origin; blanking it from the page restores ours.
+      reblanked = true;
+      frame.contentWindow?.location.replace("about:blank");
+    }
+    return inner;
   };
 
   let state = vm.state;
@@ -455,7 +473,7 @@ export function mountEntryBridge(options: EntryBridgeOptions): EntryBridge | nul
     engine,
     sync,
     dispose() {
-      const inner = options.frame?.contentWindow as { Entry?: unknown } | null | undefined;
+      const inner = options.frame ? readable(options.frame) : null;
       if (inner?.Entry === entry) delete inner.Entry;
       listeners.clear();
       vm.onFunctionCall = null;
