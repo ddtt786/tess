@@ -63,7 +63,8 @@ function project(body: Block[], name = '$GPU 그리기', after: Block[] = []) {
 }
 
 /** A card whose shader is ready on the second look and answers with `cell(turn)`. */
-function card(cell: (turn: number) => number, sent: string[] = []) {
+function card(cell: (turn: number) => number, sent: string[] = [], misses: (call: number) => boolean = () => false) {
+  let calls = 0;
   let looks = 0;
   const held = new Map<object, { revision: number; cells: Float32Array }>();
   const upload = (list: GpuList) => {
@@ -80,6 +81,7 @@ function card(cell: (turn: number) => number, sent: string[] = []) {
     program: () => ({
       state: () => ((looks += 1) > 1 ? 'ready' : 'pending'),
       run: (_, size, lists, keeps = []) => {
+        if (misses(calls += 1)) return null;
         lists.forEach(upload);
         const answer = Float32Array.from({ length: size.total }, (_, turn) => cell(turn));
         const keep = keeps[0];
@@ -136,6 +138,25 @@ test('카드의 답이 CPU 와 크게 다르면 쓰지 않는다', () => {
   assert.equal(vm.gpu!.report()[0]!.stage, 'off');
   assert.equal(value(vm, 'out').values![17], right(17));
   assert.equal(value(vm, '$GPU_STATE').value, 0);
+});
+
+test('카드가 한 번 답하지 못하면 그 호출만 CPU 가 하고 다시 카드로 돈다', () => {
+  const vm = start(project(resident()), card(near, [], (call) => call === 1 || call === 4));
+  const plain = start(project(resident()), null);
+  for (let tick = 0; tick < 9; tick += 1) {
+    vm.tick();
+    plain.tick();
+    for (const name of ['i', 'x', 'y']) assert.equal(value(vm, name).value, value(plain, name).value, name);
+  }
+  assert.equal(vm.gpu!.report()[0]!.stage, 'on');
+  assert.ok(vm.gpu!.report()[0]!.runs >= 4);
+});
+
+test('카드가 계속 답하지 못하면 CPU 에 남는다', () => {
+  const vm = start(project(grid()), card(right, [], () => true));
+  for (let tick = 0; tick < 14; tick += 1) vm.tick();
+  assert.equal(vm.gpu!.report()[0]!.stage, 'off');
+  assert.equal(value(vm, 'out').values![17], right(17));
 });
 
 test('카드가 없으면 CPU 가 같은 블록을 돌린다', () => {

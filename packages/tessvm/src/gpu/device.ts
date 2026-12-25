@@ -227,6 +227,8 @@ class WebGlDevice implements GpuDevice {
         if (gl.isContextLost()) {
           return null;
         }
+        // Showing the canvas can leave an error that is not this call's.
+        this.clean();
         const textures: WebGLTexture[] = [];
         for (const list of lists) {
           const texture = this.upload(list);
@@ -236,27 +238,35 @@ class WebGlDevice implements GpuDevice {
           textures.push(texture);
         }
         const kept: Array<WebGLTexture | null> = loop.sites.map((_, at) => (keeps[at] ? this.upload(keeps[at].list) : null));
+        if (keeps.some((keep, at) => keep && !kept[at])) {
+          return null;
+        }
         if (!resize(size.width, Math.ceil(size.total / size.width))) {
           return null;
         }
-        gl.useProgram(program);
-        gl.bindVertexArray(this.vertices);
-        textures.forEach((texture, at) => {
-          gl.activeTexture(gl.TEXTURE0 + at);
-          gl.bindTexture(gl.TEXTURE_2D, texture);
+        const drawn = this.twice(() => {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+          gl.useProgram(program);
+          gl.bindVertexArray(this.vertices);
+          textures.forEach((texture, at) => {
+            gl.activeTexture(gl.TEXTURE0 + at);
+            gl.bindTexture(gl.TEXTURE_2D, texture);
+          });
+          gl.uniform4fv(uniformAt, uniforms);
+          gl.uniform4i(sizeAt, size.width, size.inner, size.total, size.seed);
+          gl.viewport(0, 0, width, height);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          loop.sites.forEach((_, at) => {
+            if (!kept[at]) read(at);
+          });
         });
-        gl.uniform4fv(uniformAt, uniforms);
-        gl.uniform4i(sizeAt, size.width, size.inner, size.total, size.seed);
-        gl.viewport(0, 0, width, height);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        loop.sites.forEach((_, at) => {
-          if (!kept[at]) read(at);
-        });
-        kept.forEach((texture, at) => {
-          if (texture) this.copy(targets[at]!, size.width, size.total, keeps[at]!);
-        });
-        return gl.getError() === gl.NO_ERROR && !gl.isContextLost()
-          ? answers.map((answer, at) => (kept[at] ? null : answer)) : null;
+        // Lists on the card change only once the answers are good.
+        const copied = drawn && (!kept.some((texture) => texture) || this.twice(() => {
+          kept.forEach((texture, at) => {
+            if (texture) this.copy(targets[at]!, size.width, size.total, keeps[at]!);
+          });
+        }));
+        return copied ? answers.map((answer, at) => (kept[at] ? null : answer)) : null;
       },
       dispose: () => {
         targets.forEach((texture) => gl.deleteTexture(texture));
@@ -298,6 +308,24 @@ class WebGlDevice implements GpuDevice {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
+  /** Does the work again when it leaves an error; false when the second go does too. */
+  private twice(work: () => void): boolean {
+    for (let turn = 0; turn < 2 && !this.gl.isContextLost(); turn += 1) {
+      work();
+      if (this.clean()) return !this.gl.isContextLost();
+    }
+    return false;
+  }
+
+  /** Clears the error flags; true when there were none. */
+  private clean(): boolean {
+    const gl = this.gl;
+    let none = true;
+    // A lost context may answer with an error every time.
+    for (let turn = 0; turn < 8 && gl.getError() !== gl.NO_ERROR; turn += 1) none = false;
+    return none;
+  }
+
   private bindList(texture: WebGLTexture): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.listFrame);
@@ -320,17 +348,20 @@ class WebGlDevice implements GpuDevice {
     if (!held || gl.isContextLost()) {
       return null;
     }
-    this.bindList(held.texture);
-    gl.readBuffer(gl.COLOR_ATTACHMENT0);
-    if (gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT) === gl.RED &&
-      gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE) === gl.FLOAT) {
-      gl.readPixels(0, 0, this.listWidth, held.height, gl.RED, gl.FLOAT, held.cells);
-    } else {
-      const full = new Float32Array(held.cells.length * 4);
-      gl.readPixels(0, 0, this.listWidth, held.height, gl.RGBA, gl.FLOAT, full);
-      for (let cell = 0; cell < held.cells.length; cell += 1) held.cells[cell] = full[cell * 4]!;
-    }
-    if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) {
+    this.clean();
+    const read = this.twice(() => {
+      this.bindList(held.texture);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      if (gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT) === gl.RED &&
+        gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE) === gl.FLOAT) {
+        gl.readPixels(0, 0, this.listWidth, held.height, gl.RED, gl.FLOAT, held.cells);
+      } else {
+        const full = new Float32Array(held.cells.length * 4);
+        gl.readPixels(0, 0, this.listWidth, held.height, gl.RGBA, gl.FLOAT, full);
+        for (let cell = 0; cell < held.cells.length; cell += 1) held.cells[cell] = full[cell * 4]!;
+      }
+    });
+    if (!read) {
       return null;
     }
     held.revision = revision;
@@ -355,6 +386,12 @@ class WebGlDevice implements GpuDevice {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
     this.pass(PICTURE, held.texture, [width, height, held.length, this.listWidth]);
+    if (!this.clean()) {
+      // The next picture gets a new drawing buffer.
+      canvas.width = 1;
+      canvas.height = 1;
+      return null;
+    }
     return canvas;
   }
 
@@ -383,17 +420,25 @@ class WebGlDevice implements GpuDevice {
       held.bad = list.revision;
       return null;
     }
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, held.texture);
-    if (held.height !== height) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, this.listWidth, height, 0, gl.RED, gl.FLOAT, held.cells);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      held.height = height;
-    } else {
-      const rows = Math.max(1, Math.ceil(list.length / this.listWidth));
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.listWidth, rows, gl.RED, gl.FLOAT, held.cells);
+    const { texture, cells } = held;
+    const fresh = held.height !== height;
+    const sent = this.twice(() => {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      if (fresh) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, this.listWidth, height, 0, gl.RED, gl.FLOAT, cells);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      } else {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.listWidth, height, gl.RED, gl.FLOAT, cells);
+      }
+    });
+    if (!sent) {
+      held.revision = NaN;
+      held.height = 0;
+      return null;
     }
+    held.height = height;
     held.revision = list.revision;
     held.length = list.length;
     return held.texture;

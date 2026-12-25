@@ -15,6 +15,8 @@ const MIN_ROUNDS = 64;
 const MAX_WRONG = 0.2;
 /** How far apart two cells may be, against the larger one. */
 const NEAR = 0.01;
+/** Calls in a row the card may leave unanswered. */
+const MAX_MISSES = 8;
 /** Rounds past this are not whole numbers in 32 bits. */
 const MAX_SIDE = 2 ** 24;
 
@@ -25,6 +27,8 @@ interface LoopState {
   program: GpuProgram | DirectProgram | null;
   why: string;
   runs: number;
+  /** Calls the card has left unanswered since its last answer. */
+  misses: number;
   /** Answer held until the processor has done the same loop. */
   held: Answer | null;
   /** Answer to put away once the last round has run. */
@@ -108,7 +112,7 @@ export class GpuRunner {
     this.plan = plan;
     this.variables = variables;
     this.open = open;
-    this.states = plan.loops.map(() => ({ stage: 'idle', program: null, why: '', runs: 0, held: null, done: null, trial: null }));
+    this.states = plan.loops.map(() => ({ stage: 'idle', program: null, why: '', runs: 0, misses: 0, held: null, done: null, trial: null }));
     if (openDirect && plan.prefersDirect) {
       this.opening = true;
       void this.settleDirect(openDirect);
@@ -213,12 +217,10 @@ export class GpuRunner {
     const blind = loop.reads.some((index) => this.card.has(this.variables[index]!));
     const answers = program.run(this.uniforms(loop, values, lists), size, lists, keeps);
     if (!answers) {
-      // Text in a list is for this call only; anything else is the card's.
-      if (program.state() === 'failed' || lists.every((list) => list.fill(new Float32Array(list.length)))) {
-        this.drop(state, '그래픽 카드가 답하지 않습니다');
-      }
+      this.miss(state, program, lists);
       return null;
     }
+    state.misses = 0;
     if (state.stage === 'checking') {
       state.held = { answers, size, values };
       return null;
@@ -260,11 +262,10 @@ export class GpuRunner {
     const tags = variables.map((variable) => (written.includes(variable) ? (this.tag -= 1) : 0));
     const reads = loop.reads.map((index) => lists[indexes.indexOf(index)]!);
     if (!program.run(this.uniforms(loop, values, reads), ints, lists, tags)) {
-      if (program.state() === 'failed' || lists.every((list) => list.fill(new Float32Array(list.length)))) {
-        this.drop(state, '그래픽 카드가 답하지 않습니다');
-      }
+      this.miss(state, program, lists);
       return null;
     }
+    state.misses = 0;
     if (checking) {
       // The processor runs the loop next, so the card's lists are only looked at.
       state.trial = written.map((variable) => {
@@ -492,6 +493,19 @@ export class GpuRunner {
     state.program = device!.program(loop);
     state.stage = 'pending';
     return true;
+  }
+
+  /** Leaves one call to the processor, and the loop too once the card keeps failing. */
+  private miss(state: LoopState, program: GpuProgram | DirectProgram, lists: GpuList[]): void {
+    const failed = program.state() === 'failed';
+    // Text in a list is for this call only; anything else is the card's.
+    if (!failed && !lists.every((list) => list.fill(new Float32Array(list.length)))) {
+      return;
+    }
+    state.misses += 1;
+    if (failed || state.misses >= MAX_MISSES) {
+      this.drop(state, '그래픽 카드가 답하지 않습니다');
+    }
   }
 
   private drop(state: LoopState, why: string): void {
