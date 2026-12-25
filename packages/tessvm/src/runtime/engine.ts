@@ -8,6 +8,7 @@ import { planKernel, type KernelPlan } from '../kernel/plan.ts';
 import { attachIntKernel, type IntKernelHandle } from '../kernel/int-bridge.ts';
 import { planIntKernel, type IntKernelPlan } from '../kernel/int-plan.ts';
 import type { GpuDevice } from '../gpu/device.ts';
+import type { DirectDevice } from '../gpu/webgpu.ts';
 import { isGpuName } from '../gpu/names.ts';
 import { planGpu } from '../gpu/plan.ts';
 import { GpuRunner } from '../gpu/runner.ts';
@@ -101,8 +102,8 @@ export interface TextMeasurer {
   measureTextBox(entity: Entity): { width: number; height: number } | null;
 }
 
-/** Rgba rows from the top, or a canvas. */
-export type ScreenPicture = Uint8ClampedArray<ArrayBuffer> | OffscreenCanvas | HTMLCanvasElement;
+/** Rgba rows from the top, a canvas, or a bitmap the renderer may close. */
+export type ScreenPicture = Uint8ClampedArray<ArrayBuffer> | OffscreenCanvas | HTMLCanvasElement | ImageBitmap;
 
 export interface Renderer extends RendererLike, Partial<TextMeasurer> {
   /** Called once per project load, before any entity is added. */
@@ -256,6 +257,8 @@ export interface VmOptions {
   fastPaths?: boolean;
   /** Opens the graphics card for `$GPU` functions. Unset, they stay on the processor. */
   gpu?: (() => GpuDevice | null) | null;
+  /** Opens it through WebGPU, for works that gain from it. */
+  webgpu?: (() => Promise<DirectDevice | null>) | null;
 }
 
 /** What turns a kernel plan into a module this run can instantiate. */
@@ -387,6 +390,7 @@ export class Vm implements Project {
   /** The running integer kernel, or null. */
   intKernel: IntKernelHandle | null = null;
   private readonly openGpu: (() => GpuDevice | null) | null;
+  private readonly openWebGpu: (() => Promise<DirectDevice | null>) | null;
   /** Runs the loops of `$GPU` functions, or null when the work has none. */
   gpu: GpuRunner | null = null;
   private plans: ScriptPlan[] = [];
@@ -431,6 +435,7 @@ export class Vm implements Project {
     this.intKernelSupply = options.intKernel ?? null;
     this.fastPaths = options.fastPaths ?? true;
     this.openGpu = options.gpu ?? null;
+    this.openWebGpu = options.webgpu ?? null;
     this.masks = new MaskStore(
       (key, width, height) => this.renderer?.maskFor?.(key, width, height) ?? null,
     );
@@ -684,7 +689,7 @@ export class Vm implements Project {
     input.functions = input.functions.map((fn) => ({ ...fn, content: parseScript(fn.content) }));
     input.objects = input.objects.map((object) => ({ ...object, script: parseScript(object.script) }));
     input.gpu = planGpu(input.functions, this.variables, input.objects.flatMap((object) => (object.script as RawBlock[][]).flat()));
-    this.gpu = new GpuRunner(input.gpu, this.variables, this.openGpu);
+    this.gpu = new GpuRunner(input.gpu, this.variables, this.openGpu, this.openWebGpu);
   }
 
   /**

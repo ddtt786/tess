@@ -813,6 +813,11 @@ export class PixiRenderer implements Renderer {
     const old = this.screen?.texture.source;
     if (old && old.pixelWidth === width && old.pixelHeight === height && old.resource === picture) {
       old.update();
+    } else if (old && old.pixelWidth === width && old.pixelHeight === height &&
+      old.resource instanceof ImageBitmap && picture instanceof ImageBitmap) {
+      old.resource.close();
+      old.resource = picture;
+      old.update();
     } else {
       this.screen?.destroy({ texture: true, textureSource: true });
       this.screen = new Sprite(new Texture({

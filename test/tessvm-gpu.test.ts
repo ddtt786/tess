@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Vm } from '@tess/vm';
 import type { GpuDevice, GpuList } from '../packages/tessvm/src/gpu/device.ts';
+import type { DirectDevice } from '../packages/tessvm/src/gpu/webgpu.ts';
 import { rounds } from '../packages/tessvm/src/gpu/runner.ts';
 import { functionLabel } from '../packages/tessvm/src/runtime/save.ts';
 import { bridgedCalls, pairFunctions } from '../packages/extension/src/page/entry-bridge.ts';
@@ -99,8 +100,11 @@ function card(cell: (turn: number) => number, sent: string[] = []) {
   return () => device;
 }
 
-function start(source: object, gpu: (() => GpuDevice | null) | null, renderer: object | null = null) {
-  const vm = new Vm({ renderer: renderer as never, audio: null, gpu });
+function start(
+  source: object, gpu: (() => GpuDevice | null) | null, renderer: object | null = null,
+  webgpu: (() => Promise<DirectDevice | null>) | null = null,
+) {
+  const vm = new Vm({ renderer: renderer as never, audio: null, gpu, webgpu });
   vm.load(source as never);
   vm.start();
   return vm;
@@ -288,4 +292,93 @@ test('$GPU 함수와 그 함수만 부르는 함수는 자바스크립트 산술
   assert.equal(value(vm, 'x').value, 0.1 + 0.2);
   assert.equal(value(vm, 'i').value, 0.3);
   assert.equal(value(vm, 'y').value, 0.3);
+});
+
+/** Each round writes a short row, which only a shader that writes into lists can do. */
+const rows = (list: string) => [
+  set('y', num(0)),
+  loop(less(get('y'), num(100)),
+    set('x', num(0)),
+    loop(less(get('x'), calc(get('y'), 'MULTI', num(0.02))),
+      add('x'),
+      put(list, calc(get('y'), 'PLUS', num(1)), calc(get('y'), 'PLUS', get('x')))),
+    add('y')),
+];
+
+/** A WebGPU stand-in that sets every written cell with `cell`. */
+function directCard(cell: (at: number, now: number) => number) {
+  const held = new Map<object, { revision: number; cells: Float32Array }>();
+  const device: DirectDevice = {
+    capacity: 1e6, maxWidth: 4096, refuses: () => null, dispose() {}, picture: () => null,
+    program: () => ({
+      state: () => 'ready',
+      run: (_, _ints, lists, tags) => {
+        lists.forEach((list, at) => {
+          if (held.get(list.key)?.revision !== list.revision) {
+            const cells = new Float32Array(list.length);
+            list.fill(cells);
+            held.set(list.key, { revision: list.revision, cells });
+          }
+          const mine = held.get(list.key)!;
+          if (tags[at]) {
+            mine.cells = mine.cells.map((now, index) => cell(index, now));
+            mine.revision = tags[at];
+          }
+        });
+        return true;
+      },
+      dispose() {},
+    }),
+    fetch(key, revision) {
+      held.get(key)!.revision = revision;
+      return held.get(key)!.cells;
+    },
+  };
+  return () => Promise.resolve(device);
+}
+
+test('WebGL2 로 못 옮기는 반복이 있으면 WebGPU 로 돌고, 결과를 리스트로 받는다', async () => {
+  const plain = start(project(rows('out')), null);
+  plain.tick();
+  const answer = value(plain, 'out').values!.map(Number);
+  const vm = start(project(rows('out')), () => assert.fail(), null, directCard((at) => answer[at]!));
+  vm.tick();
+  assert.equal(value(vm, '$GPU_STATE').value, 1);
+  await new Promise((done) => setTimeout(done));
+  for (let tick = 0; tick < 4; tick += 1) vm.tick();
+  const [report] = vm.gpu!.report();
+  assert.deepEqual([report!.stage, report!.card], ['on', 'WebGPU']);
+  assert.ok(report!.runs >= 2);
+  assert.deepEqual(value(vm, 'out').values, answer);
+});
+
+test('WebGPU 의 답도 CPU 와 다르면 쓰지 않는다', async () => {
+  const vm = start(project(rows('out')), () => null, null, directCard((at) => at + 999));
+  await new Promise((done) => setTimeout(done));
+  for (let tick = 0; tick < 4; tick += 1) vm.tick();
+  assert.equal(vm.gpu!.report()[0]!.stage, 'off');
+  assert.notEqual(value(vm, 'out').values![50], 1049);
+});
+
+test('WebGPU 가 없으면 그 반복은 까닭과 함께 CPU 에 남는다', async () => {
+  const vm = start(project(rows('out')), card(right), null, () => Promise.resolve(null));
+  await new Promise((done) => setTimeout(done));
+  for (let tick = 0; tick < 3; tick += 1) vm.tick();
+  const [report] = vm.gpu!.report();
+  assert.equal(report!.stage, 'off');
+  assert.match(report!.why, /작은 반복에서 리스트에 씁니다|미리 알 수 없습니다/);
+});
+
+test('WebGL2 로 모두 되는 작품은 WebGPU 를 열지 않는다', () => {
+  start(project(grid()), card(right), null, () => assert.fail());
+});
+
+test('한 바퀴 안에서만 쓰는 리스트는 바퀴마다 따로 둔다', () => {
+  const body = grid();
+  const text = JSON.stringify(body).replace(JSON.stringify(put('out', get('i'), get('t'))),
+    `${JSON.stringify(put('src', num(3), get('t')))},${JSON.stringify(put('out', get('i'), item('src', num(3))))}`);
+  const vm = start(project(JSON.parse(text)), card(right));
+  for (let tick = 0; tick < 4; tick += 1) vm.tick();
+  assert.equal(vm.gpu!.report()[0]!.stage, 'on');
+  assert.equal(value(vm, 'src').values![2], right(WIDTH * HEIGHT - 1));
 });

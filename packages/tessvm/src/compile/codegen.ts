@@ -1005,7 +1005,7 @@ export class Codegen {
     this.spinning.pop();
     this.loopDepth -= 1;
     const after = this.compileStack(loop.after, deep);
-    return `${ind}{ const g = O.gpuRun(${at}, [${loop.inputs.map((input) => this.raw(input)).join(', ')}]);\n` +
+    return `${ind}{ const g = O.gpuRun(${at}, [${(loop.direct ?? loop).inputs.map((input) => this.raw(input)).join(', ')}]);\n` +
       `${ind}if (g !== null) {\n${starts.join('')}${before}${turns.join('')}` +
       `${deep}if (g[${loop.growths.length * 2}] === 0) do {\n${body}${deep}} while (false);\n${after}${deep}O.gpuSettle(${at});\n` +
       `${ind}} else {\n${this.plainStatement(block, deep)}${deep}O.gpuCheck(${at});\n${ind}} }\n`;

@@ -6,7 +6,8 @@
 import { isNumber } from '../runtime/cast.ts';
 import type { Variable } from '../runtime/model.ts';
 import type { GpuDevice, GpuList, GpuProgram, Keep } from './device.ts';
-import { uniformCount, type Count, type GpuLoop, type GpuPlan, type Term } from './plan.ts';
+import type { DirectDevice, DirectProgram } from './webgpu.ts';
+import { MAX_SCRATCH, directLists, uniformCount, type Count, type GpuLoop, type GpuPlan, type Term } from './plan.ts';
 
 /** Loops shorter than this stay on the processor. */
 const MIN_ROUNDS = 64;
@@ -14,18 +15,22 @@ const MIN_ROUNDS = 64;
 const MAX_WRONG = 0.2;
 /** How far apart two cells may be, against the larger one. */
 const NEAR = 0.01;
+/** Rounds past this are not whole numbers in 32 bits. */
+const MAX_SIDE = 2 ** 24;
 
 type Stage = 'idle' | 'pending' | 'checking' | 'on' | 'off';
 
 interface LoopState {
   stage: Stage;
-  program: GpuProgram | null;
+  program: GpuProgram | DirectProgram | null;
   why: string;
   runs: number;
   /** Answer held until the processor has done the same loop. */
   held: Answer | null;
   /** Answer to put away once the last round has run. */
-  done: Answer | null;
+  done: Answer | 'direct' | null;
+  /** What a WebGPU loop has to be compared with: its lists before and after. */
+  trial: Array<{ variable: Variable; before: Float32Array; after: Float32Array }> | null;
 }
 
 interface Answer {
@@ -57,6 +62,7 @@ export interface GpuReport {
   stage: Stage;
   why: string;
   runs: number;
+  card: 'WebGL2' | 'WebGPU';
 }
 
 /** Rounds of a loop, or NaN when they cannot be told. */
@@ -85,6 +91,10 @@ export class GpuRunner {
   private readonly states: LoopState[];
   private readonly open: () => GpuDevice | null;
   private device: GpuDevice | null | undefined;
+  /** Set when the work runs on WebGPU, which then takes every loop. */
+  private direct: DirectDevice | null = null;
+  private opening = false;
+  private disposed = false;
   private readonly stateVariable: Variable | undefined;
   private readonly leftVariable: Variable | undefined;
   private readonly listsVariable: Variable | undefined;
@@ -93,11 +103,16 @@ export class GpuRunner {
   private seed = 0;
   private readonly told = new Set<string>();
 
-  constructor(plan: GpuPlan, variables: Variable[], open: () => GpuDevice | null) {
+  constructor(plan: GpuPlan, variables: Variable[], open: () => GpuDevice | null,
+    openDirect: (() => Promise<DirectDevice | null>) | null = null) {
     this.plan = plan;
     this.variables = variables;
     this.open = open;
-    this.states = plan.loops.map(() => ({ stage: 'idle', program: null, why: '', runs: 0, held: null, done: null }));
+    this.states = plan.loops.map(() => ({ stage: 'idle', program: null, why: '', runs: 0, held: null, done: null, trial: null }));
+    if (openDirect && plan.prefersDirect) {
+      this.opening = true;
+      void this.settleDirect(openDirect);
+    }
     const named = (name: string) =>
       variables.find((variable) => !variable.isList && variable.objectId === null && variable.name === name);
     this.stateVariable = named('$GPU_STATE');
@@ -108,16 +123,37 @@ export class GpuRunner {
     if (send) send.onWrite = () => this.resend();
   }
 
+  private async settleDirect(open: () => Promise<DirectDevice | null>): Promise<void> {
+    const device = await open().catch(() => null);
+    this.opening = false;
+    if (this.disposed) {
+      device?.dispose();
+    } else {
+      this.direct = device;
+    }
+  }
+
+  /** The loop in the form the card in use runs. */
+  private loopAt(at: number): GpuLoop {
+    const loop = this.plan.loops[at]!;
+    return this.direct ? loop.direct! : loop;
+  }
+
   /**
    * Runs one loop. Answers with what its growing variables hold before the last
    * round, which the caller then runs itself before `settle`; null leaves the
    * whole loop to it. The last item is 1 when the caller should skip the round.
    */
   run(at: number, raw: unknown[]): number[] | null {
-    const starts = this.start(at, raw);
+    let starts: number[] | null = null;
+    try {
+      starts = this.start(at, raw);
+    } catch (error) {
+      this.drop(this.states[at]!, error instanceof Error ? error.message : String(error));
+    }
     if (!starts && this.card.size) {
-      const loop = this.plan.loops[at]!;
-      for (const index of [...loop.reads, ...loop.writes]) {
+      const loop = this.loopAt(at);
+      for (const index of [...loop.reads, ...loop.writes, ...loop.scratch]) {
         this.fetch(this.variables[index]!);
       }
     }
@@ -125,10 +161,15 @@ export class GpuRunner {
   }
 
   private start(at: number, raw: unknown[]): number[] | null {
-    const loop = this.plan.loops[at]!;
+    const loop = this.loopAt(at);
     const state = this.states[at]!;
     state.held = null;
-    if (state.stage === 'off' || (state.stage === 'idle' && !this.prepare(loop, state))) {
+    state.trial = null;
+    if (this.opening) {
+      state.stage = 'pending';
+      return null;
+    }
+    if (state.stage === 'off' || (!state.program && !this.prepare(loop, state))) {
       return null;
     }
     if (state.stage === 'pending') {
@@ -143,7 +184,7 @@ export class GpuRunner {
       }
     }
     const values: number[] = [];
-    for (const value of raw) {
+    for (const value of raw.slice(0, loop.inputs.length)) {
       const n = typeof value === 'number' ? value : isNumber(value) ? Number(value) : NaN;
       if (!Number.isFinite(n)) {
         return null;
@@ -154,6 +195,15 @@ export class GpuRunner {
     if (!size) {
       return null;
     }
+    const wide = loop.scratch.find((index) => this.variables[index]!.size > MAX_SCRATCH);
+    if (wide !== undefined) {
+      this.drop(state, `리스트 '${this.variables[wide]!.name}'을 읽으면서 씁니다`);
+      return null;
+    }
+    if (this.direct) {
+      return this.startDirect(loop, state, state.program as DirectProgram, size, values);
+    }
+    const program = state.program as GpuProgram;
     const lists = loop.reads.map((index) => this.listOf(this.variables[index]!));
     const keeps = loop.sites.map((_, site) => (state.stage === 'on' ? this.keep(loop, site, size, values) : null));
     // A list written here has to have all its items here.
@@ -161,10 +211,10 @@ export class GpuRunner {
       if (state.stage === 'on' && !keeps[k]) this.fetch(this.variables[loop.writes[site.list]!]!);
     });
     const blind = loop.reads.some((index) => this.card.has(this.variables[index]!));
-    const answers = state.program!.run(this.uniforms(loop, values, lists), size, lists, keeps);
+    const answers = program.run(this.uniforms(loop, values, lists), size, lists, keeps);
     if (!answers) {
       // Text in a list is for this call only; anything else is the card's.
-      if (state.program!.state() === 'failed' || lists.every((list) => list.fill(new Float32Array(list.length)))) {
+      if (program.state() === 'failed' || lists.every((list) => list.fill(new Float32Array(list.length)))) {
         this.drop(state, '그래픽 카드가 답하지 않습니다');
       }
       return null;
@@ -182,22 +232,83 @@ export class GpuRunner {
         variable.sync = () => this.fetch(variable);
       }
     });
+    return this.starts(loop, size, values, blind);
+  }
+
+  /** What the growing variables hold before the last round, and whether to skip it. */
+  private starts(loop: GpuLoop, size: Size, values: number[], blind: boolean): number[] {
     return [...loop.growths.flatMap((growth) => [
       growth.entry < 0 ? 0 : values[growth.entry]! + (size.outer - 1) * outerGrowth(growth, values, size.inner),
       (blind ? size.inner : size.inner - 1) * sum(growth.inner, values),
     ]), blind ? 1 : 0];
   }
 
+  private startDirect(loop: GpuLoop, state: LoopState, program: DirectProgram, size: Size, values: number[]): number[] | null {
+    const indexes = directLists(loop);
+    const ints = this.ints(loop, size, values, indexes);
+    if (!ints) {
+      return null;
+    }
+    const checking = state.stage === 'checking';
+    const variables = indexes.map((index) => this.variables[index]!);
+    const written = variables.filter((_, at) => loop.writes.includes(indexes[at]!));
+    if (checking) {
+      written.forEach((variable) => this.fetch(variable));
+    }
+    const lists = variables.map((variable) => this.listOf(variable));
+    const blind = loop.reads.some((index) => this.card.has(this.variables[index]!));
+    const tags = variables.map((variable) => (written.includes(variable) ? (this.tag -= 1) : 0));
+    const reads = loop.reads.map((index) => lists[indexes.indexOf(index)]!);
+    if (!program.run(this.uniforms(loop, values, reads), ints, lists, tags)) {
+      if (program.state() === 'failed' || lists.every((list) => list.fill(new Float32Array(list.length)))) {
+        this.drop(state, '그래픽 카드가 답하지 않습니다');
+      }
+      return null;
+    }
+    if (checking) {
+      // The processor runs the loop next, so the card's lists are only looked at.
+      state.trial = written.map((variable) => {
+        const before = new Float32Array(variable.size);
+        listOf(variable, 0).fill(before);
+        return { variable, before, after: this.direct!.fetch(variable, NaN)?.slice(0, variable.size) ?? new Float32Array(0) };
+      });
+      return null;
+    }
+    state.runs += 1;
+    state.done = 'direct';
+    written.forEach((variable) => {
+      this.card.set(variable, { tag: tags[variables.indexOf(variable)]!, known: variable.revision, length: variable.size });
+      variable.sync = () => this.fetch(variable);
+    });
+    return this.starts(loop, size, values, blind);
+  }
+
+  /** Whole numbers of a WebGPU loop: sizes, then first cell and steps of each site, then list lengths. */
+  private ints(loop: GpuLoop, size: Size, values: number[], lists: number[]): Int32Array<ArrayBuffer> | null {
+    const ints = [size.width, size.inner, size.total, size.seed];
+    for (const { linear } of loop.sites) {
+      const growth = loop.growths[linear!.growth]!;
+      ints.push(values[growth.entry]! + sum(linear!.before, values) + linear!.offset,
+        outerGrowth(growth, values, size.inner), sum(growth.inner, values), 0);
+    }
+    const lengths = lists.map((index) => this.variables[index]!.size);
+    while (lengths.length % 4) lengths.push(0);
+    ints.push(...lengths);
+    return ints.every((value) => (value | 0) === value) ? Int32Array.from(ints) : null;
+  }
+
   /** Puts the answers in the lists that are kept here. */
   settle(at: number): void {
-    const loop = this.plan.loops[at]!;
+    const loop = this.loopAt(at);
     const state = this.states[at]!;
     const done = state.done;
     if (!done) {
       return;
     }
     state.done = null;
-    if (done.answers.some((answer) => answer)) {
+    if (done === 'direct') {
+      loop.writes.filter((index) => !this.plan.resident.has(index)).forEach((index) => this.fetch(this.variables[index]!));
+    } else if (done.answers.some((answer) => answer)) {
       this.store(loop, done, (list, cell, value) => {
         list[cell] = value;
       });
@@ -207,7 +318,7 @@ export class GpuRunner {
       const held = this.card.get(variable);
       if (held) {
         held.known = variable.revision;
-      } else {
+      } else if (done !== 'direct') {
         variable.touch();
       }
     }
@@ -223,9 +334,9 @@ export class GpuRunner {
   }
 
   /** The items of a list on the card as a picture, or null when they are here. */
-  picture(variable: Variable, width: number, height: number): OffscreenCanvas | HTMLCanvasElement | null {
+  picture(variable: Variable, width: number, height: number): OffscreenCanvas | HTMLCanvasElement | ImageBitmap | null {
     const held = this.card.get(variable);
-    return held && held.length === variable.size ? this.device!.picture(variable, width, height) : null;
+    return held && held.length === variable.size ? (this.direct ?? this.device!).picture(variable, width, height) : null;
   }
 
   /** Forgets what the card holds; the lists here are being put back to their start. */
@@ -233,6 +344,7 @@ export class GpuRunner {
     this.card.forEach((_, variable) => this.release(variable));
     this.states.forEach((state) => {
       state.held = null;
+      state.trial = null;
       state.done = null;
     });
   }
@@ -260,7 +372,7 @@ export class GpuRunner {
       return;
     }
     variable.touch();
-    const cells = this.device!.fetch(variable, variable.revision);
+    const cells = (this.direct ?? this.device!).fetch(variable, variable.revision);
     if (cells) {
       for (let at = 0; at < items.length; at += 1) items[at] = cells[at]!;
     }
@@ -297,20 +409,31 @@ export class GpuRunner {
   /** The processor has finished the loop: its lists settle whether the card may take over. */
   check(at: number): void {
     const state = this.states[at]!;
-    const held = state.held;
-    if (!held) {
+    const { held, trial } = state;
+    if (!held && !trial) {
       return;
     }
     state.held = null;
+    state.trial = null;
     let cells = 0;
     let wrong = 0;
-    this.store(this.plan.loops[at]!, held, (list, cell, value) => {
-      const mine = Number(list[cell]);
+    const compare = (mine: number, value: number) => {
       cells += 1;
       if (!(Math.abs(mine - value) <= Math.max(1e-3, NEAR * Math.max(Math.abs(mine), Math.abs(value))))) {
         wrong += 1;
       }
-    });
+    };
+    if (held) {
+      this.store(this.plan.loops[at]!, held, (list, cell, value) => compare(Number(list[cell]), value));
+    }
+    for (const { variable, before, after } of trial ?? []) {
+      variable.values!.forEach((item, cell) => {
+        // Cells neither side has changed say nothing.
+        if (Math.fround(Number(item)) !== before[cell] || after[cell] !== before[cell]) {
+          compare(Number(item), after[cell]!);
+        }
+      });
+    }
     if (wrong > cells * MAX_WRONG) {
       this.drop(state, `계산 결과가 다릅니다 (${cells}칸 중 ${wrong}칸)`);
     } else {
@@ -320,12 +443,12 @@ export class GpuRunner {
 
   /** Puts `$GPU_STATE` and `$GPU_LEFT` up to date. */
   publish(): void {
-    if (this.device === null && this.listsVariable && this.listsVariable.value !== 0) this.listsVariable.setValue(0);
+    if (this.device === null && !this.direct && !this.opening && this.listsVariable && this.listsVariable.value !== 0) this.listsVariable.setValue(0);
     if (!this.stateVariable && !this.leftVariable) {
       return;
     }
     for (const state of this.states) {
-      if (state.stage === 'pending' && state.program!.state() === 'failed') {
+      if (state.stage === 'pending' && state.program?.state() === 'failed') {
         this.drop(state, '셰이더를 만들지 못했습니다');
       }
     }
@@ -336,13 +459,15 @@ export class GpuRunner {
   }
 
   report(): GpuReport[] {
+    const card = this.direct ? 'WebGPU' : 'WebGL2';
     return [
-      ...this.states.map(({ stage, why, runs }, at) => ({ fn: this.plan.loops[at]!.fn, stage, why, runs })),
-      ...this.plan.rejected.map(({ fn, why }) => ({ fn, stage: 'off' as const, why, runs: 0 })),
+      ...this.states.map(({ stage, why, runs }, at) => ({ fn: this.plan.loops[at]!.fn, stage, why, runs, card } as const)),
+      ...this.plan.rejected.map(({ fn, why }) => ({ fn, stage: 'off', why, runs: 0, card } as const)),
     ];
   }
 
   dispose(): void {
+    this.disposed = true;
     this.reset();
     this.states.forEach((state) => {
       state.program?.dispose();
@@ -351,18 +476,21 @@ export class GpuRunner {
     });
     this.device?.dispose();
     this.device = null;
+    this.direct?.dispose();
   }
 
   private prepare(loop: GpuLoop, state: LoopState): boolean {
-    if (this.device === undefined) {
+    if (!this.direct && this.device === undefined) {
       this.device = this.open();
     }
-    const why = this.device ? this.device.refuses(loop, uniformCount(loop)) : 'WebGL2를 쓸 수 없습니다';
+    const device = this.direct ?? this.device;
+    const why = !device ? 'WebGL2를 쓸 수 없습니다'
+      : (this.direct ? '' : loop.why) || device.refuses(loop, uniformCount(loop));
     if (why) {
       this.drop(state, why);
       return false;
     }
-    state.program = this.device!.program(loop);
+    state.program = device!.program(loop);
     state.stage = 'pending';
     return true;
   }
@@ -383,17 +511,17 @@ export class GpuRunner {
     const inner = rounds(loop.inner, values);
     const outer = loop.outer ? rounds(loop.outer, values) : 1;
     const total = inner * outer;
-    if (!(total >= MIN_ROUNDS) || total > this.device!.capacity) {
+    const { capacity, maxWidth: limit } = (this.direct ?? this.device)!;
+    if (!(total >= MIN_ROUNDS) || total > capacity || inner > MAX_SIDE || outer > MAX_SIDE) {
       return null;
     }
-    const limit = this.device!.maxWidth;
     const width = loop.outer && inner <= limit && outer <= limit ? inner
       : Math.min(limit, Math.max(1, Math.ceil(Math.sqrt(total))));
     this.seed = (this.seed + 1) & 0xffff;
     return { width, inner, outer, total, seed: loop.random ? Math.floor(Math.random() * 0x7fffffff) : this.seed };
   }
 
-  private uniforms(loop: GpuLoop, values: number[], lists: GpuList[]): Float32Array {
+  private uniforms(loop: GpuLoop, values: number[], lists: GpuList[]): Float32Array<ArrayBuffer> {
     const count = uniformCount(loop);
     const uniforms = new Float32Array(Math.max(1, (count + 3) >> 2) * 4);
     uniforms.set(values);
@@ -404,8 +532,8 @@ export class GpuRunner {
       uniforms[at + 1] = sum(growth.inner, values);
       at += 2;
     }
-    for (const list of lists) {
-      uniforms[at] = list.length;
+    for (const length of [...lists.map((list) => list.length), ...loop.scratch.map((index) => this.variables[index]!.size)]) {
+      uniforms[at] = length;
       at += 1;
     }
     return uniforms;

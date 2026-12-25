@@ -53,8 +53,12 @@ export interface WriteSite {
 export interface GpuLoop {
   /** Function table index. */
   fn: number;
-  /** `out` declarations, uniforms and `main`, without the version line. */
-  glsl: string;
+  /** The shader: GLSL without its version line, or WGSL for a `direct` loop. */
+  code: string;
+  /** Why WebGL2 cannot run it, or ''. */
+  why: string;
+  /** The same loop for WebGPU, which writes straight into the lists; null when that one is not possible either. */
+  direct: GpuLoop | null;
   /** Values the shader and the counts need, compiled as they stand before the loop. */
   inputs: unknown[];
   outer: Count | null;
@@ -63,6 +67,8 @@ export interface GpuLoop {
   /** Variable table indexes of the lists read and written. */
   reads: number[];
   writes: number[];
+  /** Lists each round uses for itself. */
+  scratch: number[];
   sites: WriteSite[];
   /** Uses random numbers, so its answer cannot be compared with the processor's. */
   random: boolean;
@@ -79,6 +85,8 @@ export interface GpuPlan {
   functions: Set<number>;
   /** Why a loop stays on the processor. */
   rejected: Array<{ fn: number; why: string }>;
+  /** WebGL2 cannot run every loop, and WebGPU can. */
+  prefersDirect: boolean;
   /** Lists that stay on the card once a loop has written them. */
   resident: Set<number>;
   /** Resident lists that blocks of `$GPU` functions touch outside planned loops. */
@@ -87,9 +95,14 @@ export interface GpuPlan {
   syncAt: Map<RawBlock, number>;
 }
 
-/** Uniform slots after the inputs: two per growth, one per list read. */
-export function uniformCount(loop: Pick<GpuLoop, 'inputs' | 'growths' | 'reads'>): number {
-  return loop.inputs.length + loop.growths.length * 2 + loop.reads.length;
+/** The lists a `direct` loop binds, in order. */
+export function directLists(loop: Pick<GpuLoop, 'reads' | 'writes'>): number[] {
+  return [...new Set([...loop.reads, ...loop.writes])];
+}
+
+/** Uniform slots after the inputs: two per growth, one per list read or used for itself. */
+export function uniformCount(loop: Pick<GpuLoop, 'inputs' | 'growths' | 'reads' | 'scratch'>): number {
+  return loop.inputs.length + loop.growths.length * 2 + loop.reads.length + loop.scratch.length;
 }
 
 class Reject extends Error {}
@@ -130,8 +143,8 @@ float rt(float a) { return a > 0.0 ? sqrt(a) : 0.0; }
 float lg(float a) { return a > 0.0 ? log(a) : (a == 0.0 ? -BIG : 0.0); }
 float un(float a) { float f = a - floor(a); return a < 0.0 && f != 0.0 ? 1.0 - f : f; }
 float dg(float a) { return radians(md(a, 360.0)); }
-float as(float a) { return abs(a) > 1.0 ? 0.0 : degrees(asin(a)); }
-float ac(float a) { return abs(a) > 1.0 ? 0.0 : degrees(acos(a)); }
+float asn(float a) { return abs(a) > 1.0 ? 0.0 : degrees(asin(a)); }
+float acs(float a) { return abs(a) > 1.0 ? 0.0 : degrees(acos(a)); }
 bool an(bool a, bool b) { return a && b; }
 bool oo(bool a, bool b) { return a || b; }
 float rnd() {
@@ -146,6 +159,48 @@ float rn(float a, float b, bool f) {
     : min(hi, floor(rnd() * (hi - lo + 1.0) + lo));
 }
 `;
+
+const WGSL_HELPERS = `
+var<private> SPIN: i32 = 0;
+var<private> SEED: u32 = 0u;
+const BIG: f32 = 3.0e38;
+fn dv(a: f32, b: f32) -> f32 {
+  if (b == 0.0) { return select(select(-BIG, BIG, a > 0.0), 0.0, a == 0.0); }
+  return a / b;
+}
+fn fq(a: f32, b: f32) -> f32 {
+  var q = floor(dv(a, b));
+  let r = a - q * b;
+  if (b > 0.0) { if (r >= b) { q += 1.0; } else if (r < 0.0) { q -= 1.0; } }
+  else if (b < 0.0) { if (r <= b) { q += 1.0; } else if (r > 0.0) { q -= 1.0; } }
+  return q;
+}
+fn md(a: f32, b: f32) -> f32 { if (b == 0.0) { return 0.0; } return a - b * fq(a, b); }
+fn tm(a: f32, b: f32) -> f32 { let r = md(abs(a), abs(b)); return select(r, -r, a < 0.0); }
+fn rt(a: f32) -> f32 { if (a > 0.0) { return sqrt(a); } return 0.0; }
+fn lg(a: f32) -> f32 { if (a > 0.0) { return log(a); } return select(0.0, -BIG, a == 0.0); }
+fn un(a: f32) -> f32 { let f = a - floor(a); return select(f, 1.0 - f, a < 0.0 && f != 0.0); }
+fn dg(a: f32) -> f32 { return radians(md(a, 360.0)); }
+fn asn(a: f32) -> f32 { if (abs(a) > 1.0) { return 0.0; } return degrees(asin(a)); }
+fn acs(a: f32) -> f32 { if (abs(a) > 1.0) { return 0.0; } return degrees(acos(a)); }
+fn an(a: bool, b: bool) -> bool { return a && b; }
+fn oo(a: bool, b: bool) -> bool { return a || b; }
+fn sq(a: f32) -> f32 { return a * a; }
+fn rnd() -> f32 {
+  SEED = SEED * 747796405u + 2891336453u;
+  let w = ((SEED >> ((SEED >> 28u) + 4u)) ^ SEED) * 277803737u;
+  return f32(((w >> 22u) ^ w) >> 8u) / 16777216.0;
+}
+fn rn(a: f32, b: f32, f: bool) -> f32 {
+  let lo = min(a, b);
+  let hi = max(a, b);
+  if (f || lo != floor(lo) || hi != floor(hi)) { return floor((rnd() * (hi - lo) + lo) * 100.0 + 0.5) / 100.0; }
+  return min(hi, floor(rnd() * (hi - lo + 1.0) + lo));
+}
+`;
+
+/** Items a list used only inside one round may have. */
+export const MAX_SCRATCH = 256;
 
 /** Rounds of small loops one fragment may spend before it is let go. */
 const SPIN_LIMIT = 4_000_000;
@@ -220,7 +275,7 @@ function jumpOf(block: RawBlock): 'continue' | 'break' | null {
 export function planGpu(functions: FunctionEntry[], variables: Variable[], scripts: RawBlock[] = []): GpuPlan {
   const plan: GpuPlan = {
     loops: [], byBlock: new Map(), functions: new Set(), rejected: [],
-    resident: new Set(), syncs: [], syncAt: new Map(),
+    prefersDirect: false, resident: new Set(), syncs: [], syncAt: new Map(),
   };
   const varIndex = new Map(variables.map((variable, index) => [variable.id, index]));
   const funcIndex = new Map(functions.map((fn, index) => [fn.id, index]));
@@ -440,6 +495,8 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
     before: RawBlock[],
     innerBlock: RawBlock,
     after: RawBlock[],
+    direct: boolean,
+    seed: unknown[],
   ): GpuLoop {
     const roundBody = (block: RawBlock): RawBlock[] => {
       const body = block.statements?.[0] ?? [];
@@ -464,6 +521,7 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
       }
       return at;
     };
+    seed.forEach(input);
     const scalarInput = (key: string): number =>
       input(key.startsWith('g')
         ? { type: 'get_variable', params: [variables[Number(key.slice(1))]!.id] }
@@ -493,13 +551,12 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
     if (beforeLists || tail.listWrites.size) {
       reject('바깥 반복에서 리스트에 씁니다');
     }
+    const beforeFlow = freshFlow();
+    stackFlow(before, beforeFlow, new Set(), []);
     for (const list of all.listWrites) {
-      if (all.listReads.has(list) || tail.listReads.has(list)) {
+      if (beforeFlow.listReads.has(list) || tail.listReads.has(list)) {
         reject(`리스트 '${variables[list]!.name}'을 읽으면서 씁니다`);
       }
-    }
-    if (!all.listWrites.size) {
-      reject('결과를 담는 리스트가 없습니다');
     }
 
     /** Whether a value stays the same through the nest. */
@@ -662,8 +719,28 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
     // -----------------------------------------------------------------------
     //  Shader
     // -----------------------------------------------------------------------
-    const reads = [...all.listReads];
-    const writes = [...all.listWrites];
+    /** How a list both read and written is used: each round for itself, or its own item only. */
+    const isScratch = (list: number): boolean => {
+      const found = { reads: [] as unknown[], writes: [] as unknown[] };
+      itemIndexes(body, list, found, new Set());
+      const shapes = new Set(found.writes.map((index) => JSON.stringify(shape(index))));
+      const turns = (value: unknown): boolean => isBlock(value) && (
+        (value.type === 'get_variable' && growthAt.has(`g${varIndex.get(text(value.params[0]))}`)) ||
+        (value.type === 'get_func_variable' && growthAt.has(`l${text(value.params[0])}`)) ||
+        (value.params ?? []).some(turns));
+      const turning = [...found.reads, ...found.writes].some(turns);
+      if (found.reads.length && !turning) {
+        return true;
+      }
+      return direct && found.reads.every((index) => shapes.has(JSON.stringify(shape(index)))) ? false
+        : reject(`리스트 '${variables[list]!.name}'을 읽으면서 씁니다`);
+    };
+    const scratch = [...all.listWrites].filter((list) => all.listReads.has(list) && isScratch(list));
+    const reads = [...all.listReads].filter((list) => !scratch.includes(list));
+    const writes = [...all.listWrites].filter((list) => !scratch.includes(list));
+    if (!writes.length) {
+      reject('결과를 담는 리스트가 없습니다');
+    }
     const sites: WriteSite[] = [];
     const scalars = new Set<string>();
     const functionSources = new Map<number, string>();
@@ -677,7 +754,7 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
 
     // Uniforms are laid out once every input is known.
     const uniform = (at: number) => `\u0001${at}\u0001`;
-    const lengthOf = (list: number) => `\u0002${reads.indexOf(list)}\u0002`;
+    const lengthOf = (list: number) => `\u0002${[...reads, ...scratch].indexOf(list)}\u0002`;
 
     const scalar = (key: string): string => {
       if (key.startsWith('l')) {
@@ -739,7 +816,7 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
       const forms: Record<string, string> = {
         floor: `floor(${x})`, ceil: `ceil(${x})`, round: `floor(${x} + 0.5)`, abs: `abs(${x})`,
         root: `rt(${x})`, sin: `sin(dg(${x}))`, cos: `cos(dg(${x}))`, tan: `tan(dg(${x}))`,
-        asin: `as(${x})`, acos: `ac(${x})`, atan: `degrees(atan(${x}))`,
+        asin: `asn(${x})`, acos: `acs(${x})`, atan: `degrees(atan(${x}))`,
         ln: `lg(${x})`, log: `(lg(${x}) * 0.4342944819)`, unnatural: `un(${x})`,
       };
       if (name === 'square') {
@@ -808,8 +885,11 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
           return { code: scalar(`g${globalOf(p[0], false)}`), kind: 'num' };
         case 'get_func_variable':
           return { code: scalar(`l${text(p[0])}`), kind: 'num' };
-        case 'value_of_index_from_list':
-          return { code: `r${reads.indexOf(globalOf(p[1], true))}(${num(p[3], 'index')})`, kind: 'num' };
+        case 'value_of_index_from_list': {
+          const list = globalOf(p[1], true);
+          const name = scratch.includes(list) ? `t${scratch.indexOf(list)}` : `r${reads.indexOf(list)}`;
+          return { code: `${name}(${num(p[3], 'index')})`, kind: 'num' };
+        }
         case 'length_of_list':
           return { code: lengthOf(globalOf(p[1], true)), kind: 'num' };
         default: {
@@ -835,7 +915,7 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
       const target = targetOf(block);
       const names = collectParams(stackOf(target)![0]!.params[0]);
       const args = names.map((_, at) => num(block.params[at], 'raw'));
-      if (calleeFlow(target).listWrites.size && (loopDepth > 0 || functionSources.has(target))) {
+      if (!direct && [...calleeFlow(target).listWrites].some((list) => writes.includes(list)) && (loopDepth > 0 || functionSources.has(target))) {
         reject('리스트에 쓰는 함수를 한 바퀴에 여러 번 부릅니다');
       }
       if (!functionSources.has(target)) {
@@ -848,23 +928,29 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
         const isValue = stack[0]!.type === 'function_create_value';
         const answer = isValue ? num(stack[0]!.params[3], 'raw') : '';
         const locals = (functions[target]!.localVariables ?? [])
-          .map((local, at) => `  float l${at} = ${constant(text(local.value ?? 0), 'raw').code};\n`).join('');
+          .map((local, at) => `  ${direct ? `var l${at}: f32` : `float l${at}`} = ${constant(text(local.value ?? 0), 'raw').code};\n`).join('');
         const code = statements(functionBody(stack), '  ', isValue ? `return ${answer};` : 'return;');
         // Set after the body, so a function comes after everything it calls.
-        functionSources.set(target, `${isValue ? 'float' : 'void'} f${target}(${
-          names.map((_, at) => `float a${at}`).join(', ')}) {\n${locals}${code}${isValue ? `  return ${answer};\n` : ''}}\n`);
+        const head = direct
+          ? `fn f${target}(${names.map((_, at) => `a${at}: f32`).join(', ')})${isValue ? ' -> f32' : ''}`
+          : `${isValue ? 'float' : 'void'} f${target}(${names.map((_, at) => `float a${at}`).join(', ')})`;
+        functionSources.set(target, `${head} {\n${locals}${code}${isValue ? `  return ${answer};\n` : ''}}\n`);
         ({ owner, slots, loopDepth, progress } = saved);
       }
       return `f${target}(${args.join(', ')})`;
     }
 
     function site(block: RawBlock): string {
-      if (loopDepth > 0) {
+      const own = scratch.indexOf(globalOf(block.params[0], true));
+      if (own >= 0) {
+        return `p${own}(${num(block.params[1], 'index')}, ${num(block.params[2], 'raw')});`;
+      }
+      if (!direct && loopDepth > 0) {
         reject('한 바퀴 안의 작은 반복에서 리스트에 씁니다');
       }
-      const at = sites.length;
       const list = writes.indexOf(globalOf(block.params[0], true));
       const stored = num(block.params[2], 'raw');
+      const at = sites.length;
       let linear: WriteSite['linear'] = null;
       if (progress) {
         let base = block.params[1];
@@ -887,6 +973,13 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
             before: [...(stepsIn(before, key!) ?? []), ...(progress.get(key!) ?? [])],
           };
         }
+      }
+      if (direct) {
+        if (!linear) {
+          return `w${list}(cell(${num(block.params[1], 'index')}), ${stored});`;
+        }
+        sites.push({ list, linear });
+        return `w${list}(I[${at + 1}].x + OI * I[${at + 1}].y + NI * I[${at + 1}].z, ${stored});`;
       }
       sites.push({ list, linear });
       return linear ? `O${at} = ${stored};` : `O${at} = vec2(${num(block.params[1], 'index')}, ${stored});`;
@@ -938,13 +1031,14 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
             }
             const spin = `n${counter++}`;
             const head = block.type === 'repeat_basic'
-              ? `for (float ${spin} = floor(${num(p[0])}); ${spin} > 0.0; ${spin} -= 1.0)`
+              ? `for (${direct ? 'var' : 'float'} ${spin} = floor(${num(p[0])}); ${spin} > 0.0; ${spin} -= 1.0)`
               : block.type === 'repeat_inf' ? 'while (true)'
                 : `while (${text(p[1] ?? 'until') === 'until' ? '!' : ''}${bool(p[0])})`;
             const held = progress;
             progress = null;
             loopDepth += 1;
-            out += `${ind}${head} {\n${ind}  if (++SPIN > ${SPIN_LIMIT}) break;\n` +
+            out += `${ind}${head} {\n${ind}  ${direct
+              ? `SPIN += 1; if (SPIN > ${SPIN_LIMIT}) { break; }` : `if (++SPIN > ${SPIN_LIMIT}) break;`}\n` +
               `${statements(inside, `${ind}  `, leave)}${ind}}\n`;
             loopDepth -= 1;
             progress = held;
@@ -973,7 +1067,7 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
 
     const growthBase = inputs.length;
     const lengthBase = growthBase + growths.length * 2;
-    const total = lengthBase + reads.length;
+    const total = lengthBase + reads.length + scratch.length;
     const slotCode = (at: number) => `U[${at >> 2}].${'xyzw'[at & 3]}`;
     const settle = (code: string) => code
       .replace(/\u0001(\d+)\u0001/g, (_, at: string) => slotCode(Number(at)))
@@ -991,7 +1085,7 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
         turns += `  ${scalar(key)} += n * ${slotCode(growthBase + at * 2 + 1)};\n`;
       }
     });
-    const glsl = [
+    const code = direct ? wgsl() : [
       `uniform vec4 U[${Math.max(1, (total + 3) >> 2)}];`,
       // Fragments across, inner rounds, all rounds, random seed.
       'uniform ivec4 SIZE;',
@@ -999,6 +1093,10 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
       ...sites.map((entry, at) => `layout(location = ${at}) out ${entry.linear ? 'float' : 'vec2'} O${at};`),
       HELPERS,
       'float sq(float a) { return a * a; }',
+      ...scratch.map((_, at) => `float S${at}[${MAX_SCRATCH}];\n` +
+        `bool h${at}(float i) { return i >= 1.0 && i <= ${slotCode(lengthBase + reads.length + at)} && floor(i) == i; }\n` +
+        `float t${at}(float i) { return h${at}(i) ? S${at}[int(i) - 1] : 0.0; }\n` +
+        `void p${at}(float i, float v) { if (h${at}(i)) S${at}[int(i) - 1] = v; }`),
       ...reads.map((_, at) =>
         `float r${at}(float i) {\n  if (!(i >= 1.0 && i <= ${slotCode(lengthBase + at)}) || floor(i) != i) return 0.0;\n` +
         `  int k = int(i) - 1;\n  return texelFetch(L${at}, ivec2(k & (LIST_WIDTH - 1), k / LIST_WIDTH), 0).r;\n}`),
@@ -1009,13 +1107,50 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
       ...sites.map((entry, at) => `  O${at} = ${entry.linear ? '0.0' : 'vec2(0.0)'};`),
       '  if (turn >= SIZE.z) return;',
       '  SEED = uint(turn) * 1973u + uint(SIZE.w) * 9277u + 1u;',
+      ...scratch.map((_, at) => `  for (int k = 0; k < ${MAX_SCRATCH}; k++) S${at}[k] = 0.0;`),
       '  float o = float(turn / SIZE.y), n = float(turn % SIZE.y);',
       `${starts}${settle(beforeCode)}${turns}${settle(bodyCode)}}`,
     ].join('\n');
 
+    /** The same round as a compute shader. `I`: sizes, then first cell and steps of each site, then list lengths. */
+    function wgsl(): string {
+      const lists = directLists({ reads, writes });
+      const sizes = 1 + sites.length;
+      const length = (list: number) => `I[${sizes + (list >> 2)}].${'xyzw'[list & 3]}`;
+      return [
+        `@group(0) @binding(0) var<uniform> U: array<vec4f, ${Math.max(1, (total + 3) >> 2)}>;`,
+        `@group(0) @binding(1) var<uniform> I: array<vec4i, ${sizes + ((lists.length + 3) >> 2)}>;`,
+        ...lists.map((list, at) =>
+          `@group(0) @binding(${at + 2}) var<storage, ${writes.includes(list) ? 'read_write' : 'read'}> L${at}: array<f32>;`),
+        WGSL_HELPERS,
+        'var<private> OI: i32;\nvar<private> NI: i32;',
+        'fn cell(i: f32) -> i32 { if (floor(i) != i || !(abs(i) < 2.0e9)) { return 0; } return i32(i); }',
+        ...reads.map((list, at) => {
+          const k = lists.indexOf(list);
+          return `fn r${at}(i: f32) -> f32 { let c = cell(i); if (c < 1 || c > ${length(k)}) { return 0.0; } return L${k}[c - 1]; }`;
+        }),
+        ...writes.map((list, at) => {
+          const k = lists.indexOf(list);
+          return `fn w${at}(c: i32, v: f32) { if (c >= 1 && c <= ${length(k)}) { L${k}[c - 1] = v; } }`;
+        }),
+        ...scratch.map((_, at) => `var<private> S${at}: array<f32, ${MAX_SCRATCH}>;\n` +
+          `fn h${at}(i: f32) -> bool { return i >= 1.0 && i <= ${slotCode(lengthBase + reads.length + at)} && floor(i) == i; }\n` +
+          `fn t${at}(i: f32) -> f32 { if (h${at}(i)) { return S${at}[i32(i) - 1]; } return 0.0; }\n` +
+          `fn p${at}(i: f32, v: f32) { if (h${at}(i)) { S${at}[i32(i) - 1] = v; } }`),
+        ...[...scalars].map((name) => `var<private> ${name}: f32 = 0.0;`),
+        ...[...functionSources.values()].map(settle),
+        '@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {',
+        '  let turn = i32(id.y) * I[0].x + i32(id.x);',
+        '  if (i32(id.x) >= I[0].x || turn >= I[0].z) { return; }',
+        '  SEED = u32(turn) * 1973u + u32(I[0].w) * 9277u + 1u;',
+        '  OI = turn / I[0].y;\n  NI = turn % I[0].y;\n  let o = f32(OI);\n  let n = f32(NI);',
+        `${starts}${settle(beforeCode)}${turns}${settle(bodyCode)}}`,
+      ].join('\n');
+    }
+
     return {
-      fn: fnIndex, glsl, inputs, outer: outer?.count ?? null, inner: inner.count,
-      growths, reads, writes, sites, random, before, body, after,
+      fn: fnIndex, code, why: '', direct: null, inputs, outer: outer?.count ?? null, inner: inner.count,
+      growths, reads, writes, scratch, sites, random, before, body, after,
     };
   }
 
@@ -1023,24 +1158,35 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
   //  Every loop of the named functions
   // -------------------------------------------------------------------------
   function planBlock(fn: number, block: RawBlock): void {
-    const attempts: Array<() => GpuLoop> = [];
+    const attempts: Array<(direct: boolean, seed: unknown[]) => GpuLoop> = [];
     const body = block.statements?.[0] ?? [];
     const loops = body.filter((inner) => LOOPS.has(inner.type));
     if (loops.length === 1) {
       const at = body.indexOf(loops[0]!);
-      attempts.push(() => planLoop(fn, block, body.slice(0, at), loops[0]!, body.slice(at + 1, -1)));
+      attempts.push((direct, seed) =>
+        planLoop(fn, block, body.slice(0, at), loops[0]!, body.slice(at + 1, -1), direct, seed));
     }
-    attempts.push(() => planLoop(fn, null, [], block, []));
+    attempts.push((direct, seed) => planLoop(fn, null, [], block, [], direct, seed));
     let why = '';
     for (const attempt of attempts) {
-      try {
-        plan.byBlock.set(block, plan.loops.push(attempt()) - 1);
-        return;
-      } catch (error) {
-        if (!(error instanceof Reject)) {
-          throw error;
+      const run = (direct: boolean, seed: unknown[]): GpuLoop | null => {
+        try {
+          return attempt(direct, seed);
+        } catch (error) {
+          if (!(error instanceof Reject)) {
+            throw error;
+          }
+          why ||= error.message;
+          return null;
         }
-        why ||= error.message;
+      };
+      const drawn = run(false, []);
+      // The same inputs come first, so one compiled call serves both.
+      const direct = run(true, drawn?.inputs ?? []);
+      const loop = drawn ?? direct;
+      if (loop) {
+        plan.byBlock.set(block, plan.loops.push({ ...loop, why: drawn ? '' : why, direct }) - 1);
+        return;
       }
     }
     plan.rejected.push({ fn, why });
@@ -1064,8 +1210,32 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
   });
   if (plan.loops.length) {
     planResident();
+    plan.prefersDirect = plan.loops.every((loop) => loop.direct) && plan.loops.some((loop) => loop.why);
   }
   return plan;
+
+  /** Index slots of one list's item blocks, following calls. */
+  function itemIndexes(value: unknown, list: number, found: { reads: unknown[]; writes: unknown[] }, seen: Set<number>): void {
+    if (Array.isArray(value)) {
+      value.forEach((inner) => itemIndexes(inner, list, found, seen));
+      return;
+    }
+    if (!isBlock(value)) {
+      return;
+    }
+    if (value.type === 'value_of_index_from_list' && varIndex.get(text(value.params[1])) === list) {
+      found.reads.push(value.params[3]);
+    } else if (value.type === 'change_value_list_index' && varIndex.get(text(value.params[0])) === list) {
+      found.writes.push(value.params[1]);
+    }
+    itemIndexes(value.params, list, found, seen);
+    itemIndexes(value.statements, list, found, seen);
+    const target = value.type.startsWith('func_') ? funcIndex.get(value.type.slice('func_'.length)) : undefined;
+    if (target !== undefined && !seen.has(target)) {
+      seen.add(target);
+      itemIndexes(stackOf(target), list, found, seen);
+    }
+  }
 
   /** Items a value reads or writes in place, following calls; planned loops are left out. */
   function itemUses(value: unknown, uses: { lists: Set<number>; planned: boolean }, seen: Set<number>): void {

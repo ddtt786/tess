@@ -3,6 +3,7 @@
  * UI that needs no canvas (answer input, start button, status) stays HTML.
  */
 import { openGpu } from '../gpu/device.ts';
+import { openWebGpu } from '../gpu/webgpu.ts';
 import { Vm, type EntryProjectLike, type EntryUser, type VariableStore } from '../runtime/engine.ts';
 import { PixiRenderer } from '../render/renderer.ts';
 import { EntryTtsEngine, WebAudioEngine } from '../audio/sound.ts';
@@ -317,6 +318,7 @@ export async function boot(options: BootOptions = {}): Promise<TessVmHandle> {
     user: options.user,
     maskUserId: options.maskUserId,
     gpu: openGpu,
+    webgpu: openWebGpu,
     store: options.store === null ? null : (options.store ?? localVariableStore(storeKey(project))),
     // A supply that answers null still gets the javascript kernel, which is
     // what a page outside the run server — the extension on playentry — has.

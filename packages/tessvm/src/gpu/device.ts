@@ -150,7 +150,7 @@ class WebGlDevice implements GpuDevice {
   program(loop: GpuLoop): GpuProgram {
     const gl = this.gl;
     const { program, shaders } = this.link(`#version 300 es\nprecision highp float;\nprecision highp int;\n` +
-        `#define LIST_WIDTH ${this.listWidth}\n${loop.glsl}`);
+        `#define LIST_WIDTH ${this.listWidth}\n${loop.code}`);
     const frame = gl.createFramebuffer();
     const targets = loop.sites.map(() => gl.createTexture());
     let width = 0;
