@@ -7,7 +7,7 @@ import { isNumber } from '../runtime/cast.ts';
 import type { Variable } from '../runtime/model.ts';
 import type { GpuDevice, GpuList, GpuProgram, Keep } from './device.ts';
 import type { DirectDevice, DirectProgram } from './webgpu.ts';
-import { MAX_SCRATCH, directLists, uniformCount, type Count, type GpuLoop, type GpuPlan, type Term } from './plan.ts';
+import { MAX_SCRATCH, directLists, uniformCount, type Count, type GpuLoop, type GpuPlan, type Line, type Sum, type Term } from './plan.ts';
 
 /** Loops shorter than this stay on the processor. */
 const MIN_ROUNDS = 64;
@@ -287,9 +287,8 @@ export class GpuRunner {
   private ints(loop: GpuLoop, size: Size, values: number[], lists: number[]): Int32Array<ArrayBuffer> | null {
     const ints = [size.width, size.inner, size.total, size.seed];
     for (const { linear } of loop.sites) {
-      const growth = loop.growths[linear!.growth]!;
-      ints.push(values[growth.entry]! + sum(linear!.before, values) + linear!.offset,
-        outerGrowth(growth, values, size.inner), sum(growth.inner, values), 0);
+      const { first, outer, inner } = place(linear!, values, size.inner);
+      ints.push(first, outer, inner, 0);
     }
     const lengths = lists.map((index) => this.variables[index]!.size);
     while (lengths.length % 4) lengths.push(0);
@@ -385,12 +384,12 @@ export class GpuRunner {
     if (!site.linear || !this.plan.resident.has(index) || loop.sites.some((other, k) => k !== at && other.list === site.list)) {
       return null;
     }
-    const growth = loop.growths[site.linear.growth]!;
-    if (sum(growth.inner, values) !== 1 || (size.outer > 1 && outerGrowth(growth, values, size.inner) !== size.inner)) {
+    const line = place(site.linear, values, size.inner);
+    if ((size.inner > 1 && line.inner !== 1) || (size.outer > 1 && line.outer !== size.inner)) {
       return null;
     }
     const variable = this.variables[index]!;
-    const first = values[growth.entry]! + sum(site.linear.before, values) + site.linear.offset - 1;
+    const first = line.first - 1;
     if (!Number.isInteger(first) || first < 0 || first + size.total > variable.size) {
       return null;
     }
@@ -554,13 +553,7 @@ export class GpuRunner {
       if (!site.linear) {
         return [{ list, answer, first: 0, outer: 0, inner: 0, linear: false }];
       }
-      const growth = loop.growths[site.linear.growth]!;
-      return [{
-        list, answer, linear: true,
-        first: values[growth.entry]! + sum(site.linear.before, values) + site.linear.offset,
-        outer: outerGrowth(growth, values, size.inner),
-        inner: sum(growth.inner, values),
-      }];
+      return [{ list, answer, linear: true, ...place(site.linear, values, size.inner) }];
     });
     const one = (site: (typeof sites)[number], turn: number, o: number, n: number) => {
       const index = site.linear ? site.first + o * site.outer + n * site.inner : site.answer[turn * 2]!;
@@ -578,6 +571,20 @@ export class GpuRunner {
       }
     }
   }
+}
+
+function total(value: Sum, values: number[], inner: number): number {
+  if (typeof value === 'number') return value;
+  if (value === 'rounds') return inner;
+  if ('input' in value) return values[value.input]!;
+  const a = total(value.a, values, inner);
+  const b = total(value.b, values, inner);
+  return value.op === '+' ? a + b : value.op === '-' ? a - b : a * b;
+}
+
+/** First index of a site and its steps. */
+function place(line: Line, values: number[], inner: number): { first: number; outer: number; inner: number } {
+  return { first: total(line.at, values, inner), outer: total(line.outer, values, inner), inner: total(line.inner, values, inner) };
 }
 
 function outerGrowth(growth: GpuLoop['growths'][number], values: number[], inner: number): number {

@@ -6,7 +6,7 @@ import type { Growth, GpuPlan } from '../gpu/plan.ts';
 import { isGpuName } from '../gpu/names.ts';
 import { SAVE_FUNCTIONS, functionLabel, saveFunctionKind } from '../runtime/save.ts';
 import { EXPANSION_API_BLOCKS } from '../runtime/expansion.ts';
-import { isNumber, num as numberOf } from '../runtime/cast.ts';
+import { isLooseNumber, isNumber, num as numberOf } from '../runtime/cast.ts';
 
 /** A block as it appears in `project.json`. */
 export interface RawBlock {
@@ -25,7 +25,7 @@ export interface FunctionEntry {
 
 export interface CompileInput {
   objects: Array<{ id: string; script: string | RawBlock[][] }>;
-  variables: Array<{ id: string; variableType?: string; objectId?: string | null }>;
+  variables: Array<{ id: string; name?: string; variableType?: string; objectId?: string | null }>;
   functions: FunctionEntry[];
   scenes: Array<{ id: string }>;
   messages: Array<{ id: string }>;
@@ -195,7 +195,7 @@ const FAST_PRELUDE = [
   'const lr = (v, e, k, i) => { if (typeof i === "number") { const vs = v.values; if (vs !== null) return vs[i - 1] ?? 0; } return SL.lv(e, k, i); };',
   'const im = (a, b) => typeof a === "number" && typeof b === "number" && (a | 0) === a && (b | 0) === b ? (a | 0) * (b | 0) : C.mulNum(n(a), n(b));',
   'const is = (a, b) => typeof a === "number" && typeof b === "number" && (a | 0) === a && (b | 0) === b ? (a | 0) - (b | 0) : C.subNum(n(a), n(b));',
-  // The operators of `looseFunctions`: `ip`, `is` and `im` over javascript's own numbers.
+  // The operators of accelerator works: `ip`, `is` and `im` over javascript's own numbers.
   'const jp = (a, b) => typeof a === "number" && typeof b === "number" ? (a || 0) + (b || 0) : C.loosePlus(a, b);',
   'const js = (a, b) => (n(a) || 0) - (n(b) || 0);',
   'const jm = (a, b) => (n(a) || 0) * (n(b) || 0);',
@@ -225,15 +225,22 @@ const CMP_OP: Record<string, [string, string]> = {
   clt: ['<', 'cmpLess'], cle: ['<=', 'cmpLessEqual'], cgt: ['>', 'cmpGreater'],
   cge: ['>=', 'cmpGreaterEqual'], ceq: ['===', 'cmpEqual'], cne: ['!==', 'cmpNotEqual'],
 };
+/** `mathOp` operators that are one javascript call. */
+const DIRECT_MATH: Record<string, string> = {
+  abs: 'Math.abs', floor: 'Math.floor', ceil: 'Math.ceil', round: 'Math.round', root: 'Math.sqrt', ln: 'Math.log',
+};
 const INT_LITERAL = /^(?:0|-?[1-9]\d{0,8})$/;
 const NUM_LITERAL = /^-?\d+(?:\.\d+)?$/;
 const PLAIN_LOCAL = /^l\d+$/;
 
-/**
- * `$GPU` functions, and those only they call. The card counts in 32 bits, so
- * these use javascript's own arithmetic in place of entry's decimal one.
- */
-export function looseFunctions(input: Pick<CompileInput, 'functions' | 'objects'>): Set<number> {
+/** Whether a work follows the accelerator convention: it has a `$GPU` function or an `$ACCEL` variable. */
+export function acceleratorWork(input: Pick<CompileInput, 'functions' | 'variables'>): boolean {
+  return input.functions.some((fn) => isGpuName(functionLabel(fn.content))) ||
+    input.variables.some((variable) => variable.name === '$ACCEL' && !variable.objectId);
+}
+
+/** `$GPU` functions, and those only they call. */
+export function cardFunctions(input: Pick<CompileInput, 'functions' | 'objects'>): Set<number> {
   const at = new Map(input.functions.map((fn, index) => [`func_${fn.id}`, index]));
   const named = input.functions.map((fn) => isGpuName(functionLabel(fn.content)));
   if (!named.includes(true)) {
@@ -603,8 +610,9 @@ export class Codegen {
   private numeric: Set<string> | null = null;
   /** Globals kept in locals over the loop being compiled. */
   private hoist: { read: Set<number>; written: Set<number>; nullable: Set<number>; arrays: Set<number> } | null = null;
-  private looseSet = new Set<number>();
-  /** The body being compiled is one of `looseFunctions`. */
+  /** Functions of an accelerator work use javascript's own arithmetic in place of entry's decimal one. */
+  private looseWork = false;
+  /** The body being compiled is a function of an accelerator work. */
   private loose = false;
   /** Locals of the current body proven to hold numbers. */
   private typed: Set<string> | null = null;
@@ -612,7 +620,7 @@ export class Codegen {
   constructor(input: CompileInput) {
     this.input = input;
     this.fast = Boolean(input.fastCode);
-    if (this.fast) this.looseSet = looseFunctions(input);
+    if (this.fast) this.looseWork = acceleratorWork(input);
     input.variables.forEach((variable, index) => {
       this.varIndex.set(variable.id, index);
       if (!variable.objectId) {
@@ -777,7 +785,7 @@ export class Codegen {
   }
 
   private compileFunction(fn: FunctionEntry, plain = false): string {
-    this.loose = this.looseSet.has(this.funcIndex.get(fn.id)!);
+    this.loose = this.looseWork;
     const source = this.functionSource(fn, plain);
     this.loose = false;
     return source;
@@ -1197,10 +1205,10 @@ export class Codegen {
         const index = this.globalRef(p[0]);
         if (index !== null) {
           if (this.hoist?.written.has(index)) {
-            return line(`h${index} = ${this.raw(p[1])}; w${index} = true;`);
+            return line(`h${index} = ${this.kept(p[1])}; w${index} = true;`);
           }
           if (this.fast) {
-            return line(`svv(v${index}, ${this.raw(p[1])});`);
+            return line(`svv(v${index}, ${this.kept(p[1])});`);
           }
           return line(`sv(${index}, ${this.raw(p[1])});`);
         }
@@ -1213,7 +1221,7 @@ export class Codegen {
       case 'hide_variable':
         return line(`O.showVariable(e, ${this.varRef(p[0])}, false);`);
       case 'add_value_to_list':
-        return line(`O.listAppend(e, ${this.varRef(p[1])}, ${this.raw(p[0])});`);
+        return line(`O.listAppend(e, ${this.varRef(p[1])}, ${this.kept(p[0])});`);
       case 'remove_value_from_list':
         return line(`O.listRemove(e, ${this.varRef(p[1])}, ${this.raw(p[0])});`);
       case 'insert_value_to_list':
@@ -1221,7 +1229,7 @@ export class Codegen {
       case 'change_value_list_index': {
         const list = this.globalRef(p[0]);
         if (list !== null) {
-          return line(`lw(v${list}, e, ${list}, ${this.raw(p[1])}, ${this.raw(p[2])});`);
+          return line(`lw(v${list}, e, ${list}, ${this.kept(p[1])}, ${this.kept(p[2])});`);
         }
         return line(`O.listReplace(e, ${this.varRef(p[0])}, ${this.raw(p[1])}, ${this.raw(p[2])});`);
       }
@@ -1241,7 +1249,7 @@ export class Codegen {
         if (this.numeric?.has(text(p[0])) && isBlock(value) && (value.type === 'number' || value.type === 'text') && CANONICAL_INT.test(text(value.params[0]))) {
           return line(`${this.funcVar(p[0])} = ${Number(text(value.params[0]))};`);
         }
-        return line(`${this.funcVar(p[0])} = ${this.raw(p[1])};`);
+        return line(`${this.funcVar(p[0])} = ${this.kept(p[1])};`);
       }
 
       // ----- text boxes -----
@@ -1559,6 +1567,13 @@ export class Codegen {
     return value.code;
   }
 
+  /** A value to keep: in an accelerator work, a constant that reads as a number is kept as one. */
+  private kept(param: unknown): string {
+    const { code, constant } = this.value(param);
+    return this.loose && typeof constant === 'string' && isNumber(constant) && String(Number(constant)) === constant
+      ? numberLiteral(Number(constant)) : code;
+  }
+
   /** A dropdown value: always a plain literal in the project file. */
   private field(param: unknown): string {
     if (isBlock(param)) {
@@ -1608,7 +1623,7 @@ export class Codegen {
   /** A `PLUS` operand under `fast`: a constant `calcPlus` reads as a number folds to it. */
   private plusOperand(param: unknown): string {
     const value = this.value(param);
-    if (typeof value.constant === 'string' && isNumber(value.constant)) {
+    if (typeof value.constant === 'string' && (this.loose ? isLooseNumber : isNumber)(value.constant)) {
       return numberLiteral(numberOf(value.constant));
     }
     return value.code;
@@ -1729,8 +1744,13 @@ export class Codegen {
         return this.calcBasic(block);
       case 'calc_rand':
         return { code: `O.random(${this.str(p[1])}, ${this.str(p[3])})`, kind: 'any' };
-      case 'calc_operation':
+      case 'calc_operation': {
+        const direct = this.fast ? pick(DIRECT_MATH, text(p[3])) : undefined;
+        if (direct) {
+          return { code: `${direct}(${this.num(p[1])})`, kind: 'num' };
+        }
         return { code: `O.mathOp(${this.num(p[1])}, ${this.field(p[3])})`, kind: 'num' };
+      }
       case 'quotient_and_mod':
         return {
           code: `O.quotient(${this.num(p[1])}, ${this.num(p[3])}, ${this.field(p[5])})`,

@@ -10,11 +10,16 @@ export interface NamedFunction {
 
 const nameOf = (fn: NamedFunction): string => functionLabel(fn.content);
 
+/** A name as the decompiler writes it, before it numbers repeats. */
+const plainName = (fn: NamedFunction): string =>
+  nameOf(fn).replace(/[^\p{L}0-9_]/gu, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+
 /**
  * Pairs the built work's function ids with entry's own functions, whose names
- * keep the `$` a Tess name cannot hold. The build keeps their order, except that
- * the save functions are written again at the end, so those pair by kind. Should
- * the counts differ, names are matched with everything but letters and digits removed.
+ * keep the `$` a Tess name cannot hold. Names are matched first, as a function
+ * kept inside an object is built ahead of the others; then names the decompiler
+ * numbered, in the order of their numbers; what is left pairs in order when the
+ * counts agree. Save functions pair by kind.
  */
 export function pairFunctions<T extends NamedFunction>(
   work: { functions?: T[] },
@@ -29,15 +34,20 @@ export function pairFunctions<T extends NamedFunction>(
   }
   const entry = (work.functions ?? []).filter((fn) => !kindOf(fn));
   const made = (built.functions ?? []).filter((fn) => !kindOf(fn));
-  if (entry.length === made.length) {
-    made.forEach((fn, index) => pairs.set(String(fn.id), entry[index]!));
-    return pairs;
-  }
-  const bare = (fn: NamedFunction) => nameOf(fn).replace(/[^\p{L}\p{N}]/gu, "");
-  const waiting = [...entry];
-  for (const fn of made) {
-    const at = waiting.findIndex((candidate) => bare(candidate) === bare(fn));
-    if (at >= 0) pairs.set(String(fn.id), waiting.splice(at, 1)[0]!);
+  const match = (fns: NamedFunction[], name: (fn: NamedFunction) => string): NamedFunction[] =>
+    fns.filter((fn) => {
+      const wanted = name(fn);
+      const at = wanted ? entry.findIndex((candidate) => plainName(candidate) === wanted) : -1;
+      if (at >= 0) pairs.set(String(fn.id), entry.splice(at, 1)[0]!);
+      return at < 0;
+    });
+  const numberOf = (fn: NamedFunction): number => Number(/_(\d+)$/.exec(plainName(fn))?.[1] ?? 0);
+  const numbered = match(made, plainName).map((fn, at) => ({ fn, at }))
+    .sort((a, b) => numberOf(a.fn) - numberOf(b.fn) || a.at - b.at).map(({ fn }) => fn);
+  const waiting = new Set(match(numbered, (fn) => plainName(fn).replace(/_\d+$/, '')));
+  const left = made.filter((fn) => waiting.has(fn));
+  if (left.length === entry.length) {
+    left.forEach((fn, index) => pairs.set(String(fn.id), entry[index]!));
   }
   return pairs;
 }

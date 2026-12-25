@@ -2,7 +2,7 @@
  * @fileoverview Execution engine: one tick like Entry's `Entry.engine.update`, stepping each object's
  * threads in order, with threads as precompiled generators.
  */
-import { Codegen, looseFunctions, parseScript, type CompileInput, type FunctionEntry, type RawBlock, type ScriptPlan } from '../compile/codegen.ts';
+import { Codegen, acceleratorWork, cardFunctions, parseScript, type CompileInput, type FunctionEntry, type RawBlock, type ScriptPlan } from '../compile/codegen.ts';
 import { attachJsKernel, attachKernel, CALL_DEPTH_LIMIT, type KernelHandle } from '../kernel/bridge.ts';
 import { planKernel, type KernelPlan } from '../kernel/plan.ts';
 import { attachIntKernel, type IntKernelHandle } from '../kernel/int-bridge.ts';
@@ -335,6 +335,8 @@ export class Vm implements Project {
   private startSceneId = '';
   /** Milliseconds of running time; frozen while paused or stopped. */
   clock = 0;
+  /** An accelerator work's clock also counts the time its ticks could not catch up with. */
+  private realClock = false;
   frame = 0;
   answer: string | number = '';
   answerVisible = true;
@@ -620,7 +622,7 @@ export class Vm implements Project {
         id: String(raw.id),
         script: isCompatObject(raw) ? [] : (raw.script as string | RawBlock[][]),
       })),
-      variables: this.variables.map((variable) => ({ id: variable.id, objectId: variable.objectId })),
+      variables: this.variables.map((variable) => ({ id: variable.id, name: variable.name, objectId: variable.objectId })),
       functions: project.functions.map((fn) => ({
         id: String(fn.id),
         type: String(fn.type ?? 'normal'),
@@ -650,6 +652,7 @@ export class Vm implements Project {
   /** Generates the scripts and hands them to their objects. */
   private link(input: CompileInput): void {
     this.compileInput = input;
+    this.realClock = acceleratorWork(input);
     this.callsStale = false;
     this.installGpu(input);
     const codegen = new Codegen(input);
@@ -699,7 +702,7 @@ export class Vm implements Project {
   private kernelFunctions(input: CompileInput): CompileInput['functions'] {
     const gpu = new Set(input.gpu?.loops.map((loop) => loop.fn));
     if (gpu.size) {
-      looseFunctions(input).forEach((index) => {
+      cardFunctions(input).forEach((index) => {
         if (!input.gpu!.functions.has(index)) gpu.add(index);
       });
     }
@@ -946,7 +949,7 @@ export class Vm implements Project {
         id: String(raw.id),
         script: isCompatObject(raw) ? [] : (raw.script as string | RawBlock[][]),
       })),
-      variables: this.variables.map((variable) => ({ id: variable.id, objectId: variable.objectId })),
+      variables: this.variables.map((variable) => ({ id: variable.id, name: variable.name, objectId: variable.objectId })),
       functions: project.functions.map((fn) => ({
         id: String(fn.id),
         type: String(fn.type ?? 'normal'),
@@ -1236,6 +1239,7 @@ export class Vm implements Project {
     const step = 1000 / this.frameRate;
     // The first frame of a run owes exactly one tick; `timestamp - (timestamp - step)` can round below it.
     const elapsed = this.lastTime ? timestamp - this.lastTime : step;
+    const owed = this.accumulator + elapsed;
     this.accumulator += Math.min(elapsed, step * this.maxCatchUp);
     this.lastTime = timestamp;
     let ticks = 0;
@@ -1256,6 +1260,9 @@ export class Vm implements Project {
           this.accumulator = Math.min(this.accumulator, step);
           break;
         }
+      }
+      if (this.realClock) {
+        this.clock += Math.max(0, owed - this.accumulator - ticks * step);
       }
       this.renderer?.flush();
     } catch (error) {

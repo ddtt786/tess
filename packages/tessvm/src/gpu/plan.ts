@@ -15,7 +15,7 @@ import {
   type FunctionEntry,
   type RawBlock,
 } from '../compile/codegen.ts';
-import { isNumber } from '../runtime/cast.ts';
+import { isLooseNumber, isNumber } from '../runtime/cast.ts';
 import type { Variable } from '../runtime/model.ts';
 import { functionLabel } from '../runtime/save.ts';
 import { isGpuName } from './names.ts';
@@ -46,8 +46,18 @@ export interface Growth {
 export interface WriteSite {
   /** Position in `GpuLoop.writes`. */
   list: number;
-  /** Index as a sum of terms and rounds; null when the shader answers with it. */
-  linear: { growth: number; before: Term[]; offset: number } | null;
+  /** Index as a line over the rounds; null when the shader answers with it. */
+  linear: Line | null;
+}
+
+/** A value worked out from the inputs as the loop starts; `rounds` stands for the inner rounds. */
+export type Sum = number | 'rounds' | { input: number } | { op: '+' | '-' | '*'; a: Sum; b: Sum };
+
+/** `at + outer round * outer + inner round * inner`. */
+export interface Line {
+  at: Sum;
+  outer: Sum;
+  inner: Sum;
 }
 
 export interface GpuLoop {
@@ -103,6 +113,29 @@ export function directLists(loop: Pick<GpuLoop, 'reads' | 'writes'>): number[] {
 /** Uniform slots after the inputs: two per growth, one per list read or used for itself. */
 export function uniformCount(loop: Pick<GpuLoop, 'inputs' | 'growths' | 'reads' | 'scratch'>): number {
   return loop.inputs.length + loop.growths.length * 2 + loop.reads.length + loop.scratch.length;
+}
+
+const join = (op: '+' | '-' | '*', a: Sum, b: Sum): Sum => {
+  if (typeof a === 'number' && typeof b === 'number') return op === '+' ? a + b : op === '-' ? a - b : a * b;
+  if (b === 0) return op === '*' ? 0 : a;
+  if (a === 0 && op !== '-') return op === '*' ? 0 : b;
+  return { op, a, b };
+};
+const termSum = (terms: Term[]): Sum =>
+  terms.reduce<Sum>((total, term) => join(term.sign === 1 ? '+' : '-', total, { input: term.input }), 0);
+const flat = (line: Line): boolean => line.outer === 0 && line.inner === 0;
+
+/** Two lines put together; null when the result is no line. */
+function joinLines(op: string, a: Line, b: Line): Line | null {
+  if (op === 'PLUS' || op === 'MINUS') {
+    const sign = op === 'PLUS' ? '+' : '-';
+    return { at: join(sign, a.at, b.at), outer: join(sign, a.outer, b.outer), inner: join(sign, a.inner, b.inner) };
+  }
+  if (op !== 'MULTI' || !(flat(a) || flat(b))) {
+    return null;
+  }
+  const [line, times] = flat(b) ? [a, b.at] : [b, a.at];
+  return { at: join('*', line.at, times), outer: join('*', line.outer, times), inner: join('*', line.inner, times) };
 }
 
 class Reject extends Error {}
@@ -243,7 +276,7 @@ function constant(raw: string, slot: Slot): Code {
   if (slot === 'num') {
     return { code: float(parseFloat(raw) || 0), kind: 'num' };
   }
-  if (!isNumber(raw)) {
+  if (!isLooseNumber(raw)) {
     reject(`글자 "${raw.slice(0, 20)}"`);
   }
   return { code: float(Number(raw)), kind: 'num' };
@@ -749,8 +782,8 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
     let slots = new Map<string, string>();
     let loopDepth = 0;
     let counter = 0;
-    /** Growth steps already run at this point of the round; null away from its top level. */
-    let progress: Map<string, Term[]> | null = null;
+    /** Variables that run along a line at this point of the round; null away from its top level. */
+    let lines: Map<string, Line> | null = null;
 
     // Uniforms are laid out once every input is known.
     const uniform = (at: number) => `\u0001${at}\u0001`;
@@ -919,11 +952,11 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
         reject('리스트에 쓰는 함수를 한 바퀴에 여러 번 부릅니다');
       }
       if (!functionSources.has(target)) {
-        const saved = { owner, slots, loopDepth, progress };
+        const saved = { owner, slots, loopDepth, lines };
         owner = target;
         slots = new Map(names.map((name, at) => [name, `a${at}`]));
         loopDepth = 0;
-        progress = null;
+        lines = null;
         const stack = stackOf(target)!;
         const isValue = stack[0]!.type === 'function_create_value';
         const answer = isValue ? num(stack[0]!.params[3], 'raw') : '';
@@ -935,9 +968,50 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
           ? `fn f${target}(${names.map((_, at) => `a${at}: f32`).join(', ')})${isValue ? ' -> f32' : ''}`
           : `${isValue ? 'float' : 'void'} f${target}(${names.map((_, at) => `float a${at}`).join(', ')})`;
         functionSources.set(target, `${head} {\n${locals}${code}${isValue ? `  return ${answer};\n` : ''}}\n`);
-        ({ owner, slots, loopDepth, progress } = saved);
+        ({ owner, slots, loopDepth, lines } = saved);
       }
       return `f${target}(${args.join(', ')})`;
+    }
+
+    /** A value as a line over the rounds, or null. */
+    function lineOf(param: unknown): Line | null {
+      const still = (at: Sum): Line => ({ at, outer: 0, inner: 0 });
+      const literal = literalOf(param);
+      if (literal !== null) {
+        return isNumber(literal) ? still(Number(literal)) : null;
+      }
+      const block = param as RawBlock;
+      const operator: Record<string, string> = { calc_plus: 'PLUS', calc_minus: 'MINUS', calc_times: 'MULTI' };
+      const op = block.type === 'calc_basic' ? text(block.params[1] ?? 'PLUS') : operator[block.type];
+      if (op) {
+        const left = lineOf(block.params[0]);
+        const right = left && lineOf(block.params[2]);
+        return left && right && joinLines(op, left, right);
+      }
+      const key = block.type === 'get_variable' ? `g${globalOf(block.params[0], false)}`
+        : block.type === 'get_func_variable' ? `l${text(block.params[0])}` : null;
+      if (key !== null) {
+        return all.writes.has(key) ? lines!.get(key) ?? null : still({ input: scalarInput(key) });
+      }
+      return params.includes(block.type) ? still({ input: input({ type: block.type, params: [] }) }) : null;
+    }
+
+    /** Follows a block of the round's top level in `lines`. */
+    function followLines(block: RawBlock): void {
+      const written = freshFlow();
+      stackFlow([block], written, new Set(), []);
+      let next: Line | null = null;
+      if (block.type === 'set_variable' || block.type === 'set_func_variable') {
+        next = lineOf(block.params[1]);
+      } else if (block.type === 'change_variable') {
+        const held = lines!.get(`g${globalOf(block.params[0], false)}`);
+        const step = held && lineOf(block.params[1]);
+        next = held && step ? joinLines('PLUS', held, step) : null;
+      }
+      for (const key of written.writes) {
+        if (next) lines!.set(key, next);
+        else lines!.delete(key);
+      }
     }
 
     function site(block: RawBlock): string {
@@ -951,29 +1025,7 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
       const list = writes.indexOf(globalOf(block.params[0], true));
       const stored = num(block.params[2], 'raw');
       const at = sites.length;
-      let linear: WriteSite['linear'] = null;
-      if (progress) {
-        let base = block.params[1];
-        let offset = 0;
-        if (isBlock(base) && base.type === 'calc_basic') {
-          const operator = text(base.params[1] ?? 'PLUS');
-          const amount = literalOf(base.params[2]);
-          if ((operator === 'PLUS' || operator === 'MINUS') && amount !== null && isNumber(amount)) {
-            offset = operator === 'PLUS' ? Number(amount) : -Number(amount);
-            base = base.params[0];
-          }
-        }
-        const key = !isBlock(base) ? null
-          : base.type === 'get_variable' ? `g${globalOf(base.params[0], false)}`
-            : base.type === 'get_func_variable' ? `l${text(base.params[0])}` : null;
-        const growth = key === null ? undefined : growthAt.get(key);
-        if (growth !== undefined && growths[growth]!.entry >= 0) {
-          linear = {
-            growth, offset,
-            before: [...(stepsIn(before, key!) ?? []), ...(progress.get(key!) ?? [])],
-          };
-        }
-      }
+      const linear = lines && lineOf(block.params[1]);
       if (direct) {
         if (!linear) {
           return `w${list}(cell(${num(block.params[1], 'index')}), ${stored});`;
@@ -1013,12 +1065,12 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
           case '_if':
           case 'if_else': {
             const test = bool(p[0]);
-            const held = progress;
-            progress = null;
+            const held: Map<string, Line> | null = lines;
+            lines = null;
             out += `${ind}if (${test}) {\n${statements(block.statements?.[0] ?? [], `${ind}  `, leave)}${ind}}`;
             out += block.type === 'if_else'
               ? ` else {\n${statements(block.statements?.[1] ?? [], `${ind}  `, leave)}${ind}}\n` : '\n';
-            progress = held;
+            lines = held;
             break;
           }
           case 'repeat_basic':
@@ -1034,14 +1086,14 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
               ? `for (${direct ? 'var' : 'float'} ${spin} = floor(${num(p[0])}); ${spin} > 0.0; ${spin} -= 1.0)`
               : block.type === 'repeat_inf' ? 'while (true)'
                 : `while (${text(p[1] ?? 'until') === 'until' ? '!' : ''}${bool(p[0])})`;
-            const held = progress;
-            progress = null;
+            const held: Map<string, Line> | null = lines;
+            lines = null;
             loopDepth += 1;
             out += `${ind}${head} {\n${ind}  ${direct
               ? `SPIN += 1; if (SPIN > ${SPIN_LIMIT}) { break; }` : `if (++SPIN > ${SPIN_LIMIT}) break;`}\n` +
               `${statements(inside, `${ind}  `, leave)}${ind}}\n`;
             loopDepth -= 1;
-            progress = held;
+            lines = held;
             break;
           }
           case 'stop_object':
@@ -1053,16 +1105,23 @@ export function planGpu(functions: FunctionEntry[], variables: Variable[], scrip
             }
             out += `${ind}${call(block)};\n`;
         }
-        const step = progress ? stepOf(block) : null;
-        if (step && growthAt.has(step.key)) {
-          progress!.set(step.key, [...(progress!.get(step.key) ?? []), { input: input(step.param), sign: step.sign }]);
-        }
+        if (lines) followLines(block);
       }
       return out;
     }
 
+    lines = new Map();
+    for (const [key, at] of growthAt) {
+      const { entry, outer: around, inner: inside } = growths[at]!;
+      if (entry >= 0) {
+        lines.set(key, { at: { input: entry }, outer: join('+', termSum(around), join('*', 'rounds', termSum(inside))), inner: 0 });
+      }
+    }
     const beforeCode = statements(before, '  ', '');
-    progress = new Map();
+    for (const [key, at] of growthAt) {
+      const line = lines.get(key);
+      if (line) lines.set(key, { ...line, inner: join('+', line.inner, termSum(growths[at]!.inner)) });
+    }
     const bodyCode = statements(body, '  ', '');
 
     const growthBase = inputs.length;

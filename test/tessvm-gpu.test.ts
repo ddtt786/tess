@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { Vm } from '@tess/vm';
 import type { GpuDevice, GpuList } from '../packages/tessvm/src/gpu/device.ts';
 import type { DirectDevice } from '../packages/tessvm/src/gpu/webgpu.ts';
+import type { GpuPlan } from '../packages/tessvm/src/gpu/plan.ts';
 import { rounds } from '../packages/tessvm/src/gpu/runner.ts';
 import { functionLabel } from '../packages/tessvm/src/runtime/save.ts';
 import { bridgedCalls, pairFunctions } from '../packages/extension/src/page/entry-bridge.ts';
@@ -220,6 +221,23 @@ const near = (turn: number) => Math.fround(right(turn) + 0.005);
 /** The grid written to a list that stays on the card. */
 const resident = () => JSON.parse(JSON.stringify(grid()).replaceAll('"out"', '"$GPU_칸"')) as Block[];
 
+test('오브젝트 안으로 들어가 앞에 지어지는 함수가 있어도 이름이 제 함수에 붙는다', () => {
+  const source = project(grid()) as any;
+  const define = (id: string, label: string, body: Block[]) => ({
+    id, type: 'normal', localVariables: [], content: [[block('function_create', [block('function_field_label', [label])], body)]],
+  });
+  source.objects[0].sprite.sounds.push({ id: 'beep', name: 'beep', filename: 'beep', ext: '.mp3', duration: 1 });
+  source.functions.push(define('twin', '$GPU 그리기', [set('t', num(1))]), define('mine', '내 것', [block('sound_something_with_block', [block('get_sounds', ['beep'])])]));
+  source.objects[0].script[0][1].statements[0].push(block('func_mine'), block('func_twin'));
+  const built = toTessProject({
+    ...source,
+    functions: source.functions.map((fn: any) => ({ ...fn, content: JSON.stringify(fn.content) })),
+    objects: source.objects.map((object: any) => ({ ...object, script: JSON.stringify(object.script) })),
+  } as never).project;
+  assert.deepEqual(built.functions!.map((fn) => functionLabel(fn.content)), ['내_것', '$GPU 그리기', '$GPU 그리기']);
+  assert.deepEqual([...pairFunctions(source as never, built as never).values()].map((fn: any) => fn.id), ['mine', 'draw', 'twin']);
+});
+
 test('$GPU 리스트는 카드에 남고, 리스트 연산이 볼 때만 받아 온다', () => {
   const sent: string[] = [];
   const vm = start(project(resident()), card(near, sent));
@@ -279,7 +297,7 @@ test('$SCREEN 은 다른 블록이 항목을 읽지 않을 때만 카드에서 �
   assert.equal(run([set('t', item('$SCREEN', num(1)))]), true);
 });
 
-test('$GPU 함수와 그 함수만 부르는 함수는 자바스크립트 산술로 계산한다', () => {
+test('$GPU 함수가 있는 작품은 모든 함수를, 스크립트는 빼고 자바스크립트 산술로 계산한다', () => {
   const sum = calc(num(0.1), 'PLUS', num(0.2));
   const source = project([set('t', sum), block('func_only'), block('func_both')], '$GPU 계산', [set('i', sum), block('func_both')]);
   const define = (id: string, body: Block[]) => ({
@@ -288,11 +306,77 @@ test('$GPU 함수와 그 함수만 부르는 함수는 자바스크립트 산술
   source.functions.push(define('only', [set('x', sum)]), define('both', [set('y', sum)]));
   const vm = start(source, null);
   vm.tick();
-  assert.equal(value(vm, 't').value, 0.1 + 0.2);
-  assert.equal(value(vm, 'x').value, 0.1 + 0.2);
+  for (const name of ['t', 'x', 'y']) assert.equal(value(vm, name).value, 0.1 + 0.2, name);
   assert.equal(value(vm, 'i').value, 0.3);
-  assert.equal(value(vm, 'y').value, 0.3);
 });
+
+test('$ACCEL 변수가 있어도 자바스크립트 산술이고, 규약이 없는 작품은 10진 산술이다', () => {
+  const source = project([set('t', calc(num(0.1), 'PLUS', num(0.2)))], '계산');
+  const plain = { ...source, variables: source.variables.filter((variable) => variable.name !== '$ACCEL') };
+  for (const [work, sum] of [[source, 0.1 + 0.2], [plain, 0.3]] as const) {
+    const vm = start(work, null);
+    vm.tick();
+    assert.equal(value(vm, 't').value, sum);
+  }
+});
+
+test('규약 작품의 초시계는 따라잡지 못한 시간도 센다', () => {
+  const source = project([block('choose_project_timer_action', [null, 'START'])], '시작');
+  const plain = { ...source, variables: source.variables.filter((variable) => variable.name !== '$ACCEL') };
+  const seconds = [source, plain].map((work) => {
+    const vm = start(work, null);
+    for (const now of [1000, 2000, 3000]) vm.advance(now);
+    return vm.timerValue();
+  });
+  assert.ok(Math.abs(seconds[0]! - 2) < 0.05, String(seconds[0]));
+  assert.ok(seconds[1]! < 0.2, String(seconds[1]));
+});
+
+test('지수로 적은 수는 규약 작품에서 수로 더한다', () => {
+  const small = block('text', ['1e-7']);
+  const sum = [set('i', num(0)), loop(less(get('i'), num(100)), add('i'), put('out', get('i'), calc(get('i'), 'PLUS', small)))];
+  const vm = start(project(sum), card((turn) => turn + 1));
+  for (let tick = 0; tick < 4; tick += 1) vm.tick();
+  assert.equal(vm.gpu!.report()[0]!.stage, 'on');
+  assert.equal(start(project(sum), null).gpu, null);
+  const plain = start(project(sum), null);
+  plain.tick();
+  assert.equal(value(plain, 'out').values![0], 1 + 1e-7);
+});
+
+test('바퀴 번호로 계산한 칸 번호도 차례대로 늘면 카드에 남는다', () => {
+  const sent: string[] = [];
+  const body = [
+    set('y', num(0)),
+    loop(less(get('y'), get('H')),
+      set('x', num(0)),
+      loop(less(get('x'), get('W')),
+        set('t', calc(calc(get('x'), 'MULTI', num(2)), 'PLUS', get('y'))),
+        add('x'),
+        set('i', calc(calc(get('y'), 'MULTI', get('W')), 'PLUS', get('x'))),
+        put('$GPU_칸', get('i'), get('t'))),
+      add('y')),
+  ];
+  const vm = start(project(body), card(near, sent));
+  for (let tick = 0; tick < 6; tick += 1) vm.tick();
+  assert.equal(vm.gpu!.report()[0]!.stage, 'on');
+  assert.deepEqual(sent, ['보냄 $GPU_칸']);
+  assert.equal(value(vm, '$GPU_칸').array[17]!.data, near(17));
+  assert.equal(value(vm, 'i').value, WIDTH * HEIGHT);
+});
+
+test('칸 번호가 조건에 따라 바뀌면 셰이더가 번호를 함께 답한다', () => {
+  const body = [set('i', num(0)), loop(less(get('i'), num(100)),
+    set('t', calc(get('i'), 'PLUS', num(1))),
+    block('_if', [less(get('i'), num(50))], [set('t', calc(num(50), 'MINUS', get('i')))]),
+    put('out', get('t'), get('i')), add('i'))];
+  const vm = new Vm({ renderer: null, audio: null, gpu: () => null });
+  vm.load(project(body) as never);
+  assert.equal(firstLoop(vm)!.sites[0]!.linear, null);
+});
+
+/** The first planned loop of a loaded work. */
+const firstLoop = (vm: Vm) => (vm as unknown as { compileInput: { gpu: GpuPlan } }).compileInput.gpu.loops[0];
 
 /** Each round writes a short row, which only a shader that writes into lists can do. */
 const rows = (list: string) => [
