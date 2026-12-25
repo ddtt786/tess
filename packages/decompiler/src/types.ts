@@ -290,4 +290,6 @@ export interface DecompileResult {
   name: string;
   /** Rows left out under `tableRows: false`, one list per table in source order. */
   tableRows?: string[][][];
+  /** The work's own function records, for a caller that needs their names. */
+  functions?: Array<{ id?: unknown; content?: unknown }>;
 }

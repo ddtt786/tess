@@ -2,11 +2,15 @@
  * @fileoverview Execution engine: one tick like Entry's `Entry.engine.update`, stepping each object's
  * threads in order, with threads as precompiled generators.
  */
-import { Codegen, type CompileInput, type FunctionEntry, type RawBlock, type ScriptPlan } from '../compile/codegen.ts';
+import { Codegen, looseFunctions, parseScript, type CompileInput, type FunctionEntry, type RawBlock, type ScriptPlan } from '../compile/codegen.ts';
 import { attachJsKernel, attachKernel, CALL_DEPTH_LIMIT, type KernelHandle } from '../kernel/bridge.ts';
 import { planKernel, type KernelPlan } from '../kernel/plan.ts';
 import { attachIntKernel, type IntKernelHandle } from '../kernel/int-bridge.ts';
 import { planIntKernel, type IntKernelPlan } from '../kernel/int-plan.ts';
+import type { GpuDevice } from '../gpu/device.ts';
+import { isGpuName } from '../gpu/names.ts';
+import { planGpu } from '../gpu/plan.ts';
+import { GpuRunner } from '../gpu/runner.ts';
 import { CollisionSystem } from '../collision/detect.ts';
 import { MaskStore, type AlphaMask } from '../collision/mask.ts';
 import * as cast from './cast.ts';
@@ -32,7 +36,7 @@ import {
 } from './model.ts';
 import { Table } from './table.ts';
 import { LIST_OPS, ThreadStop, createOps, packedListOps, type ListOps, type Ops } from './ops.ts';
-import { SaveStore } from './save.ts';
+import { SaveStore, functionLabel } from './save.ts';
 import { Extras } from './extras.ts';
 import { ExpansionBlocks, type ExpansionApi } from './expansion.ts';
 
@@ -97,6 +101,9 @@ export interface TextMeasurer {
   measureTextBox(entity: Entity): { width: number; height: number } | null;
 }
 
+/** Rgba rows from the top, or a canvas. */
+export type ScreenPicture = Uint8ClampedArray<ArrayBuffer> | OffscreenCanvas | HTMLCanvasElement;
+
 export interface Renderer extends RendererLike, Partial<TextMeasurer> {
   /** Called once per project load, before any entity is added. */
   attach?(targets: Target[], scenes: Scene[]): void;
@@ -126,6 +133,8 @@ export interface Renderer extends RendererLike, Partial<TextMeasurer> {
   setScene?(sceneId: string): void;
   /** Boost mode changed; rendering rules differ, so redraw. */
   setBoost?(on: boolean): void;
+  /** Shows a picture behind every object; null takes it away. */
+  showScreen?(picture: ScreenPicture | null, width: number, height: number): void;
 }
 
 export interface AudioEngine {
@@ -245,6 +254,8 @@ export interface VmOptions {
    * pen fills. On unless turned off.
    */
   fastPaths?: boolean;
+  /** Opens the graphics card for `$GPU` functions. Unset, they stay on the processor. */
+  gpu?: (() => GpuDevice | null) | null;
 }
 
 /** What turns a kernel plan into a module this run can instantiate. */
@@ -375,6 +386,9 @@ export class Vm implements Project {
   intKernelPlan: IntKernelPlan | null = null;
   /** The running integer kernel, or null. */
   intKernel: IntKernelHandle | null = null;
+  private readonly openGpu: (() => GpuDevice | null) | null;
+  /** Runs the loops of `$GPU` functions, or null when the work has none. */
+  gpu: GpuRunner | null = null;
   private plans: ScriptPlan[] = [];
   private targetById = new Map<string, Target>();
   private variableById = new Map<string, number>();
@@ -416,6 +430,7 @@ export class Vm implements Project {
     this.kernelSupply = options.kernel ?? null;
     this.intKernelSupply = options.intKernel ?? null;
     this.fastPaths = options.fastPaths ?? true;
+    this.openGpu = options.gpu ?? null;
     this.masks = new MaskStore(
       (key, width, height) => this.renderer?.maskFor?.(key, width, height) ?? null,
     );
@@ -631,6 +646,7 @@ export class Vm implements Project {
   private link(input: CompileInput): void {
     this.compileInput = input;
     this.callsStale = false;
+    this.installGpu(input);
     const codegen = new Codegen(input);
     const program = codegen.compile();
     this.unknownBlocks = program.unknown;
@@ -656,10 +672,35 @@ export class Vm implements Project {
     });
   }
 
-  /** The functions a kernel may take over. A reported one is emptied, which keeps it and its callers out. */
+  /** Plans the loops of `$GPU` functions for the card. */
+  private installGpu(input: CompileInput): void {
+    this.gpu?.dispose();
+    this.gpu = null;
+    input.gpu = null;
+    if (!this.openGpu || !this.fastPaths || !input.functions.some((fn) => isGpuName(functionLabel(fn.content)))) {
+      return;
+    }
+    // The plan and the compiler have to meet the same block objects.
+    input.functions = input.functions.map((fn) => ({ ...fn, content: parseScript(fn.content) }));
+    input.objects = input.objects.map((object) => ({ ...object, script: parseScript(object.script) }));
+    input.gpu = planGpu(input.functions, this.variables, input.objects.flatMap((object) => (object.script as RawBlock[][]).flat()));
+    this.gpu = new GpuRunner(input.gpu, this.variables, this.openGpu);
+  }
+
+  /**
+   * The functions a kernel may take over. A reported one, or one the card may
+   * run with what only it calls, is emptied, which keeps it and its callers out.
+   */
   private kernelFunctions(input: CompileInput): CompileInput['functions'] {
-    return this.reportCalls.size
-      ? input.functions.map((fn) => (this.reportCalls.has(fn.id) ? { ...fn, content: [] } : fn))
+    const gpu = new Set(input.gpu?.loops.map((loop) => loop.fn));
+    if (gpu.size) {
+      looseFunctions(input).forEach((index) => {
+        if (!input.gpu!.functions.has(index)) gpu.add(index);
+      });
+    }
+    return this.reportCalls.size || gpu.size
+      ? input.functions.map((fn, index) =>
+        (this.reportCalls.has(fn.id) || gpu.has(index) ? { ...fn, content: [] } : fn))
       : input.functions;
   }
 
@@ -1156,6 +1197,7 @@ export class Vm implements Project {
       target.threads = [];
       this.resetEntity(target.entity);
     }
+    this.gpu?.reset();
     for (const variable of this.variables) {
       variable.loadSnapshot();
     }
@@ -1267,6 +1309,7 @@ export class Vm implements Project {
         this.runThread(thread);
       }
     }
+    this.gpu?.publish();
     this.extras.frame();
     this.flushMessages();
   }

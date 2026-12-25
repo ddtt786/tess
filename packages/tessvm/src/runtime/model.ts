@@ -686,6 +686,8 @@ export class Variable {
    * text to `$CLIPBOARD` twice means to copy it twice.
    */
   onWrite: (() => void) | null = null;
+  /** Set while the graphics card holds newer items than this list; brings them back. */
+  sync: (() => void) | null = null;
   /** Set on stored variables when the store takes single changes (`VariableStore.change`). */
   onStoreChange: ((change: StoreChange) => void) | null = null;
   /** Snapshot taken when the project starts, restored on stop. */
@@ -750,10 +752,12 @@ export class Variable {
    * a packed list keeps V8's fast property layout.
    */
   get array(): Array<{ data: string | number }> {
+    this.sync?.();
     return this.values === null ? this.records : this.values.map((data) => ({ data }));
   }
 
   set array(items: Array<{ data: string | number }>) {
+    this.sync?.();
     if (this.values === null) {
       this.records = items;
     } else {

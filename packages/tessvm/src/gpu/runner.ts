@@ -1,0 +1,479 @@
+/**
+ * @fileoverview Runs planned loops on the card. A loop starts on the processor,
+ * is compared with it once when its shader is ready, and from then on stays on
+ * the card unless the two disagree.
+ */
+import { isNumber } from '../runtime/cast.ts';
+import type { Variable } from '../runtime/model.ts';
+import type { GpuDevice, GpuList, GpuProgram, Keep } from './device.ts';
+import { uniformCount, type Count, type GpuLoop, type GpuPlan, type Term } from './plan.ts';
+
+/** Loops shorter than this stay on the processor. */
+const MIN_ROUNDS = 64;
+/** Share of cells that may differ between the card and the processor. */
+const MAX_WRONG = 0.2;
+/** How far apart two cells may be, against the larger one. */
+const NEAR = 0.01;
+
+type Stage = 'idle' | 'pending' | 'checking' | 'on' | 'off';
+
+interface LoopState {
+  stage: Stage;
+  program: GpuProgram | null;
+  why: string;
+  runs: number;
+  /** Answer held until the processor has done the same loop. */
+  held: Answer | null;
+  /** Answer to put away once the last round has run. */
+  done: Answer | null;
+}
+
+interface Answer {
+  /** Null for a site whose list stays on the card. */
+  answers: Array<Float32Array | null>;
+  size: Size;
+  values: number[];
+}
+
+/** A list whose newest items are on the card. */
+interface CardList {
+  /** Revision of the card's copy. */
+  tag: number;
+  /** Revision of the list here when the card wrote it. */
+  known: number;
+  length: number;
+}
+
+interface Size {
+  width: number;
+  inner: number;
+  outer: number;
+  total: number;
+  seed: number;
+}
+
+export interface GpuReport {
+  fn: number;
+  stage: Stage;
+  why: string;
+  runs: number;
+}
+
+/** Rounds of a loop, or NaN when they cannot be told. */
+export function rounds(count: Count, values: number[]): number {
+  if (count.kind === 'times') {
+    return Math.max(0, Math.floor(values[count.times]!));
+  }
+  const start = sum(count.start, values);
+  const step = sum(count.step, values);
+  const limit = values[count.limit]!;
+  const up = count.op === '<' || count.op === '<=';
+  if (!Number.isInteger(start) || !Number.isInteger(step) || (up ? step <= 0 : step >= 0)) {
+    return NaN;
+  }
+  const span = (limit - start) / step;
+  return Math.max(0, count.op.endsWith('=') ? Math.floor(span) + 1 : Math.ceil(span));
+}
+
+function sum(terms: Term[], values: number[]): number {
+  return terms.reduce((total, term) => total + values[term.input]! * term.sign, 0);
+}
+
+export class GpuRunner {
+  private readonly plan: GpuPlan;
+  private readonly variables: Variable[];
+  private readonly states: LoopState[];
+  private readonly open: () => GpuDevice | null;
+  private device: GpuDevice | null | undefined;
+  private readonly stateVariable: Variable | undefined;
+  private readonly leftVariable: Variable | undefined;
+  private readonly listsVariable: Variable | undefined;
+  private readonly card = new Map<Variable, CardList>();
+  private tag = 0;
+  private seed = 0;
+  private readonly told = new Set<string>();
+
+  constructor(plan: GpuPlan, variables: Variable[], open: () => GpuDevice | null) {
+    this.plan = plan;
+    this.variables = variables;
+    this.open = open;
+    this.states = plan.loops.map(() => ({ stage: 'idle', program: null, why: '', runs: 0, held: null, done: null }));
+    const named = (name: string) =>
+      variables.find((variable) => !variable.isList && variable.objectId === null && variable.name === name);
+    this.stateVariable = named('$GPU_STATE');
+    this.leftVariable = named('$GPU_LEFT');
+    this.listsVariable = named('$GPU_LISTS');
+    this.listsVariable?.setValue(1);
+    const send = named('$GPU_SEND');
+    if (send) send.onWrite = () => this.resend();
+  }
+
+  /**
+   * Runs one loop. Answers with what its growing variables hold before the last
+   * round, which the caller then runs itself before `settle`; null leaves the
+   * whole loop to it. The last item is 1 when the caller should skip the round.
+   */
+  run(at: number, raw: unknown[]): number[] | null {
+    const starts = this.start(at, raw);
+    if (!starts && this.card.size) {
+      const loop = this.plan.loops[at]!;
+      for (const index of [...loop.reads, ...loop.writes]) {
+        this.fetch(this.variables[index]!);
+      }
+    }
+    return starts;
+  }
+
+  private start(at: number, raw: unknown[]): number[] | null {
+    const loop = this.plan.loops[at]!;
+    const state = this.states[at]!;
+    state.held = null;
+    if (state.stage === 'off' || (state.stage === 'idle' && !this.prepare(loop, state))) {
+      return null;
+    }
+    if (state.stage === 'pending') {
+      const made = state.program!.state();
+      if (made === 'failed') {
+        this.drop(state, '셰이더를 만들지 못했습니다');
+      } else if (made === 'ready') {
+        state.stage = loop.random ? 'on' : 'checking';
+      }
+      if (made !== 'ready') {
+        return null;
+      }
+    }
+    const values: number[] = [];
+    for (const value of raw) {
+      const n = typeof value === 'number' ? value : isNumber(value) ? Number(value) : NaN;
+      if (!Number.isFinite(n)) {
+        return null;
+      }
+      values.push(n);
+    }
+    const size = this.sizeOf(loop, values);
+    if (!size) {
+      return null;
+    }
+    const lists = loop.reads.map((index) => this.listOf(this.variables[index]!));
+    const keeps = loop.sites.map((_, site) => (state.stage === 'on' ? this.keep(loop, site, size, values) : null));
+    // A list written here has to have all its items here.
+    loop.sites.forEach((site, k) => {
+      if (state.stage === 'on' && !keeps[k]) this.fetch(this.variables[loop.writes[site.list]!]!);
+    });
+    const blind = loop.reads.some((index) => this.card.has(this.variables[index]!));
+    const answers = state.program!.run(this.uniforms(loop, values, lists), size, lists, keeps);
+    if (!answers) {
+      // Text in a list is for this call only; anything else is the card's.
+      if (state.program!.state() === 'failed' || lists.every((list) => list.fill(new Float32Array(list.length)))) {
+        this.drop(state, '그래픽 카드가 답하지 않습니다');
+      }
+      return null;
+    }
+    if (state.stage === 'checking') {
+      state.held = { answers, size, values };
+      return null;
+    }
+    state.runs += 1;
+    state.done = { answers, size, values };
+    keeps.forEach((keep, site) => {
+      if (keep && !answers[site]) {
+        const variable = this.variables[loop.writes[loop.sites[site]!.list]!]!;
+        this.card.set(variable, { tag: keep.tag, known: variable.revision, length: variable.size });
+        variable.sync = () => this.fetch(variable);
+      }
+    });
+    return [...loop.growths.flatMap((growth) => [
+      growth.entry < 0 ? 0 : values[growth.entry]! + (size.outer - 1) * outerGrowth(growth, values, size.inner),
+      (blind ? size.inner : size.inner - 1) * sum(growth.inner, values),
+    ]), blind ? 1 : 0];
+  }
+
+  /** Puts the answers in the lists that are kept here. */
+  settle(at: number): void {
+    const loop = this.plan.loops[at]!;
+    const state = this.states[at]!;
+    const done = state.done;
+    if (!done) {
+      return;
+    }
+    state.done = null;
+    if (done.answers.some((answer) => answer)) {
+      this.store(loop, done, (list, cell, value) => {
+        list[cell] = value;
+      });
+    }
+    for (const index of loop.writes) {
+      const variable = this.variables[index]!;
+      const held = this.card.get(variable);
+      if (held) {
+        held.known = variable.revision;
+      } else {
+        variable.touch();
+      }
+    }
+  }
+
+  /** Brings the lists of `GpuPlan.syncs` back. */
+  sync(at: number): void {
+    if (this.card.size) {
+      for (const index of this.plan.syncs[at]!) {
+        this.fetch(this.variables[index]!);
+      }
+    }
+  }
+
+  /** The items of a list on the card as a picture, or null when they are here. */
+  picture(variable: Variable, width: number, height: number): OffscreenCanvas | HTMLCanvasElement | null {
+    const held = this.card.get(variable);
+    return held && held.length === variable.size ? this.device!.picture(variable, width, height) : null;
+  }
+
+  /** Forgets what the card holds; the lists here are being put back to their start. */
+  reset(): void {
+    this.card.forEach((_, variable) => this.release(variable));
+    this.states.forEach((state) => {
+      state.held = null;
+      state.done = null;
+    });
+  }
+
+  private release(variable: Variable): void {
+    this.card.delete(variable);
+    variable.sync = null;
+  }
+
+  /** `$GPU_SEND`: lists written here since the card wrote them go to the card again. */
+  private resend(): void {
+    this.card.forEach((held, variable) => {
+      if (held.known !== variable.revision) this.release(variable);
+    });
+  }
+
+  private fetch(variable: Variable): void {
+    const held = this.card.get(variable);
+    if (!held) {
+      return;
+    }
+    this.release(variable);
+    const items = variable.values!;
+    if (items.length !== held.length) {
+      return;
+    }
+    variable.touch();
+    const cells = this.device!.fetch(variable, variable.revision);
+    if (cells) {
+      for (let at = 0; at < items.length; at += 1) items[at] = cells[at]!;
+    }
+  }
+
+  /** Where a site's answers stay on the card: one site, writing cell after cell inside the list. */
+  private keep(loop: GpuLoop, at: number, size: Size, values: number[]): Keep | null {
+    const site = loop.sites[at]!;
+    const index = loop.writes[site.list]!;
+    if (!site.linear || !this.plan.resident.has(index) || loop.sites.some((other, k) => k !== at && other.list === site.list)) {
+      return null;
+    }
+    const growth = loop.growths[site.linear.growth]!;
+    if (sum(growth.inner, values) !== 1 || (size.outer > 1 && outerGrowth(growth, values, size.inner) !== size.inner)) {
+      return null;
+    }
+    const variable = this.variables[index]!;
+    const first = values[growth.entry]! + sum(site.linear.before, values) + site.linear.offset - 1;
+    if (!Number.isInteger(first) || first < 0 || first + size.total > variable.size) {
+      return null;
+    }
+    this.tag -= 1;
+    return { list: this.listOf(variable), first, tag: this.tag };
+  }
+
+  private listOf(variable: Variable): GpuList {
+    const held = this.card.get(variable);
+    if (held && held.length !== variable.size) {
+      this.release(variable);
+    }
+    return listOf(variable, this.card.get(variable)?.tag ?? variable.revision);
+  }
+
+  /** The processor has finished the loop: its lists settle whether the card may take over. */
+  check(at: number): void {
+    const state = this.states[at]!;
+    const held = state.held;
+    if (!held) {
+      return;
+    }
+    state.held = null;
+    let cells = 0;
+    let wrong = 0;
+    this.store(this.plan.loops[at]!, held, (list, cell, value) => {
+      const mine = Number(list[cell]);
+      cells += 1;
+      if (!(Math.abs(mine - value) <= Math.max(1e-3, NEAR * Math.max(Math.abs(mine), Math.abs(value))))) {
+        wrong += 1;
+      }
+    });
+    if (wrong > cells * MAX_WRONG) {
+      this.drop(state, `계산 결과가 다릅니다 (${cells}칸 중 ${wrong}칸)`);
+    } else {
+      state.stage = 'on';
+    }
+  }
+
+  /** Puts `$GPU_STATE` and `$GPU_LEFT` up to date. */
+  publish(): void {
+    if (this.device === null && this.listsVariable && this.listsVariable.value !== 0) this.listsVariable.setValue(0);
+    if (!this.stateVariable && !this.leftVariable) {
+      return;
+    }
+    for (const state of this.states) {
+      if (state.stage === 'pending' && state.program!.state() === 'failed') {
+        this.drop(state, '셰이더를 만들지 못했습니다');
+      }
+    }
+    const left = this.states.filter((state) => state.stage === 'pending' || state.stage === 'checking').length;
+    const mode = this.states.some((state) => state.stage === 'on') ? 2 : left ? 1 : 0;
+    if (this.stateVariable && this.stateVariable.value !== mode) this.stateVariable.setValue(mode);
+    if (this.leftVariable && this.leftVariable.value !== left) this.leftVariable.setValue(left);
+  }
+
+  report(): GpuReport[] {
+    return [
+      ...this.states.map(({ stage, why, runs }, at) => ({ fn: this.plan.loops[at]!.fn, stage, why, runs })),
+      ...this.plan.rejected.map(({ fn, why }) => ({ fn, stage: 'off' as const, why, runs: 0 })),
+    ];
+  }
+
+  dispose(): void {
+    this.reset();
+    this.states.forEach((state) => {
+      state.program?.dispose();
+      state.program = null;
+      state.stage = 'off';
+    });
+    this.device?.dispose();
+    this.device = null;
+  }
+
+  private prepare(loop: GpuLoop, state: LoopState): boolean {
+    if (this.device === undefined) {
+      this.device = this.open();
+    }
+    const why = this.device ? this.device.refuses(loop, uniformCount(loop)) : 'WebGL2를 쓸 수 없습니다';
+    if (why) {
+      this.drop(state, why);
+      return false;
+    }
+    state.program = this.device!.program(loop);
+    state.stage = 'pending';
+    return true;
+  }
+
+  private drop(state: LoopState, why: string): void {
+    state.stage = 'off';
+    state.why = why;
+    state.held = null;
+    state.program?.dispose();
+    state.program = null;
+    if (!this.told.has(why)) {
+      this.told.add(why);
+      console.info(`[tessvm] $GPU 함수를 CPU로 계산합니다: ${why}`);
+    }
+  }
+
+  private sizeOf(loop: GpuLoop, values: number[]): Size | null {
+    const inner = rounds(loop.inner, values);
+    const outer = loop.outer ? rounds(loop.outer, values) : 1;
+    const total = inner * outer;
+    if (!(total >= MIN_ROUNDS) || total > this.device!.capacity) {
+      return null;
+    }
+    const limit = this.device!.maxWidth;
+    const width = loop.outer && inner <= limit && outer <= limit ? inner
+      : Math.min(limit, Math.max(1, Math.ceil(Math.sqrt(total))));
+    this.seed = (this.seed + 1) & 0xffff;
+    return { width, inner, outer, total, seed: loop.random ? Math.floor(Math.random() * 0x7fffffff) : this.seed };
+  }
+
+  private uniforms(loop: GpuLoop, values: number[], lists: GpuList[]): Float32Array {
+    const count = uniformCount(loop);
+    const uniforms = new Float32Array(Math.max(1, (count + 3) >> 2) * 4);
+    uniforms.set(values);
+    const inner = rounds(loop.inner, values);
+    let at = values.length;
+    for (const growth of loop.growths) {
+      uniforms[at] = outerGrowth(growth, values, inner);
+      uniforms[at + 1] = sum(growth.inner, values);
+      at += 2;
+    }
+    for (const list of lists) {
+      uniforms[at] = list.length;
+      at += 1;
+    }
+    return uniforms;
+  }
+
+  /** Hands over each cell the answers name, in the order the rounds would write them. */
+  private store(
+    loop: GpuLoop,
+    { answers, size, values }: Answer,
+    put: (list: Array<string | number>, cell: number, value: number) => void,
+  ): void {
+    const sites = loop.sites.flatMap((site, at) => {
+      const answer = answers[at];
+      if (!answer) {
+        return [];
+      }
+      const list = this.variables[loop.writes[site.list]!]!.values!;
+      if (!site.linear) {
+        return [{ list, answer, first: 0, outer: 0, inner: 0, linear: false }];
+      }
+      const growth = loop.growths[site.linear.growth]!;
+      return [{
+        list, answer, linear: true,
+        first: values[growth.entry]! + sum(site.linear.before, values) + site.linear.offset,
+        outer: outerGrowth(growth, values, size.inner),
+        inner: sum(growth.inner, values),
+      }];
+    });
+    const one = (site: (typeof sites)[number], turn: number, o: number, n: number) => {
+      const index = site.linear ? site.first + o * site.outer + n * site.inner : site.answer[turn * 2]!;
+      if (index >= 1 && index <= site.list.length && Number.isInteger(index)) {
+        put(site.list, index - 1, site.linear ? site.answer[turn]! : site.answer[turn * 2 + 1]!);
+      }
+    };
+    let turn = 0;
+    for (let o = 0; o < size.outer; o += 1) {
+      for (let n = 0; n < size.inner; n += 1) {
+        for (const site of sites) {
+          one(site, turn, o, n);
+        }
+        turn += 1;
+      }
+    }
+  }
+}
+
+function outerGrowth(growth: GpuLoop['growths'][number], values: number[], inner: number): number {
+  return growth.entry < 0 ? 0 : sum(growth.outer, values) + inner * sum(growth.inner, values);
+}
+
+function listOf(variable: Variable, revision: number): GpuList {
+  return {
+    key: variable,
+    revision,
+    length: variable.size,
+    fill(out) {
+      const items = variable.values!;
+      for (let at = 0; at < items.length; at += 1) {
+        const item = items[at]!;
+        if (typeof item === 'number') {
+          out[at] = item;
+        } else if (isNumber(item)) {
+          out[at] = Number(item);
+        } else {
+          return false;
+        }
+      }
+      return true;
+    },
+  };
+}

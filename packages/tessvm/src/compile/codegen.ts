@@ -2,6 +2,8 @@
  * @fileoverview JIT from Entry block trees to generator JavaScript, compiled once with `new Function`.
  * Frame boundaries become `yield`; literals fold at compile time; names resolve to array indices.
  */
+import type { Growth, GpuPlan } from '../gpu/plan.ts';
+import { isGpuName } from '../gpu/names.ts';
 import { SAVE_FUNCTIONS, functionLabel, saveFunctionKind } from '../runtime/save.ts';
 import { EXPANSION_API_BLOCKS } from '../runtime/expansion.ts';
 import { isNumber, num as numberOf } from '../runtime/cast.ts';
@@ -39,6 +41,8 @@ export interface CompileInput {
   reportCalls?: ReadonlySet<string>;
   /** Global variable indexes a loop may keep in a local (not special, stored or slide). */
   hoistable?: ReadonlySet<number>;
+  /** Loops the graphics card may run (`gpu/plan.ts`); under `fastCode` only. */
+  gpu?: GpuPlan | null;
 }
 
 export interface ScriptPlan {
@@ -191,6 +195,10 @@ const FAST_PRELUDE = [
   'const lr = (v, e, k, i) => { if (typeof i === "number") { const vs = v.values; if (vs !== null) return vs[i - 1] ?? 0; } return SL.lv(e, k, i); };',
   'const im = (a, b) => typeof a === "number" && typeof b === "number" && (a | 0) === a && (b | 0) === b ? (a | 0) * (b | 0) : C.mulNum(n(a), n(b));',
   'const is = (a, b) => typeof a === "number" && typeof b === "number" && (a | 0) === a && (b | 0) === b ? (a | 0) - (b | 0) : C.subNum(n(a), n(b));',
+  // The operators of `looseFunctions`: `ip`, `is` and `im` over javascript's own numbers.
+  'const jp = (a, b) => typeof a === "number" && typeof b === "number" ? (a || 0) + (b || 0) : C.loosePlus(a, b);',
+  'const js = (a, b) => (n(a) || 0) - (n(b) || 0);',
+  'const jm = (a, b) => (n(a) || 0) * (n(b) || 0);',
   // `listReplace` of a packed global list at a whole position inside it.
   'const lw = (v, e, k, i, x) => { const vs = v.values; if (typeof i === "number" && vs !== null && i >= 1 && i <= vs.length && (i | 0) === i) { vs[i - 1] = x; v.touch(); v.onStoreChange?.({ type: "replace", index: i - 1, data: x }); } else O.listReplace(e, k, i, x); };',
   // Operands and result of `C.addD`·`C.subD`·`C.mulD`, which take no boxed arguments.
@@ -200,12 +208,18 @@ const FAST_PRELUDE = [
   'const sv = (k, x) => { const v = V[k]; v.setValue(x); v.onStoreChange?.({ type: "set", value: v.value }); };',
 ].join('\n');
 
-const INLINE_NAMES = new Set(['ip', 'im', 'is', 'lr', 'la', 'clt', 'cle', 'cgt', 'cge', 'ceq', 'cne']);
+const INLINE_NAMES = new Set(['ip', 'im', 'is', 'jp', 'jm', 'js', 'lr', 'la', 'clt', 'cle', 'cgt', 'cge', 'ceq', 'cne']);
 /** Inline operator, unboxed `C` function, and the call for operands that are not both numbers. */
 const ARITH_OP: Record<string, [string, string, (a: string, b: string) => string]> = {
   ip: ['+', 'addD', (a, b) => `C.calcPlus(${a}, ${b})`],
   is: ['-', 'subD', (a, b) => `C.subNum(n(${a}), n(${b}))`],
   im: ['*', 'mulD', (a, b) => `C.mulNum(n(${a}), n(${b}))`],
+};
+/** Inline operator of the plain javascript forms, and the call for operands that are not both numbers. */
+const LOOSE_OP: Record<string, [string, (a: string, b: string) => string]> = {
+  jp: ['+', (a, b) => `C.loosePlus(${a}, ${b})`],
+  js: ['-', (a, b) => `js(${a}, ${b})`],
+  jm: ['*', (a, b) => `jm(${a}, ${b})`],
 };
 const CMP_OP: Record<string, [string, string]> = {
   clt: ['<', 'cmpLess'], cle: ['<=', 'cmpLessEqual'], cgt: ['>', 'cmpGreater'],
@@ -214,6 +228,48 @@ const CMP_OP: Record<string, [string, string]> = {
 const INT_LITERAL = /^(?:0|-?[1-9]\d{0,8})$/;
 const NUM_LITERAL = /^-?\d+(?:\.\d+)?$/;
 const PLAIN_LOCAL = /^l\d+$/;
+
+/**
+ * `$GPU` functions, and those only they call. The card counts in 32 bits, so
+ * these use javascript's own arithmetic in place of entry's decimal one.
+ */
+export function looseFunctions(input: Pick<CompileInput, 'functions' | 'objects'>): Set<number> {
+  const at = new Map(input.functions.map((fn, index) => [`func_${fn.id}`, index]));
+  const named = input.functions.map((fn) => isGpuName(functionLabel(fn.content)));
+  if (!named.includes(true)) {
+    return new Set();
+  }
+  const calls = (content: unknown): Set<number> => {
+    const found = new Set<number>();
+    const visit = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        value.forEach(visit);
+      } else if (isBlock(value)) {
+        const target = at.get(value.type);
+        if (target !== undefined) found.add(target);
+        visit(value.params);
+        visit(value.statements);
+      }
+    };
+    visit(content);
+    return found;
+  };
+  const callees = input.functions.map((fn) => calls(parseScript(fn.content)));
+  const reach = (from: Iterable<number>, enter: (index: number) => boolean): Set<number> => {
+    const seen = new Set<number>();
+    const waiting = [...from];
+    while (waiting.length) {
+      const index = waiting.pop()!;
+      if (seen.has(index) || !enter(index)) continue;
+      seen.add(index);
+      waiting.push(...callees[index]!);
+    }
+    return seen;
+  };
+  const scripts = input.objects.flatMap((object) => [...calls(parseScript(object.script))]);
+  const outside = reach(scripts, (index) => !named[index]);
+  return reach(named.flatMap((on, index) => (on ? [index] : [])), (index) => !outside.has(index));
+}
 
 /** Skips a quoted string starting at `i`; returns the index after it. */
 function skipString(src: string, i: number): number {
@@ -290,6 +346,17 @@ function inlineHelpers(source: string): string {
       const numbers = `(D[0] = ${a} || 0, D[1] = ${b} || 0, C.${fn}(), D[2])`;
       const cold = `(typeof ${a} === "number" && typeof ${b} === "number" ? ${numbers} : ${other(a, b)})`;
       return `(${sa}${sb}${guard} ? ${ra} ${op} ${rb} : ${cold})`;
+    }
+    if (LOOSE_OP[name]) {
+      const [op, other] = LOOSE_OP[name];
+      const [sa, a] = bind(args[0], false);
+      const [sb, b] = bind(args[1], false);
+      const literalA = NUM_LITERAL.test(a);
+      const literalB = NUM_LITERAL.test(b);
+      const guard = [literalA ? '' : `typeof ${a} === "number"`, literalB ? '' : `typeof ${b} === "number"`]
+        .filter(Boolean).join(' && ') || 'true';
+      return `(${sa}${sb}${guard} ? ${literalA ? `(${a})` : `(${a} || 0)`} ${op} ` +
+        `${literalB ? `(${b})` : `(${b} || 0)`} : ${other(a, b)})`;
     }
     if (name === 'la') {
       const [vs, e, k, idx] = args;
@@ -536,12 +603,16 @@ export class Codegen {
   private numeric: Set<string> | null = null;
   /** Globals kept in locals over the loop being compiled. */
   private hoist: { read: Set<number>; written: Set<number>; nullable: Set<number>; arrays: Set<number> } | null = null;
+  private looseSet = new Set<number>();
+  /** The body being compiled is one of `looseFunctions`. */
+  private loose = false;
   /** Locals of the current body proven to hold numbers. */
   private typed: Set<string> | null = null;
 
   constructor(input: CompileInput) {
     this.input = input;
     this.fast = Boolean(input.fastCode);
+    if (this.fast) this.looseSet = looseFunctions(input);
     input.variables.forEach((variable, index) => {
       this.varIndex.set(variable.id, index);
       if (!variable.objectId) {
@@ -706,6 +777,13 @@ export class Codegen {
   }
 
   private compileFunction(fn: FunctionEntry, plain = false): string {
+    this.loose = this.looseSet.has(this.funcIndex.get(fn.id)!);
+    const source = this.functionSource(fn, plain);
+    this.loose = false;
+    return source;
+  }
+
+  private functionSource(fn: FunctionEntry, plain: boolean): string {
     if (this.fast) {
       this.localNames = new Map();
       this.localsUnsafe = false;
@@ -896,6 +974,44 @@ export class Codegen {
   //  Statements
   // -------------------------------------------------------------------------
   private statement(block: RawBlock, ind: string): string {
+    const gpu = this.fast ? this.input.gpu?.byBlock.get(block) : undefined;
+    if (gpu !== undefined) {
+      return this.gpuLoop(gpu, block, ind);
+    }
+    const sync = this.fast ? this.input.gpu?.syncAt.get(block) : undefined;
+    return `${sync === undefined ? '' : `${ind}O.gpuSync(${sync});\n`}${this.plainStatement(block, ind)}`;
+  }
+
+  /**
+   * A loop the card may run. Once it has, the last round still runs here, which
+   * leaves every variable as the whole loop would. The last item of `g` is 1
+   * when that round would read lists only the card has; then just the growing
+   * variables are brought up to date.
+   */
+  private gpuLoop(at: number, block: RawBlock, ind: string): string {
+    const loop = this.input.gpu!.loops[at]!;
+    const deep = `${ind}  `;
+    const assign = (growth: Growth, code: string) => (growth.local
+      ? `${deep}${this.funcVar(growth.id)} = ${code};\n`
+      : `${deep}svv(v${this.varIndex.get(growth.id)}, ${code});\n`);
+    const read = (growth: Growth) => (growth.local ? this.funcVar(growth.id) : `v${this.varIndex.get(growth.id)}.value`);
+    const starts = loop.growths.map((growth, k) => (growth.entry < 0 ? '' : assign(growth, `g[${k * 2}]`)));
+    const turns = loop.growths.map((growth, k) =>
+      (growth.inner.length ? assign(growth, `n(${read(growth)}) + g[${k * 2 + 1}]`) : ''));
+    const before = this.compileStack(loop.before, deep);
+    this.loopDepth += 1;
+    this.spinning.push(false);
+    const body = this.compileStack(loop.body, `${deep}  `);
+    this.spinning.pop();
+    this.loopDepth -= 1;
+    const after = this.compileStack(loop.after, deep);
+    return `${ind}{ const g = O.gpuRun(${at}, [${loop.inputs.map((input) => this.raw(input)).join(', ')}]);\n` +
+      `${ind}if (g !== null) {\n${starts.join('')}${before}${turns.join('')}` +
+      `${deep}if (g[${loop.growths.length * 2}] === 0) do {\n${body}${deep}} while (false);\n${after}${deep}O.gpuSettle(${at});\n` +
+      `${ind}} else {\n${this.plainStatement(block, deep)}${deep}O.gpuCheck(${at});\n${ind}} }\n`;
+  }
+
+  private plainStatement(block: RawBlock, ind: string): string {
     const p = block.params;
     const line = (code: string) => `${ind}${code}\n`;
 
@@ -1091,7 +1207,7 @@ export class Codegen {
         return line(`O.setVariable(e, ${this.varRef(p[0])}, ${this.raw(p[1])});`);
       }
       case 'change_variable':
-        return line(`O.changeVariable(e, ${this.varRef(p[0])}, ${this.raw(p[1])});`);
+        return line(`O.${this.loose ? 'addVariable' : 'changeVariable'}(e, ${this.varRef(p[0])}, ${this.raw(p[1])});`);
       case 'show_variable':
         return line(`O.showVariable(e, ${this.varRef(p[0])}, true);`);
       case 'hide_variable':
@@ -1513,7 +1629,7 @@ export class Codegen {
 
   private plus(left: unknown, right: unknown): Value {
     if (this.fast) {
-      return { code: `ip(${this.plusOperand(left)}, ${this.plusOperand(right)})`, kind: 'any' };
+      return { code: `${this.loose ? 'jp' : 'ip'}(${this.plusOperand(left)}, ${this.plusOperand(right)})`, kind: 'any' };
     }
     return { code: `C.calcPlus(${this.raw(left)}, ${this.raw(right)})`, kind: 'any' };
   }
@@ -1638,16 +1754,16 @@ export class Codegen {
         return this.plus(p[0], p[2]);
       case 'calc_minus':
         if (this.fast) {
-          return { code: `is(${this.mulOperand(p[0])}, ${this.mulOperand(p[2])})`, kind: 'num' };
+          return { code: `${this.loose ? 'js' : 'is'}(${this.mulOperand(p[0])}, ${this.mulOperand(p[2])})`, kind: 'num' };
         }
         return { code: `C.subNum(${this.num(p[0])}, ${this.num(p[2])})`, kind: 'num' };
       case 'calc_times':
         if (this.fast) {
-          return { code: `im(${this.mulOperand(p[0])}, ${this.mulOperand(p[2])})`, kind: 'num' };
+          return { code: `${this.loose ? 'jm' : 'im'}(${this.mulOperand(p[0])}, ${this.mulOperand(p[2])})`, kind: 'num' };
         }
         return { code: `C.mulNum(${this.num(p[0])}, ${this.num(p[2])})`, kind: 'num' };
       case 'calc_divide':
-        return { code: `C.divNum(${this.num(p[0])}, ${this.num(p[2])})`, kind: 'num' };
+        return this.divide(this.num(p[0]), this.num(p[2]));
       // List-index `첫번째`, `마지막`, `무작위`, resolved from the text in the index slot.
       case 'options_for_list':
         return { code: this.field(p[0]), kind: 'str' };
@@ -1786,7 +1902,7 @@ export class Codegen {
         const index = this.globalRef(p[1]);
         if (index !== null) {
           const at = this.listIndex(p[3]);
-          if (this.fast && /^(?:l\d+|-?\d+(?:\.\d+)?|ip\(l\d+, -?\d+\))$/.test(at)) {
+          if (this.fast && /^(?:l\d+|-?\d+(?:\.\d+)?|[ij]p\(l\d+, -?\d+\))$/.test(at)) {
             if (this.hoist?.arrays.has(index)) return { code: `la(a${index}, e, ${index}, ${at})`, kind: 'any' };
             return { code: `lr(v${index}, e, ${index}, ${at})`, kind: 'any' };
           }
@@ -1929,10 +2045,10 @@ export class Codegen {
       return this.plus(left, right);
     }
     if (operator === 'MULTI' && this.fast) {
-      return { code: `im(${this.mulOperand(left)}, ${this.mulOperand(right)})`, kind: 'num' };
+      return { code: `${this.loose ? 'jm' : 'im'}(${this.mulOperand(left)}, ${this.mulOperand(right)})`, kind: 'num' };
     }
     if (operator === 'MINUS' && this.fast) {
-      return { code: `is(${this.mulOperand(left)}, ${this.mulOperand(right)})`, kind: 'num' };
+      return { code: `${this.loose ? 'js' : 'is'}(${this.mulOperand(left)}, ${this.mulOperand(right)})`, kind: 'num' };
     }
     const l = this.num(left);
     const r = this.num(right);
@@ -1942,8 +2058,12 @@ export class Codegen {
       case 'MULTI':
         return { code: `C.mulNum(${l}, ${r})`, kind: 'num' };
       default:
-        return { code: `C.divNum(${l}, ${r})`, kind: 'num' };
+        return this.divide(l, r);
     }
+  }
+
+  private divide(left: string, right: string): Value {
+    return { code: this.loose ? `(${left} / ${right})` : `C.divNum(${left}, ${right})`, kind: 'num' };
   }
 
   private compare(block: RawBlock): Value {

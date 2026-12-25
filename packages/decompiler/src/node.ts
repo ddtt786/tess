@@ -56,5 +56,8 @@ export async function decompileEnt(
     throw new Error('project.json 을 찾지 못했습니다 — .ent(엔트리 작품) 파일이 맞는지 확인하세요.');
   }
   const project = JSON.parse(new TextDecoder('utf-8').decode(projectEntry.data));
-  return decompileProject(project, entries, { builtinAssets: builtinAssets(), ...options });
+  return {
+    ...decompileProject(project, entries, { builtinAssets: builtinAssets(), ...options }),
+    functions: project.functions ?? [],
+  };
 }

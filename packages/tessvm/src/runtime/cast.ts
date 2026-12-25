@@ -368,6 +368,13 @@ export function calcPlus(left: unknown, right: unknown): number | string {
   return (leftValue as string) + (rightValue as string);
 }
 
+/** `calcPlus` with a plain javascript sum, for `$GPU` functions. */
+export function loosePlus(left: unknown, right: unknown): number | string {
+  const leftValue: unknown = isNumber(left) ? num(left) : left;
+  const rightValue: unknown = isNumber(right) ? num(right) : right;
+  return (leftValue as number) + (rightValue as number);
+}
+
 /** `boolean_basic_operator` reads both sides as numbers when the text parses. */
 function comparable(value: unknown): unknown {
   if (typeof value === 'string' && value.length) {

@@ -1,0 +1,1130 @@
+/**
+ * @fileoverview Turns the loops of `$GPU` functions into fragment shaders, one
+ * fragment per round. A loop, or two nested ones, moves when no round needs
+ * another's result: a variable written in the loop is either set before it is
+ * read in the round, or grows by the same amount every round, and no list is
+ * both read and written.
+ */
+import {
+  carriedTrick,
+  collectParams,
+  findFunctionDefine,
+  functionBody,
+  parseScript,
+  slotTrick,
+  type FunctionEntry,
+  type RawBlock,
+} from '../compile/codegen.ts';
+import { isNumber } from '../runtime/cast.ts';
+import type { Variable } from '../runtime/model.ts';
+import { functionLabel } from '../runtime/save.ts';
+import { isGpuName } from './names.ts';
+
+/** `inputs[input] * sign`. */
+export interface Term {
+  input: number;
+  sign: 1 | -1;
+}
+
+/** Rounds of a loop, worked out from values read as it starts. */
+export type Count =
+  | { kind: 'times'; times: number }
+  | { kind: 'while'; op: string; start: Term[]; limit: number; step: Term[] };
+
+/** A variable that grows by the same amount every round. */
+export interface Growth {
+  /** The block param that names the variable. */
+  id: string;
+  local: boolean;
+  /** Input with the value at the loop's start; -1 when each outer round sets it anew. */
+  entry: number;
+  /** Growth over one outer round, apart from the inner rounds in it. */
+  outer: Term[];
+  inner: Term[];
+}
+
+export interface WriteSite {
+  /** Position in `GpuLoop.writes`. */
+  list: number;
+  /** Index as a sum of terms and rounds; null when the shader answers with it. */
+  linear: { growth: number; before: Term[]; offset: number } | null;
+}
+
+export interface GpuLoop {
+  /** Function table index. */
+  fn: number;
+  /** `out` declarations, uniforms and `main`, without the version line. */
+  glsl: string;
+  /** Values the shader and the counts need, compiled as they stand before the loop. */
+  inputs: unknown[];
+  outer: Count | null;
+  inner: Count;
+  growths: Growth[];
+  /** Variable table indexes of the lists read and written. */
+  reads: number[];
+  writes: number[];
+  sites: WriteSite[];
+  /** Uses random numbers, so its answer cannot be compared with the processor's. */
+  random: boolean;
+  before: RawBlock[];
+  body: RawBlock[];
+  after: RawBlock[];
+}
+
+export interface GpuPlan {
+  loops: GpuLoop[];
+  /** Loop block → position in `loops`. */
+  byBlock: Map<RawBlock, number>;
+  /** Functions named for the card, by function table index. */
+  functions: Set<number>;
+  /** Why a loop stays on the processor. */
+  rejected: Array<{ fn: number; why: string }>;
+  /** Lists that stay on the card once a loop has written them. */
+  resident: Set<number>;
+  /** Resident lists that blocks of `$GPU` functions touch outside planned loops. */
+  syncs: number[][];
+  /** Block → position in `syncs`. */
+  syncAt: Map<RawBlock, number>;
+}
+
+/** Uniform slots after the inputs: two per growth, one per list read. */
+export function uniformCount(loop: Pick<GpuLoop, 'inputs' | 'growths' | 'reads'>): number {
+  return loop.inputs.length + loop.growths.length * 2 + loop.reads.length;
+}
+
+class Reject extends Error {}
+
+function reject(why: string): never {
+  throw new Reject(why);
+}
+
+type Kind = 'num' | 'bool';
+interface Code {
+  code: string;
+  kind: Kind;
+}
+type Slot = 'num' | 'plus' | 'cmp' | 'raw' | 'index' | 'bool';
+
+const LOOPS = new Set(['repeat_basic', 'repeat_while_true', 'repeat_inf']);
+const COMPARE: Record<string, string> = {
+  EQUAL: '==', NOT_EQUAL: '!=', GREATER: '>', LESS: '<', GREATER_OR_EQUAL: '>=', LESS_OR_EQUAL: '<=',
+};
+const FLIPPED: Record<string, string> = { '<': '>', '>': '<', '<=': '>=', '>=': '<=' };
+const NEGATED: Record<string, string> = { '<': '>=', '>': '<=', '<=': '>', '>=': '<' };
+
+const HELPERS = `
+int SPIN = 0;
+uint SEED;
+const float BIG = 3.0e38;
+float dv(float a, float b) { return b == 0.0 ? (a == 0.0 ? 0.0 : (a > 0.0 ? BIG : -BIG)) : a / b; }
+float fq(float a, float b) {
+  float q = floor(dv(a, b));
+  float r = a - q * b;
+  if (b > 0.0) { if (r >= b) q += 1.0; else if (r < 0.0) q -= 1.0; }
+  else if (b < 0.0) { if (r <= b) q += 1.0; else if (r > 0.0) q -= 1.0; }
+  return q;
+}
+float md(float a, float b) { return b == 0.0 ? 0.0 : a - b * fq(a, b); }
+float tm(float a, float b) { float r = md(abs(a), abs(b)); return a < 0.0 ? -r : r; }
+float rt(float a) { return a > 0.0 ? sqrt(a) : 0.0; }
+float lg(float a) { return a > 0.0 ? log(a) : (a == 0.0 ? -BIG : 0.0); }
+float un(float a) { float f = a - floor(a); return a < 0.0 && f != 0.0 ? 1.0 - f : f; }
+float dg(float a) { return radians(md(a, 360.0)); }
+float as(float a) { return abs(a) > 1.0 ? 0.0 : degrees(asin(a)); }
+float ac(float a) { return abs(a) > 1.0 ? 0.0 : degrees(acos(a)); }
+bool an(bool a, bool b) { return a && b; }
+bool oo(bool a, bool b) { return a || b; }
+float rnd() {
+  SEED = SEED * 747796405u + 2891336453u;
+  uint w = ((SEED >> ((SEED >> 28u) + 4u)) ^ SEED) * 277803737u;
+  return float(((w >> 22u) ^ w) >> 8u) / 16777216.0;
+}
+float rn(float a, float b, bool f) {
+  float lo = min(a, b), hi = max(a, b);
+  return f || lo != floor(lo) || hi != floor(hi)
+    ? floor((rnd() * (hi - lo) + lo) * 100.0 + 0.5) / 100.0
+    : min(hi, floor(rnd() * (hi - lo + 1.0) + lo));
+}
+`;
+
+/** Rounds of small loops one fragment may spend before it is let go. */
+const SPIN_LIMIT = 4_000_000;
+
+function isBlock(value: unknown): value is RawBlock {
+  return typeof value === 'object' && value !== null && typeof (value as RawBlock).type === 'string';
+}
+
+function text(value: unknown): string {
+  return value === null || value === undefined ? '' : String(value);
+}
+
+function float(n: number): string {
+  if (!Number.isFinite(n) || Math.abs(n) > 3e38) {
+    reject(`${n}은 너무 큰 수입니다`);
+  }
+  const digits = String(n + 0);
+  const code = /[.e]/.test(digits) ? digits : `${digits}.0`;
+  return n < 0 ? `(${code})` : code;
+}
+
+/** A param without the ids and flags the editor keeps on blocks. */
+function shape(param: unknown): unknown {
+  return isBlock(param) ? [param.type, (param.params ?? []).filter((inner) => inner !== null).map(shape)] : param;
+}
+
+function literalOf(param: unknown): string | null {
+  if (isBlock(param)) {
+    return param.type === 'number' || param.type === 'text' ? text(param.params[0]) : null;
+  }
+  return text(param);
+}
+
+/** A literal read the way the slot holding it reads it. */
+function constant(raw: string, slot: Slot): Code {
+  if (slot === 'bool') {
+    const n = Number(raw);
+    return { code: Number.isNaN(n) ? 'true' : String(Boolean(n)), kind: 'bool' };
+  }
+  if (slot === 'num') {
+    return { code: float(parseFloat(raw) || 0), kind: 'num' };
+  }
+  if (!isNumber(raw)) {
+    reject(`글자 "${raw.slice(0, 20)}"`);
+  }
+  return { code: float(Number(raw)), kind: 'num' };
+}
+
+/** What running blocks does to variables. Scalars are keyed `g<index>` and `l<id>`. */
+interface Flow {
+  /** Read before the blocks set them. */
+  needs: Set<string>;
+  writes: Set<string>;
+  listReads: Set<number>;
+  listWrites: Set<number>;
+}
+
+interface Callee extends Flow {
+  /** Set on every way through the function. */
+  sure: Set<string>;
+}
+
+const freshFlow = (): Flow => ({
+  needs: new Set(), writes: new Set(), listReads: new Set(), listWrites: new Set(),
+});
+
+function jumpOf(block: RawBlock): 'continue' | 'break' | null {
+  return carriedTrick(block) ?? (block.type === 'wait_until_true' ? slotTrick(block.params[0]) : null) ??
+    (block.type === 'stop_repeat' ? 'break' : null);
+}
+
+export function planGpu(functions: FunctionEntry[], variables: Variable[], scripts: RawBlock[] = []): GpuPlan {
+  const plan: GpuPlan = {
+    loops: [], byBlock: new Map(), functions: new Set(), rejected: [],
+    resident: new Set(), syncs: [], syncAt: new Map(),
+  };
+  const varIndex = new Map(variables.map((variable, index) => [variable.id, index]));
+  const funcIndex = new Map(functions.map((fn, index) => [fn.id, index]));
+  const stacks = new Map<number, RawBlock[] | null>();
+  const callees = new Map<number, Callee | 'open'>();
+
+  const stackOf = (index: number): RawBlock[] | null => {
+    let stack = stacks.get(index);
+    if (stack === undefined) {
+      stack = findFunctionDefine(parseScript(functions[index]!.content));
+      stacks.set(index, stack);
+    }
+    return stack;
+  };
+
+  const nameOf = (key: string): string => {
+    if (key.startsWith('g')) {
+      return variables[Number(key.slice(1))]?.name ?? key;
+    }
+    const id = key.slice(1);
+    return functions.flatMap((fn) => fn.localVariables ?? []).find((local) => local.id === id)?.name ?? id;
+  };
+
+  function globalOf(param: unknown, list: boolean): number {
+    const index = varIndex.get(text(param));
+    const variable = index === undefined ? undefined : variables[index];
+    if (!variable || variable.isList !== list) {
+      return reject('없는 변수나 리스트');
+    }
+    if (variable.objectId || variable.isSlide || variable.isStored) {
+      reject(`'${variable.name}'은 모든 오브젝트에서 사용하는 일반 ${list ? '리스트' : '변수'}가 아닙니다`);
+    }
+    return index!;
+  }
+
+  function targetOf(block: RawBlock): number {
+    const target = funcIndex.get(block.type.slice('func_'.length));
+    return target === undefined || !stackOf(target) ? reject('없는 함수') : target;
+  }
+
+  // -------------------------------------------------------------------------
+  //  What blocks read and write
+  // -------------------------------------------------------------------------
+  function readFlow(param: unknown, flow: Flow, sure: Set<string>): void {
+    if (!isBlock(param)) {
+      return;
+    }
+    const read = (key: string) => {
+      if (!sure.has(key)) flow.needs.add(key);
+    };
+    if (param.type === 'get_variable') {
+      read(`g${globalOf(param.params[0], false)}`);
+      return;
+    }
+    if (param.type === 'get_func_variable') {
+      read(`l${text(param.params[0])}`);
+      return;
+    }
+    if (param.type === 'value_of_index_from_list' || param.type === 'length_of_list') {
+      flow.listReads.add(globalOf(param.params[1], true));
+    }
+    param.params?.forEach((inner) => readFlow(inner, flow, sure));
+    if (param.type.startsWith('func_')) {
+      callFlow(param, flow, sure);
+    }
+  }
+
+  function callFlow(block: RawBlock, flow: Flow, sure: Set<string>): void {
+    const callee = calleeFlow(targetOf(block));
+    callee.needs.forEach((key) => {
+      if (!sure.has(key)) flow.needs.add(key);
+    });
+    callee.writes.forEach((key) => flow.writes.add(key));
+    callee.listReads.forEach((list) => flow.listReads.add(list));
+    callee.listWrites.forEach((list) => flow.listWrites.add(list));
+    callee.sure.forEach((key) => sure.add(key));
+  }
+
+  /** Walks a stack, adding what it surely sets to `sure`. True when its end is never reached. */
+  function stackFlow(blocks: RawBlock[], flow: Flow, sure: Set<string>, ends: Array<Set<string>>): boolean {
+    for (const block of blocks) {
+      if (jumpOf(block)) {
+        return true;
+      }
+      const p = block.params;
+      const write = (key: string) => {
+        flow.writes.add(key);
+        sure.add(key);
+      };
+      switch (block.type) {
+        case 'set_variable':
+          readFlow(p[1], flow, sure);
+          write(`g${globalOf(p[0], false)}`);
+          break;
+        case 'change_variable': {
+          const key = `g${globalOf(p[0], false)}`;
+          readFlow(p[1], flow, sure);
+          if (!sure.has(key)) flow.needs.add(key);
+          write(key);
+          break;
+        }
+        case 'set_func_variable':
+          readFlow(p[1], flow, sure);
+          write(`l${text(p[0])}`);
+          break;
+        case 'change_value_list_index':
+          readFlow(p[1], flow, sure);
+          readFlow(p[2], flow, sure);
+          flow.listWrites.add(globalOf(p[0], true));
+          break;
+        case '_if':
+        case 'if_else': {
+          readFlow(p[0], flow, sure);
+          const sides = [0, 1].map((at) => {
+            const own = new Set(sure);
+            const dead = stackFlow(block.statements?.[at] ?? [], flow, own, ends);
+            return { own, dead };
+          });
+          const open = sides.filter((side) => !side.dead);
+          if (!open.length) {
+            return true;
+          }
+          for (const key of open[0]!.own) {
+            if (open.every((side) => side.own.has(key))) sure.add(key);
+          }
+          break;
+        }
+        case 'repeat_basic':
+        case 'repeat_while_true':
+        case 'repeat_inf':
+          if (block.type !== 'repeat_inf') readFlow(p[0], flow, sure);
+          stackFlow(block.statements?.[0] ?? [], flow, new Set(sure), ends);
+          break;
+        case 'stop_object':
+          if (text(p[0]) === 'thisThread') {
+            ends.push(new Set(sure));
+            return true;
+          }
+          return reject('코드 멈추기 블록');
+        default:
+          if (!block.type.startsWith('func_')) {
+            return reject(`${block.type} 블록은 옮길 수 없습니다`);
+          }
+          readFlow(block, flow, sure);
+      }
+    }
+    return false;
+  }
+
+  function calleeFlow(index: number): Callee {
+    const known = callees.get(index);
+    if (known === 'open') {
+      return reject('자기를 다시 부르는 함수');
+    }
+    if (known) {
+      return known;
+    }
+    callees.set(index, 'open');
+    try {
+      const stack = stackOf(index)!;
+      const flow = freshFlow();
+      const sure = new Set((functions[index]!.localVariables ?? []).map((local) => `l${local.id}`));
+      const ends: Array<Set<string>> = [];
+      const dead = stackFlow(functionBody(stack), flow, sure, ends);
+      const exits = dead ? ends : [...ends, sure];
+      const all = new Set([...(exits[0] ?? [])].filter((key) => exits.every((exit) => exit.has(key))));
+      if (stack[0]!.type === 'function_create_value') {
+        readFlow(stack[0]!.params[3], flow, all);
+      }
+      const globals = (keys: Set<string>) => new Set([...keys].filter((key) => key.startsWith('g')));
+      const callee: Callee = {
+        ...flow, needs: globals(flow.needs), writes: globals(flow.writes), sure: globals(all),
+      };
+      callees.set(index, callee);
+      return callee;
+    } catch (error) {
+      callees.delete(index);
+      throw error;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  //  One loop
+  // -------------------------------------------------------------------------
+  /** The step of `v = v + c`, or null. */
+  function stepOf(block: RawBlock): { key: string; param: unknown; sign: 1 | -1 } | null {
+    const p = block.params;
+    if (block.type === 'change_variable') {
+      return { key: `g${globalOf(p[0], false)}`, param: p[1], sign: 1 };
+    }
+    const local = block.type === 'set_func_variable';
+    if (!local && block.type !== 'set_variable') {
+      return null;
+    }
+    const id = text(p[0]);
+    const value = p[1];
+    if (!isBlock(value)) {
+      return null;
+    }
+    const operator = value.type === 'calc_basic' ? text(value.params[1] ?? 'PLUS')
+      : value.type === 'calc_plus' ? 'PLUS' : value.type === 'calc_minus' ? 'MINUS' : '';
+    const same = (side: unknown) => isBlock(side) && side.type === (local ? 'get_func_variable' : 'get_variable') &&
+      text(side.params[0]) === id;
+    const key = local ? `l${id}` : `g${varIndex.get(id)}`;
+    if ((operator === 'PLUS' || operator === 'MINUS') && same(value.params[0])) {
+      return { key, param: value.params[2], sign: operator === 'PLUS' ? 1 : -1 };
+    }
+    if (operator === 'PLUS' && same(value.params[2])) {
+      return { key, param: value.params[0], sign: 1 };
+    }
+    return null;
+  }
+
+  function planLoop(
+    fnIndex: number,
+    outerBlock: RawBlock | null,
+    before: RawBlock[],
+    innerBlock: RawBlock,
+    after: RawBlock[],
+  ): GpuLoop {
+    const roundBody = (block: RawBlock): RawBlock[] => {
+      const body = block.statements?.[0] ?? [];
+      const last = body[body.length - 1];
+      if (!last || jumpOf(last) !== 'continue') {
+        reject('바퀴마다 한 프레임을 쓰는 반복입니다 (끝에 이어 가기가 없음)');
+      }
+      return body.slice(0, -1);
+    };
+    const body = roundBody(innerBlock);
+    const params = collectParams(stackOf(fnIndex)![0]!.params[0]);
+
+    const inputs: unknown[] = [];
+    const inputAt = new Map<string, number>();
+    const input = (param: unknown): number => {
+      const key = JSON.stringify(shape(param)) ?? 'null';
+      let at = inputAt.get(key);
+      if (at === undefined) {
+        at = inputs.length;
+        inputAt.set(key, at);
+        inputs.push(param);
+      }
+      return at;
+    };
+    const scalarInput = (key: string): number =>
+      input(key.startsWith('g')
+        ? { type: 'get_variable', params: [variables[Number(key.slice(1))]!.id] }
+        : { type: 'get_func_variable', params: [key.slice(1)] });
+
+    // What the whole nest writes; anything else keeps the value it has at the start.
+    const all = freshFlow();
+    const sure = new Set<string>();
+    stackFlow(before, all, sure, []);
+    const innerFlow = freshFlow();
+    const innerSure = new Set<string>();
+    if (stackFlow(body, innerFlow, innerSure, [])) {
+      reject('반복을 중간에 끝내거나 건너뜁니다');
+    }
+    innerFlow.needs.forEach((key) => {
+      if (!sure.has(key)) all.needs.add(key);
+    });
+    innerFlow.writes.forEach((key) => all.writes.add(key));
+    innerSure.forEach((key) => sure.add(key));
+    const beforeLists = all.listWrites.size;
+    innerFlow.listReads.forEach((list) => all.listReads.add(list));
+    innerFlow.listWrites.forEach((list) => all.listWrites.add(list));
+    const tail = freshFlow();
+    stackFlow(after, tail, sure, []);
+    tail.needs.forEach((key) => all.needs.add(key));
+    tail.writes.forEach((key) => all.writes.add(key));
+    if (beforeLists || tail.listWrites.size) {
+      reject('바깥 반복에서 리스트에 씁니다');
+    }
+    for (const list of all.listWrites) {
+      if (all.listReads.has(list) || tail.listReads.has(list)) {
+        reject(`리스트 '${variables[list]!.name}'을 읽으면서 씁니다`);
+      }
+    }
+    if (!all.listWrites.size) {
+      reject('결과를 담는 리스트가 없습니다');
+    }
+
+    /** Whether a value stays the same through the nest. */
+    const steady = (param: unknown): boolean => {
+      if (!isBlock(param)) {
+        return true;
+      }
+      if (param.type === 'get_variable') {
+        return !all.writes.has(`g${globalOf(param.params[0], false)}`);
+      }
+      if (param.type === 'get_func_variable') {
+        return !all.writes.has(`l${text(param.params[0])}`);
+      }
+      if (param.type.startsWith('func_') || param.type === 'calc_rand') {
+        return false;
+      }
+      if (param.type === 'value_of_index_from_list') {
+        return !all.listWrites.has(globalOf(param.params[1], true)) && steady(param.params[3]);
+      }
+      return (param.params ?? []).every(steady);
+    };
+
+    /** The steps of one variable among top-level blocks; null when something else writes it. */
+    const stepsIn = (blocks: RawBlock[], key: string): Term[] | null => {
+      const terms: Term[] = [];
+      for (const block of blocks) {
+        const step = stepOf(block);
+        if (step?.key === key) {
+          if (!steady(step.param)) {
+            return null;
+          }
+          terms.push({ input: input(step.param), sign: step.sign });
+          continue;
+        }
+        const own = freshFlow();
+        stackFlow([block], own, new Set(), []);
+        if (own.writes.has(key)) {
+          return null;
+        }
+      }
+      return terms;
+    };
+
+    /** `v < limit` with `v` a variable of the nest, as rounds. */
+    const countOf = (block: RawBlock, level: 'outer' | 'inner'): { count: Count; key: string | null } => {
+      if (block.type === 'repeat_basic') {
+        if (!steady(block.params[0])) {
+          reject('도는 횟수가 반복 안에서 바뀝니다');
+        }
+        return { count: { kind: 'times', times: input(block.params[0]) }, key: null };
+      }
+      const test = block.params[0];
+      if (block.type !== 'repeat_while_true' || !isBlock(test)) {
+        return reject('도는 횟수를 미리 알 수 없습니다');
+      }
+      const legacy: Record<string, string> = { boolean_bigger: 'GREATER', boolean_smaller: 'LESS' };
+      const operator = test.type === 'boolean_basic_operator' ? text(test.params[1]) : legacy[test.type] ?? '';
+      let op = COMPARE[operator] ?? '';
+      if (!FLIPPED[op]) {
+        reject('도는 횟수를 미리 알 수 없습니다');
+      }
+      const keyOf = (side: unknown): string | null => {
+        if (!isBlock(side) || steady(side)) return null;
+        if (side.type === 'get_variable') return `g${globalOf(side.params[0], false)}`;
+        return side.type === 'get_func_variable' ? `l${text(side.params[0])}` : null;
+      };
+      let key = keyOf(test.params[0]);
+      let limit = test.params[2];
+      if (key === null) {
+        key = keyOf(test.params[2]);
+        limit = test.params[0];
+        op = FLIPPED[op]!;
+      }
+      if (key === null || !steady(limit)) {
+        return reject('도는 횟수를 미리 알 수 없습니다');
+      }
+      if (text(block.params[1] ?? 'until') === 'until') {
+        op = NEGATED[op]!;
+      }
+      const inside = stepsIn(body, key);
+      const around = [stepsIn(before, key), stepsIn(after, key)];
+      let start: Term[];
+      let step: Term[];
+      if (level === 'outer') {
+        if (!inside || inside.length || !around[0] || !around[1]) {
+          return reject('도는 횟수를 미리 알 수 없습니다');
+        }
+        start = [{ input: scalarInput(key), sign: 1 }];
+        step = [...around[0], ...around[1]];
+      } else {
+        if (!inside) {
+          return reject('도는 횟수를 미리 알 수 없습니다');
+        }
+        step = inside;
+        // The value the inner loop starts from has to be the same every outer round.
+        start = [];
+        let known = !outerBlock || !before.concat(after).some((entry) => {
+          const own = freshFlow();
+          stackFlow([entry], own, new Set(), []);
+          return own.writes.has(key!);
+        });
+        if (known && outerBlock) {
+          return reject('안쪽 반복의 시작값이 바깥 바퀴마다 다릅니다');
+        }
+        if (known) {
+          start = [{ input: scalarInput(key), sign: 1 }];
+        }
+        for (const entry of before) {
+          const id = entry.type === 'set_variable' ? `g${varIndex.get(text(entry.params[0]))}`
+            : entry.type === 'set_func_variable' ? `l${text(entry.params[0])}` : '';
+          if (id === key && steady(entry.params[1])) {
+            start = [{ input: input(entry.params[1]), sign: 1 }];
+            known = true;
+            continue;
+          }
+          const own = freshFlow();
+          stackFlow([entry], own, new Set(), []);
+          if (own.writes.has(key)) known = false;
+        }
+        if (!known) {
+          return reject('안쪽 반복의 시작값이 바깥 바퀴마다 다릅니다');
+        }
+      }
+      if (!step.length) {
+        return reject('도는 횟수를 미리 알 수 없습니다');
+      }
+      return { count: { kind: 'while', op, start, limit: input(limit), step }, key };
+    };
+
+    if (outerBlock) {
+      roundBody(outerBlock);
+    }
+    const inner = countOf(innerBlock, 'inner');
+    const outer = outerBlock ? countOf(outerBlock, 'outer') : null;
+
+    // Values carried from one round to the next have to be plain growth.
+    const growths: Growth[] = [];
+    const carried = (key: string): never =>
+      reject(`변수 '${nameOf(key)}'의 값이 앞 바퀴에서 이어집니다`);
+    const outerCarried = new Set([...all.needs].filter((key) => all.writes.has(key)));
+    const innerCarried = new Set([...innerFlow.needs].filter((key) => innerFlow.writes.has(key)));
+    if (inner.key) innerCarried.add(inner.key);
+    if (outer?.key) outerCarried.add(outer.key);
+    for (const key of new Set([...outerCarried, ...innerCarried])) {
+      const inside = stepsIn(body, key) ?? carried(key);
+      let around: Term[] = [];
+      if (outerCarried.has(key)) {
+        around = [...(stepsIn(before, key) ?? carried(key)), ...(stepsIn(after, key) ?? carried(key))];
+      }
+      growths.push({
+        id: key.startsWith('g') ? variables[Number(key.slice(1))]!.id : key.slice(1),
+        local: key.startsWith('l'),
+        entry: outerCarried.has(key) ? scalarInput(key) : -1,
+        outer: around,
+        inner: inside,
+      });
+    }
+    const growthAt = new Map([...new Set([...outerCarried, ...innerCarried])].map((key, at) => [key, at]));
+
+    // -----------------------------------------------------------------------
+    //  Shader
+    // -----------------------------------------------------------------------
+    const reads = [...all.listReads];
+    const writes = [...all.listWrites];
+    const sites: WriteSite[] = [];
+    const scalars = new Set<string>();
+    const functionSources = new Map<number, string>();
+    let random = false;
+    let owner = fnIndex;
+    let slots = new Map<string, string>();
+    let loopDepth = 0;
+    let counter = 0;
+    /** Growth steps already run at this point of the round; null away from its top level. */
+    let progress: Map<string, Term[]> | null = null;
+
+    // Uniforms are laid out once every input is known.
+    const uniform = (at: number) => `\u0001${at}\u0001`;
+    const lengthOf = (list: number) => `\u0002${reads.indexOf(list)}\u0002`;
+
+    const scalar = (key: string): string => {
+      if (key.startsWith('l')) {
+        const at = (functions[owner]!.localVariables ?? []).findIndex((local) => local.id === key.slice(1));
+        if (at < 0) {
+          reject('없는 함수 변수');
+        }
+        if (owner !== fnIndex) {
+          return `l${at}`;
+        }
+        if (all.writes.has(key)) {
+          scalars.add(`m${at}`);
+          return `m${at}`;
+        }
+        return uniform(scalarInput(key));
+      }
+      if (all.writes.has(key)) {
+        scalars.add(key);
+        return key;
+      }
+      return uniform(scalarInput(key));
+    };
+
+    const num = (param: unknown, slot: Slot = 'num'): string => {
+      const made = value(param, slot);
+      return made.kind === 'num' ? made.code : reject('판단 값을 수로 씁니다');
+    };
+    const bool = (param: unknown): string => {
+      const made = value(param, 'bool');
+      return made.kind === 'bool' ? made.code : `(${made.code} != 0.0)`;
+    };
+
+    function basic(operator: string, left: unknown, right: unknown): Code {
+      const slot: Slot = operator === 'PLUS' ? 'plus' : 'num';
+      const a = num(left, slot);
+      const b = num(right, slot);
+      const sign: Record<string, string> = { PLUS: '+', MINUS: '-', MULTI: '*' };
+      return { code: sign[operator] ? `(${a} ${sign[operator]} ${b})` : `dv(${a}, ${b})`, kind: 'num' };
+    }
+
+    function compare(operator: string, left: unknown, right: unknown): Code {
+      return { code: `(${num(left, 'cmp')} ${COMPARE[operator] ?? '=='} ${num(right, 'cmp')})`, kind: 'bool' };
+    }
+
+    function both(operator: string, left: unknown, right: unknown): Code {
+      for (const side of [left, right]) {
+        if (literalOf(side) !== null) reject('그리고/또는 칸에 판단이 아닌 값');
+      }
+      return { code: `${operator === 'AND' ? 'an' : 'oo'}(${bool(left)}, ${bool(right)})`, kind: 'bool' };
+    }
+
+    function math(raw: string, param: unknown): Code {
+      const name = raw.indexOf('_') > 0 ? raw.split('_')[0]! : raw;
+      if (name === 'floor' && isBlock(param) &&
+        (param.type === 'calc_divide' || (param.type === 'calc_basic' && text(param.params[1]) === 'DIVIDE'))) {
+        return { code: `fq(${num(param.params[0])}, ${num(param.params[2])})`, kind: 'num' };
+      }
+      const x = num(param);
+      const forms: Record<string, string> = {
+        floor: `floor(${x})`, ceil: `ceil(${x})`, round: `floor(${x} + 0.5)`, abs: `abs(${x})`,
+        root: `rt(${x})`, sin: `sin(dg(${x}))`, cos: `cos(dg(${x}))`, tan: `tan(dg(${x}))`,
+        asin: `as(${x})`, acos: `ac(${x})`, atan: `degrees(atan(${x}))`,
+        ln: `lg(${x})`, log: `(lg(${x}) * 0.4342944819)`, unnatural: `un(${x})`,
+      };
+      if (name === 'square') {
+        return { code: `sq(${x})`, kind: 'num' };
+      }
+      return { code: forms[name] ?? reject(`${name} 계산은 옮길 수 없습니다`), kind: 'num' };
+    }
+
+    function value(param: unknown, slot: Slot): Code {
+      const literal = literalOf(param);
+      if (literal !== null) {
+        return constant(literal, slot);
+      }
+      const block = param as RawBlock;
+      const p = block.params;
+      switch (block.type) {
+        case 'True':
+          return { code: 'true', kind: 'bool' };
+        case 'False':
+          return { code: 'false', kind: 'bool' };
+        case 'angle':
+          return { code: float(Number(p[0]) || 0), kind: 'num' };
+        case 'calc_basic':
+          return basic(text(p[1] ?? 'PLUS'), p[0], p[2]);
+        case 'calc_plus':
+          return basic('PLUS', p[0], p[2]);
+        case 'calc_minus':
+          return basic('MINUS', p[0], p[2]);
+        case 'calc_times':
+          return basic('MULTI', p[0], p[2]);
+        case 'calc_divide':
+          return basic('DIVIDE', p[0], p[2]);
+        case 'calc_mod':
+          return { code: `tm(${num(p[0])}, ${num(p[2])})`, kind: 'num' };
+        case 'calc_share':
+          return { code: `fq(${num(p[0])}, ${num(p[2])})`, kind: 'num' };
+        case 'quotient_and_mod':
+          return {
+            code: `${text(p[5] ?? 'QUOTIENT') === 'QUOTIENT' ? 'fq' : 'md'}(${num(p[1])}, ${num(p[3])})`,
+            kind: 'num',
+          };
+        case 'calc_operation':
+          return math(text(p[3]), p[1]);
+        case 'calc_rand': {
+          random = true;
+          const decimal = [p[1], p[3]].some((side) => /\d+\.\d+$/.test(literalOf(side) ?? ''));
+          return { code: `rn(${num(p[1], 'raw')}, ${num(p[3], 'raw')}, ${decimal})`, kind: 'num' };
+        }
+        case 'boolean_basic_operator':
+          return compare(text(p[1] ?? 'EQUAL'), p[0], p[2]);
+        case 'boolean_equal':
+          return compare('EQUAL', p[0], p[2]);
+        case 'boolean_bigger':
+          return compare('GREATER', p[0], p[2]);
+        case 'boolean_smaller':
+          return compare('LESS', p[0], p[2]);
+        case 'boolean_and_or':
+          return both(text(p[1] ?? 'AND'), p[0], p[2]);
+        case 'boolean_and':
+          return both('AND', p[0], p[2]);
+        case 'boolean_or':
+          return both('OR', p[0], p[2]);
+        case 'boolean_not':
+          return { code: `(!${bool(p[1])})`, kind: 'bool' };
+        case 'get_variable':
+          return { code: scalar(`g${globalOf(p[0], false)}`), kind: 'num' };
+        case 'get_func_variable':
+          return { code: scalar(`l${text(p[0])}`), kind: 'num' };
+        case 'value_of_index_from_list':
+          return { code: `r${reads.indexOf(globalOf(p[1], true))}(${num(p[3], 'index')})`, kind: 'num' };
+        case 'length_of_list':
+          return { code: lengthOf(globalOf(p[1], true)), kind: 'num' };
+        default: {
+          if (block.type.startsWith('func_')) {
+            if (stackOf(targetOf(block))![0]!.type !== 'function_create_value') {
+              reject('값을 돌려주지 않는 함수를 값으로 씁니다');
+            }
+            return { code: call(block), kind: 'num' };
+          }
+          const slotName = slots.get(block.type);
+          if (slotName) {
+            return { code: slotName, kind: 'num' };
+          }
+          if (owner === fnIndex && params.includes(block.type)) {
+            return { code: uniform(input({ type: block.type, params: [] })), kind: 'num' };
+          }
+          return reject(`${block.type} 블록은 옮길 수 없습니다`);
+        }
+      }
+    }
+
+    function call(block: RawBlock): string {
+      const target = targetOf(block);
+      const names = collectParams(stackOf(target)![0]!.params[0]);
+      const args = names.map((_, at) => num(block.params[at], 'raw'));
+      if (calleeFlow(target).listWrites.size && (loopDepth > 0 || functionSources.has(target))) {
+        reject('리스트에 쓰는 함수를 한 바퀴에 여러 번 부릅니다');
+      }
+      if (!functionSources.has(target)) {
+        const saved = { owner, slots, loopDepth, progress };
+        owner = target;
+        slots = new Map(names.map((name, at) => [name, `a${at}`]));
+        loopDepth = 0;
+        progress = null;
+        const stack = stackOf(target)!;
+        const isValue = stack[0]!.type === 'function_create_value';
+        const answer = isValue ? num(stack[0]!.params[3], 'raw') : '';
+        const locals = (functions[target]!.localVariables ?? [])
+          .map((local, at) => `  float l${at} = ${constant(text(local.value ?? 0), 'raw').code};\n`).join('');
+        const code = statements(functionBody(stack), '  ', isValue ? `return ${answer};` : 'return;');
+        // Set after the body, so a function comes after everything it calls.
+        functionSources.set(target, `${isValue ? 'float' : 'void'} f${target}(${
+          names.map((_, at) => `float a${at}`).join(', ')}) {\n${locals}${code}${isValue ? `  return ${answer};\n` : ''}}\n`);
+        ({ owner, slots, loopDepth, progress } = saved);
+      }
+      return `f${target}(${args.join(', ')})`;
+    }
+
+    function site(block: RawBlock): string {
+      if (loopDepth > 0) {
+        reject('한 바퀴 안의 작은 반복에서 리스트에 씁니다');
+      }
+      const at = sites.length;
+      const list = writes.indexOf(globalOf(block.params[0], true));
+      const stored = num(block.params[2], 'raw');
+      let linear: WriteSite['linear'] = null;
+      if (progress) {
+        let base = block.params[1];
+        let offset = 0;
+        if (isBlock(base) && base.type === 'calc_basic') {
+          const operator = text(base.params[1] ?? 'PLUS');
+          const amount = literalOf(base.params[2]);
+          if ((operator === 'PLUS' || operator === 'MINUS') && amount !== null && isNumber(amount)) {
+            offset = operator === 'PLUS' ? Number(amount) : -Number(amount);
+            base = base.params[0];
+          }
+        }
+        const key = !isBlock(base) ? null
+          : base.type === 'get_variable' ? `g${globalOf(base.params[0], false)}`
+            : base.type === 'get_func_variable' ? `l${text(base.params[0])}` : null;
+        const growth = key === null ? undefined : growthAt.get(key);
+        if (growth !== undefined && growths[growth]!.entry >= 0) {
+          linear = {
+            growth, offset,
+            before: [...(stepsIn(before, key!) ?? []), ...(progress.get(key!) ?? [])],
+          };
+        }
+      }
+      sites.push({ list, linear });
+      return linear ? `O${at} = ${stored};` : `O${at} = vec2(${num(block.params[1], 'index')}, ${stored});`;
+    }
+
+    function statements(blocks: RawBlock[], ind: string, leave: string): string {
+      let out = '';
+      for (const block of blocks) {
+        const p = block.params;
+        const jump = jumpOf(block);
+        if (jump) {
+          if (loopDepth === 0) {
+            if (jump === 'continue' || owner === fnIndex) reject('반복을 중간에 끝내거나 건너뜁니다');
+            return `${out}${ind}${leave}\n`;
+          }
+          return `${out}${ind}${jump};\n`;
+        }
+        switch (block.type) {
+          case 'set_variable':
+            out += `${ind}${scalar(`g${globalOf(p[0], false)}`)} = ${num(p[1], 'raw')};\n`;
+            break;
+          case 'change_variable':
+            out += `${ind}${scalar(`g${globalOf(p[0], false)}`)} += ${num(p[1], 'plus')};\n`;
+            break;
+          case 'set_func_variable':
+            out += `${ind}${scalar(`l${text(p[0])}`)} = ${num(p[1], 'raw')};\n`;
+            break;
+          case 'change_value_list_index':
+            out += `${ind}${site(block)}\n`;
+            break;
+          case '_if':
+          case 'if_else': {
+            const test = bool(p[0]);
+            const held = progress;
+            progress = null;
+            out += `${ind}if (${test}) {\n${statements(block.statements?.[0] ?? [], `${ind}  `, leave)}${ind}}`;
+            out += block.type === 'if_else'
+              ? ` else {\n${statements(block.statements?.[1] ?? [], `${ind}  `, leave)}${ind}}\n` : '\n';
+            progress = held;
+            break;
+          }
+          case 'repeat_basic':
+          case 'repeat_while_true':
+          case 'repeat_inf': {
+            const inside = block.statements?.[0] ?? [];
+            const last = inside[inside.length - 1];
+            if (!last || !jumpOf(last)) {
+              reject('바퀴마다 한 프레임을 쓰는 반복입니다 (끝에 이어 가기가 없음)');
+            }
+            const spin = `n${counter++}`;
+            const head = block.type === 'repeat_basic'
+              ? `for (float ${spin} = floor(${num(p[0])}); ${spin} > 0.0; ${spin} -= 1.0)`
+              : block.type === 'repeat_inf' ? 'while (true)'
+                : `while (${text(p[1] ?? 'until') === 'until' ? '!' : ''}${bool(p[0])})`;
+            const held = progress;
+            progress = null;
+            loopDepth += 1;
+            out += `${ind}${head} {\n${ind}  if (++SPIN > ${SPIN_LIMIT}) break;\n` +
+              `${statements(inside, `${ind}  `, leave)}${ind}}\n`;
+            loopDepth -= 1;
+            progress = held;
+            break;
+          }
+          case 'stop_object':
+            if (text(p[0]) !== 'thisThread' || owner === fnIndex) reject('코드 멈추기 블록');
+            return `${out}${ind}${leave}\n`;
+          default:
+            if (!block.type.startsWith('func_')) {
+              reject(`${block.type} 블록은 옮길 수 없습니다`);
+            }
+            out += `${ind}${call(block)};\n`;
+        }
+        const step = progress ? stepOf(block) : null;
+        if (step && growthAt.has(step.key)) {
+          progress!.set(step.key, [...(progress!.get(step.key) ?? []), { input: input(step.param), sign: step.sign }]);
+        }
+      }
+      return out;
+    }
+
+    const beforeCode = statements(before, '  ', '');
+    progress = new Map();
+    const bodyCode = statements(body, '  ', '');
+
+    const growthBase = inputs.length;
+    const lengthBase = growthBase + growths.length * 2;
+    const total = lengthBase + reads.length;
+    const slotCode = (at: number) => `U[${at >> 2}].${'xyzw'[at & 3]}`;
+    const settle = (code: string) => code
+      .replace(/\u0001(\d+)\u0001/g, (_, at: string) => slotCode(Number(at)))
+      .replace(/\u0002(\d+)\u0002/g, (_, at: string) => slotCode(lengthBase + Number(at)));
+
+    const keys = [...growthAt.keys()];
+    let starts = '';
+    let turns = '';
+    keys.forEach((key, at) => {
+      const growth = growths[at]!;
+      if (growth.entry >= 0) {
+        starts += `  ${scalar(key)} = ${slotCode(growth.entry)} + o * ${slotCode(growthBase + at * 2)};\n`;
+      }
+      if (growth.inner.length) {
+        turns += `  ${scalar(key)} += n * ${slotCode(growthBase + at * 2 + 1)};\n`;
+      }
+    });
+    const glsl = [
+      `uniform vec4 U[${Math.max(1, (total + 3) >> 2)}];`,
+      // Fragments across, inner rounds, all rounds, random seed.
+      'uniform ivec4 SIZE;',
+      ...reads.map((_, at) => `uniform highp sampler2D L${at};`),
+      ...sites.map((entry, at) => `layout(location = ${at}) out ${entry.linear ? 'float' : 'vec2'} O${at};`),
+      HELPERS,
+      'float sq(float a) { return a * a; }',
+      ...reads.map((_, at) =>
+        `float r${at}(float i) {\n  if (!(i >= 1.0 && i <= ${slotCode(lengthBase + at)}) || floor(i) != i) return 0.0;\n` +
+        `  int k = int(i) - 1;\n  return texelFetch(L${at}, ivec2(k & (LIST_WIDTH - 1), k / LIST_WIDTH), 0).r;\n}`),
+      ...[...scalars].map((name) => `float ${name} = 0.0;`),
+      ...[...functionSources.values()].map(settle),
+      'void main() {',
+      '  int turn = int(gl_FragCoord.y) * SIZE.x + int(gl_FragCoord.x);',
+      ...sites.map((entry, at) => `  O${at} = ${entry.linear ? '0.0' : 'vec2(0.0)'};`),
+      '  if (turn >= SIZE.z) return;',
+      '  SEED = uint(turn) * 1973u + uint(SIZE.w) * 9277u + 1u;',
+      '  float o = float(turn / SIZE.y), n = float(turn % SIZE.y);',
+      `${starts}${settle(beforeCode)}${turns}${settle(bodyCode)}}`,
+    ].join('\n');
+
+    return {
+      fn: fnIndex, glsl, inputs, outer: outer?.count ?? null, inner: inner.count,
+      growths, reads, writes, sites, random, before, body, after,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  //  Every loop of the named functions
+  // -------------------------------------------------------------------------
+  function planBlock(fn: number, block: RawBlock): void {
+    const attempts: Array<() => GpuLoop> = [];
+    const body = block.statements?.[0] ?? [];
+    const loops = body.filter((inner) => LOOPS.has(inner.type));
+    if (loops.length === 1) {
+      const at = body.indexOf(loops[0]!);
+      attempts.push(() => planLoop(fn, block, body.slice(0, at), loops[0]!, body.slice(at + 1, -1)));
+    }
+    attempts.push(() => planLoop(fn, null, [], block, []));
+    let why = '';
+    for (const attempt of attempts) {
+      try {
+        plan.byBlock.set(block, plan.loops.push(attempt()) - 1);
+        return;
+      } catch (error) {
+        if (!(error instanceof Reject)) {
+          throw error;
+        }
+        why ||= error.message;
+      }
+    }
+    plan.rejected.push({ fn, why });
+  }
+
+  const visit = (fn: number, blocks: RawBlock[]): void => {
+    for (const block of blocks) {
+      if (LOOPS.has(block.type)) {
+        planBlock(fn, block);
+      } else {
+        block.statements?.forEach((stack) => visit(fn, stack));
+      }
+    }
+  };
+  functions.forEach((fn, index) => {
+    const stack = isGpuName(functionLabel(fn.content)) ? stackOf(index) : null;
+    if (stack) {
+      plan.functions.add(index);
+      visit(index, functionBody(stack));
+    }
+  });
+  if (plan.loops.length) {
+    planResident();
+  }
+  return plan;
+
+  /** Items a value reads or writes in place, following calls; planned loops are left out. */
+  function itemUses(value: unknown, uses: { lists: Set<number>; planned: boolean }, seen: Set<number>): void {
+    if (Array.isArray(value)) {
+      value.forEach((inner) => itemUses(inner, uses, seen));
+      return;
+    }
+    if (!isBlock(value)) {
+      return;
+    }
+    if (plan.byBlock.has(value)) {
+      uses.planned = true;
+      return;
+    }
+    const slot = value.type === 'value_of_index_from_list' ? 1 : value.type === 'change_value_list_index' ? 0 : -1;
+    const list = slot < 0 ? undefined : varIndex.get(text(value.params[slot]));
+    if (list !== undefined) {
+      uses.lists.add(list);
+    }
+    itemUses(value.params, uses, seen);
+    itemUses(value.statements, uses, seen);
+    const target = value.type.startsWith('func_') ? funcIndex.get(value.type.slice('func_'.length)) : undefined;
+    if (target !== undefined && !seen.has(target)) {
+      seen.add(target);
+      itemUses(stackOf(target), uses, seen);
+    }
+  }
+
+  function planResident(): void {
+    const outside = { lists: new Set<number>(), planned: false };
+    itemUses(scripts, outside, new Set());
+    variables.forEach((variable, index) => {
+      if (!variable.isList || variable.objectId || variable.isStored) {
+        return;
+      }
+      if (isGpuName(variable.name) || (variable.name === '$SCREEN' && !outside.lists.has(index))) {
+        plan.resident.add(index);
+      }
+    });
+    const syncStack = (blocks: RawBlock[]): void => {
+      for (const block of blocks) {
+        if (plan.byBlock.has(block)) {
+          continue;
+        }
+        const whole = { lists: new Set<number>(), planned: false };
+        itemUses(block, whole, new Set());
+        // A stack that also runs planned loops is taken block by block.
+        const split = Boolean(block.statements?.length) && whole.planned;
+        const uses = split ? { lists: new Set<number>(), planned: false } : whole;
+        if (split) {
+          itemUses(block.params, uses, new Set());
+          block.statements!.forEach(syncStack);
+        }
+        const lists = [...uses.lists].filter((list) => plan.resident.has(list));
+        if (lists.length) {
+          plan.syncAt.set(block, plan.syncs.push(lists) - 1);
+        }
+      }
+    };
+    plan.functions.forEach((index) => syncStack(functionBody(stackOf(index)!)));
+  }
+}
