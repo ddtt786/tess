@@ -91,17 +91,20 @@ interface ListTexture {
 
 /** Null where the browser has no WebGL2 with float targets. */
 export function openGpu(): GpuDevice | null {
-  let gl: WebGL2RenderingContext | null = null;
+  // Some browsers refuse a context that asks for the faster card.
+  const gl = openContext('high-performance') ?? openContext('default');
+  return gl?.getExtension('EXT_color_buffer_float') ? new WebGlDevice(gl) : null;
+}
+
+function openContext(powerPreference: WebGLPowerPreference): WebGL2RenderingContext | null {
   try {
     const canvas = typeof OffscreenCanvas === 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(1, 1);
-    gl = canvas.getContext('webgl2', {
-      antialias: false, depth: false, stencil: false, alpha: false, preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
+    return canvas.getContext('webgl2', {
+      antialias: false, depth: false, stencil: false, alpha: false, preserveDrawingBuffer: true, powerPreference,
     }) as WebGL2RenderingContext | null;
   } catch {
     return null;
   }
-  return gl?.getExtension('EXT_color_buffer_float') ? new WebGlDevice(gl) : null;
 }
 
 class WebGlDevice implements GpuDevice {

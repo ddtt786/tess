@@ -3610,6 +3610,12 @@ WebGL 오류가 나면 보내기·그리기·옮기기·읽기를 카드에서 �
 오류로 잡히지 않도록 `run` 과 `fetch` 는 시작할 때 오류 표시를 비웁니다(`clean`). `picture` 에서 오류가 나면 캔버스를 1×1 로
 줄여 다음 그림에 새 버퍼를 받고, 그 그림은 리스트에서 그립니다.
 
+### WebGL2 열기 (`openGpu`)
+
+`powerPreference: 'high-performance'` 로 먼저 열고, 안 열리면 `default` 로 다시 엽니다. 리눅스 Chrome 159(X11, ANGLE Vulkan,
+NVIDIA PRIME)의 창 있는 모드는 high-performance 를 준 컨텍스트를 모두 거절합니다(`shared image could not be initialized before use`).
+헤드리스에서는 나타나지 않으므로 이 경로는 창 있는 모드로 확인해야 합니다.
+
 ### 이름 짝짓기 (`pairFunctions`)
 
 한 오브젝트의 모양이나 소리만 쓰는 함수는 되돌릴 때 그 오브젝트 안으로 들어가고, 지은 작품에서는 맨 앞에 옵니다. 그래서 순서로
@@ -3647,3 +3653,4 @@ playentry 작품뿐입니다.
   시계가 실제 시간을 센 뒤에는 작품이 화질을 스스로 맞춰 주행 중 초당 약 40장이고, 로딩은 여러 틱으로 나뉜다.
 - 같은 작품, 설치된 Chrome 159(Vulkan, RTX 4050): 타이틀 52~55fps, 주행 60fps. WebGL2 가 없으면 타이틀 1.3~1.4fps.
   0.4.61 은 WebGL 오류 한 번에 반복을 CPU 로 넘겼다.
+- 같은 작품, 설치된 Chrome 159 의 창 있는 모드(X11, Vulkan, RTX 4050), 0.4.63: 타이틀 57~58fps, 주행 58fps.

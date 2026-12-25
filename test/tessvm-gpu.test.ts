@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Vm } from '@tess/vm';
-import type { GpuDevice, GpuList } from '../packages/tessvm/src/gpu/device.ts';
+import { openGpu, type GpuDevice, type GpuList } from '../packages/tessvm/src/gpu/device.ts';
 import type { DirectDevice } from '../packages/tessvm/src/gpu/webgpu.ts';
 import type { GpuPlan } from '../packages/tessvm/src/gpu/plan.ts';
 import { rounds } from '../packages/tessvm/src/gpu/runner.ts';
@@ -157,6 +157,23 @@ test('카드가 계속 답하지 못하면 CPU 에 남는다', () => {
   for (let tick = 0; tick < 14; tick += 1) vm.tick();
   assert.equal(vm.gpu!.report()[0]!.stage, 'off');
   assert.equal(value(vm, 'out').values![17], right(17));
+});
+
+test('빠른 카드를 달라고 해서 열리지 않으면 그냥 연다', () => {
+  const asked: string[] = [];
+  const before = (globalThis as any).OffscreenCanvas;
+  (globalThis as any).OffscreenCanvas = class {
+    getContext(_: string, { powerPreference }: { powerPreference: string }) {
+      asked.push(powerPreference);
+      return powerPreference === 'default' ? { getExtension: () => null } : null;
+    }
+  };
+  try {
+    openGpu();
+  } finally {
+    (globalThis as any).OffscreenCanvas = before;
+  }
+  assert.deepEqual(asked, ['high-performance', 'default']);
 });
 
 test('카드가 없으면 CPU 가 같은 블록을 돌린다', () => {
