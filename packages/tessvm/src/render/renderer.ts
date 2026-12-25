@@ -6,6 +6,8 @@
 import {
   Application,
   Assets,
+  BufferImageSource,
+  ImageSource,
   CanvasTextGenerator,
   CanvasTextMetrics,
   Color,
@@ -20,7 +22,7 @@ import {
   Texture,
 } from 'pixi.js';
 import { stage, strokeWidth, type Entity, type Picture, type Stroke, type Target } from '../runtime/model.ts';
-import type { Renderer } from '../runtime/engine.ts';
+import type { Renderer, ScreenPicture } from '../runtime/engine.ts';
 import { buildMask } from '../collision/mask-image.ts';
 import type { AlphaMask } from '../collision/mask.ts';
 import { Overlay, type TableLike } from './overlay.ts';
@@ -340,6 +342,8 @@ const SIZE_SLACK = 1;
 export class PixiRenderer implements Renderer {
   readonly app = new Application();
   readonly world = new Container();
+  /** What `$SCREEN` shows. */
+  private screen: Sprite | null = null;
   private readonly sceneLayers = new Map<string, Container>();
   private readonly sceneTargets = new Map<string, Target[]>();
   private readonly views = new Map<Entity, EntityView>();
@@ -800,6 +804,37 @@ export class PixiRenderer implements Renderer {
     this.overlay?.clear();
   }
 
+  /** The `$SCREEN` picture: fitted to the stage with its ratio kept, behind every object. */
+  showScreen(picture: ScreenPicture | null, width: number, height: number): void {
+    if (!picture) {
+      if (this.screen) this.screen.visible = false;
+      return;
+    }
+    const old = this.screen?.texture.source;
+    if (old && old.pixelWidth === width && old.pixelHeight === height && old.resource === picture) {
+      old.update();
+    } else if (old && old.pixelWidth === width && old.pixelHeight === height &&
+      old.resource instanceof ImageBitmap && picture instanceof ImageBitmap) {
+      old.resource.close();
+      old.resource = picture;
+      old.update();
+    } else {
+      this.screen?.destroy({ texture: true, textureSource: true });
+      this.screen = new Sprite(new Texture({
+        source: picture instanceof Uint8ClampedArray
+          ? new BufferImageSource({
+            resource: picture, width, height, format: 'rgba8unorm', scaleMode: 'linear', alphaMode: 'no-premultiply-alpha',
+          })
+          : new ImageSource({ resource: picture as HTMLCanvasElement, scaleMode: 'linear', alphaMode: 'no-premultiply-alpha' }),
+      }));
+      this.screen.anchor.set(0.5);
+      this.world.addChildAt(this.screen, 0);
+    }
+    const screen = this.screen!;
+    screen.visible = true;
+    screen.scale.set(Math.min(stage.width / width, stage.height / height));
+  }
+
   /** Tears the renderer down: the WebGL context and the canvas both go. */
   destroy(): void {
     if (!this.ready) {
@@ -807,6 +842,8 @@ export class PixiRenderer implements Renderer {
     }
     this.ready = false;
     this.reset();
+    this.screen?.destroy({ texture: true, textureSource: true });
+    this.screen = null;
     this.textures.clear();
     this.images.clear();
     this.loading.clear();

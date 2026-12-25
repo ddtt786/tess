@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compileProject, type AssetFile, type CompileDiagnostic, type EntryProject, type SourceMap } from '@tess/compiler';
+import { restoreGpuNames } from '../runtime/function-names.ts';
 
 export interface LoadOptions {
   assetDirs?: string[];
@@ -94,7 +95,10 @@ async function loadEnt(file: string, options: LoadOptions): Promise<LoadedProjec
     name: options.name ?? decompiled.name,
     assetDirs: [...(options.assetDirs ?? []), path.join(outDir, 'assets'), outDir],
   });
-  if (loaded.project) restoreTableRows(loaded.project as never, decompiled.tableRows);
+  if (loaded.project) {
+    restoreTableRows(loaded.project as never, decompiled.tableRows);
+    restoreGpuNames(decompiled.functions ?? [], loaded.project.functions);
+  }
   loaded.decompiledTo = outDir;
   loaded.decompileWarnings = decompiled.warnings;
   return loaded;

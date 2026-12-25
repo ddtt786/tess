@@ -13,6 +13,7 @@
 import { decompileProject, restoreTableRows } from '../../../decompiler/src/index.ts';
 import { compileProject } from '../../../compiler/src/index.ts';
 import type { EntryProjectLike } from '../../../tessvm/src/runtime/engine.ts';
+import { restoreGpuNames } from '../../../tessvm/src/runtime/function-names.ts';
 import { siteAssetUrl, type EntryWork } from './entry-project.ts';
 
 export interface TessBuild {
@@ -119,6 +120,7 @@ export function toTessProject(work: EntryWork): TessBuild {
     );
   }
   restoreTableRows(compiled.project as never, decompiled.tableRows);
+  restoreGpuNames(work.functions ?? [], compiled.project.functions);
   keepSiteFiles(compiled.project as BuiltFiles);
   // The work's own id names it in storage, so shared variables stay with it.
   const project = { ...compiled.project, id: work.id } as unknown as EntryProjectLike;

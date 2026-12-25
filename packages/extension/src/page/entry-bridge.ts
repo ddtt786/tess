@@ -13,7 +13,11 @@
  */
 import type { Vm } from "../../../tessvm/src/runtime/engine.ts";
 import type { Target, Variable } from "../../../tessvm/src/runtime/model.ts";
+import { isGpuName } from "../../../tessvm/src/gpu/names.ts";
+import { pairFunctions } from "../../../tessvm/src/runtime/function-names.ts";
 import { STORE_PREFIX, saveFunctionKind } from "../../../tessvm/src/runtime/save.ts";
+
+export { pairFunctions };
 
 interface RawFunction {
   id?: unknown;
@@ -103,38 +107,9 @@ function nameOf(fn: RawFunction): string {
   return isBlock(head) && head.type === "function_field_label" ? String(head.params?.[0] ?? "") : "";
 }
 
-/**
- * Pairs the built work's function ids with entry's own functions, whose names
- * keep the `$` a Tess name cannot hold. The build keeps their order, except that
- * the save functions are written again at the end, so those pair by kind. Should
- * the counts differ, names are matched with everything but letters and digits removed.
- */
-export function pairFunctions(work: WorkShape, built: WorkShape): Map<string, RawFunction> {
-  const pairs = new Map<string, RawFunction>();
-  const kindOf = (fn: RawFunction) => saveFunctionKind(nameOf(fn));
-  const saves = (work.functions ?? []).filter(kindOf);
-  for (const fn of (built.functions ?? []).filter(kindOf)) {
-    const save = saves.find((candidate) => kindOf(candidate) === kindOf(fn));
-    if (save) pairs.set(String(fn.id), save);
-  }
-  const entry = (work.functions ?? []).filter((fn) => !kindOf(fn));
-  const made = (built.functions ?? []).filter((fn) => !kindOf(fn));
-  if (entry.length === made.length) {
-    made.forEach((fn, index) => pairs.set(String(fn.id), entry[index]!));
-    return pairs;
-  }
-  const bare = (fn: RawFunction) => nameOf(fn).replace(/[^\p{L}\p{N}]/gu, "");
-  const waiting = [...entry];
-  for (const fn of made) {
-    const at = waiting.findIndex((candidate) => bare(candidate) === bare(fn));
-    if (at >= 0) pairs.set(String(fn.id), waiting.splice(at, 1)[0]!);
-  }
-  return pairs;
-}
-
-/** Built function ids whose entry name starts with `$`: calls reported from the first run on. */
+/** Built function ids whose entry name starts with `$`, apart from the graphics card's: calls reported from the first run on. */
 export function bridgedCalls(pairs: Map<string, RawFunction>): Set<string> {
-  return new Set([...pairs].filter(([, fn]) => nameOf(fn).startsWith("$")).map(([id]) => id));
+  return new Set([...pairs].filter(([, fn]) => nameOf(fn).startsWith("$") && !isGpuName(nameOf(fn))).map(([id]) => id));
 }
 
 /** Entry ids by built id. Names may repeat, so same-named items pair in order. */

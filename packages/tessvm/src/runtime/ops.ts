@@ -764,6 +764,17 @@ export function createOps(vm: Vm) {
       target.onStoreChange?.({ type: 'set', value: target.value });
     },
 
+    /** `changeVariable` with a plain javascript sum, for `$GPU` functions. */
+    addVariable(entity: Entity, index: number, value: unknown): void {
+      const target = variable(entity, index);
+      if (!target) {
+        return;
+      }
+      const number = cast.isNumber(value) && target.isNumber();
+      target.setValue(number ? Number(target.value) + Number(value) : `${target.getValue()}${value}`);
+      target.onStoreChange?.({ type: 'set', value: target.value });
+    },
+
     showVariable(entity: Entity, index: number, visible: boolean): void {
       const target = variable(entity, index);
       if (target) {
@@ -1474,6 +1485,26 @@ export function createOps(vm: Vm) {
       return vm.frame;
     },
 
+    /** Runs a loop on the graphics card; null when the processor has to (`gpu/runner.ts`). */
+    gpuRun(at: number, inputs: unknown[]): number[] | null {
+      return vm.gpu?.run(at, inputs) ?? null;
+    },
+
+    /** Puts away what the card worked out, after the last round has run here. */
+    gpuSettle(at: number): void {
+      vm.gpu?.settle(at);
+    },
+
+    /** Brings the lists the next block touches back from the card. */
+    gpuSync(at: number): void {
+      vm.gpu?.sync(at);
+    },
+
+    /** The processor finished a loop the card may take over. */
+    gpuCheck(at: number): void {
+      vm.gpu?.check(at);
+    },
+
     /** What a plain function throws when one of its loops will not end inside a frame. */
     spinOut(): Error {
       return new Error('한 프레임 안에서 끝나지 않는 반복이 있어 이 코드를 멈췄습니다');
@@ -1746,6 +1777,13 @@ export function packedListOps(vm: Vm, plain: ListOps): ListOps {
     return Number(raw);
   }
 
+  /** The list with its items on this side. */
+  function own(index: number, entity: Entity): Variable | null {
+    const list = vm.variableAt(index, entity);
+    list?.sync?.();
+    return list;
+  }
+
   return {
     listValue(entity: Entity, index: number, raw: unknown): string | number {
       const values = vm.variableAt(index, entity)?.values;
@@ -1761,7 +1799,7 @@ export function packedListOps(vm: Vm, plain: ListOps): ListOps {
     },
 
     listIncludes(entity: Entity, index: number, data: string): boolean {
-      const values = vm.variableAt(index, entity)?.values;
+      const values = own(index, entity)?.values;
       if (!values) {
         return plain.listIncludes(entity, index, data);
       }
@@ -1774,7 +1812,7 @@ export function packedListOps(vm: Vm, plain: ListOps): ListOps {
     },
 
     listAppend(entity: Entity, index: number, value: unknown): void {
-      const list = vm.variableAt(index, entity);
+      const list = own(index, entity);
       if (!list?.values) {
         plain.listAppend(entity, index, value);
         return;
@@ -1785,7 +1823,7 @@ export function packedListOps(vm: Vm, plain: ListOps): ListOps {
     },
 
     listRemove(entity: Entity, index: number, raw: unknown): void {
-      const list = vm.variableAt(index, entity);
+      const list = own(index, entity);
       const values = list?.values;
       if (!values) {
         plain.listRemove(entity, index, raw);
@@ -1800,7 +1838,7 @@ export function packedListOps(vm: Vm, plain: ListOps): ListOps {
     },
 
     listInsert(entity: Entity, index: number, raw: unknown, value: unknown): void {
-      const list = vm.variableAt(index, entity);
+      const list = own(index, entity);
       const values = list?.values;
       if (!values) {
         plain.listInsert(entity, index, raw, value);

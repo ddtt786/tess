@@ -73,13 +73,12 @@ function nameIn(record: { content: unknown }): string {
   return names.join(' ').trim();
 }
 
-test('$ 함수 이름은 원래 작품에서 읽고, 빌드한 함수와는 순서로 짝짓는다', () => {
+test('$ 함수 이름은 원래 작품에서 읽고, 빌드한 함수와는 이름으로 짝짓는다', () => {
   const source = work();
   const built = toTessProject(source as never);
   const pairs = pairFunctions(source, built.project as never);
   assert.deepEqual([...pairs.values()].map((entry) => entry.id), ['plain', 'leave', 'join']);
   assert.equal(bridgedCalls(pairs).size, 2);
-  // Counts that differ fall back to matching names without the `$`.
   const partial = pairFunctions(source, { functions: [{ id: 'b', content: fn('b', '입장', 'stringParam_c').content }] });
   assert.equal(partial.get('b')?.id, 'join');
 });

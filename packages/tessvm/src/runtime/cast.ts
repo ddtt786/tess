@@ -368,6 +368,21 @@ export function calcPlus(left: unknown, right: unknown): number | string {
   return (leftValue as string) + (rightValue as string);
 }
 
+/** A number written with an exponent, which entry's own number test leaves out. */
+const EXPONENT = /^-?\d+(?:\.\d+)?e[+-]?\d+$/i;
+
+/** `isNumber` for accelerator works, where a number may be written with an exponent. */
+export function isLooseNumber(value: unknown): boolean {
+  return isNumber(value) || (typeof value === 'string' && EXPONENT.test(value));
+}
+
+/** `calcPlus` with a plain javascript sum, for accelerator works. */
+export function loosePlus(left: unknown, right: unknown): number | string {
+  const leftValue: unknown = isLooseNumber(left) ? num(left) : left;
+  const rightValue: unknown = isLooseNumber(right) ? num(right) : right;
+  return (leftValue as number) + (rightValue as number);
+}
+
 /** `boolean_basic_operator` reads both sides as numbers when the text parses. */
 function comparable(value: unknown): unknown {
   if (typeof value === 'string' && value.length) {
