@@ -16,6 +16,7 @@ import {
   svgBudgetScale,
   svgSharpness,
   textSharpness,
+  onStage,
 } from '../packages/tessvm/src/render/sharpness.ts';
 import { sizedVector, withPageLang } from '../packages/tessvm/src/render/renderer.ts';
 import { fillParts, nonzeroParts } from '../packages/tessvm/src/render/fill.ts';
@@ -2914,4 +2915,10 @@ test('페이지에 붙지 않은 글자 캔버스도 페이지 언어를 받는�
   } finally {
     Object.assign(g, saved);
   }
+});
+
+test('반투명 붓은 무대 안에 들어온 부분만 굽는다', () => {
+  assert.deepEqual(onStage({ minX: -10, minY: -5, maxX: 10, maxY: 5 }, 480, 270), { minX: -10, minY: -5, maxX: 10, maxY: 5 });
+  assert.deepEqual(onStage({ minX: 0, minY: -90000, maxX: 4, maxY: 20 }, 480, 270), { minX: 0, minY: -135, maxX: 4, maxY: 20 });
+  assert.equal(onStage({ minX: 300, minY: 0, maxX: 90000, maxY: 5 }, 480, 270), null);
 });

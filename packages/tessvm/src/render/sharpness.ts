@@ -51,6 +51,25 @@ export const MAX_SVG_PIXELS = 2048 * 2048;
  */
 export const SVG_PIXEL_BUDGET = 64 * 1024 * 1024;
 
+export interface Area {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/**
+ * The part of a drawing that lands on a stage of this size, centred on the
+ * origin; null when none of it does.
+ */
+export function onStage(drawing: Area, width: number, height: number): Area | null {
+  const minX = Math.max(drawing.minX, -width / 2);
+  const minY = Math.max(drawing.minY, -height / 2);
+  const maxX = Math.min(drawing.maxX, width / 2);
+  const maxY = Math.min(drawing.maxY, height / 2);
+  return maxX > minX && maxY > minY ? { minX, minY, maxX, maxY } : null;
+}
+
 /** Stepping in halves keeps a texture from being baked again for every pixel. */
 const stepped = (value: number) => Math.ceil(value * 2) / 2;
 

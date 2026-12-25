@@ -12,6 +12,9 @@ import {
   CanvasTextMetrics,
   Color,
   DOMAdapter,
+  getLocalBounds,
+  Bounds,
+  Rectangle,
   fontStringFromTextStyle,
   TextStyle,
   ColorMatrixFilter,
@@ -34,6 +37,7 @@ import {
   MAX_SHARPNESS,
   MIN_CANVAS_WIDTH,
   MIN_TEXT_SHARPNESS,
+  onStage,
   svgBudgetScale,
   svgSharpness,
   textSharpness,
@@ -385,6 +389,7 @@ export class PixiRenderer implements Renderer {
   private readonly baselineDrops = new Map<string, number>();
   /** Alpha of each text box's drawn letters, rebuilt when its text or style changes. */
   private readonly inkMasks = new WeakMap<Text, InkMask>();
+  private readonly penBounds = new Bounds();
   /** Text styles shared by look; see `sharedTextStyle`. */
   private readonly textStyles = new Map<string, TextStyle>();
   /**
@@ -2039,14 +2044,20 @@ export class PixiRenderer implements Renderer {
    * A cached group is drawn once into a texture and then composited with the
    * group's alpha, which is what keeps overlaps inside it from darkening. The
    * cache holds the size it was made at, so a growing path is cached again.
+   * Only the part on the stage is cached: a stroke can run past any texture size.
    */
   private finishPenGroup(group: PenGroup, alpha: number): void {
     group.node.alpha = alpha;
     if (group.node.isCachedAsTexture) {
       group.node.cacheAsTexture(false);
     }
+    group.node.boundsArea = null as never;
     if (alpha < 1) {
-      group.node.cacheAsTexture(true);
+      const area = onStage(getLocalBounds(group.node, this.penBounds), stage.width, stage.height);
+      if (area) {
+        group.node.boundsArea = new Rectangle(area.minX, area.minY, area.maxX - area.minX, area.maxY - area.minY);
+        group.node.cacheAsTexture(true);
+      }
     }
   }
 
